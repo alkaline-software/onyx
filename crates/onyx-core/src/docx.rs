@@ -164,6 +164,10 @@ struct Writer<'a> {
     /// A picture's file in `word/media`, by its place in `Doc::pictures`,
     /// with its size in pixels; none when Word cannot show it.
     files: HashMap<usize, Option<(String, (u32, u32))>>,
+    /// The note's formulas, set as the PDF sets them, and each one's file
+    /// in `word/media`.
+    math: crate::pdf::MathSetter,
+    formulas: HashMap<(String, bool), String>,
     drawings: usize,
     bookmarks: usize,
     /// Ordered lists, each with its own numbering from its start.
@@ -216,7 +220,7 @@ impl Writer<'_> {
             match w {
                 Inline::Text(t) => out += &self.text_run(t, look),
                 Inline::Code(t) => out += &self.text_run(t, &Run { style: Some("CodeChar"), shade: Some(self.chip.clone()), ..look.clone() }),
-                Inline::Math(m, _) => out += &self.text_run(m, &Run { style: Some("CodeChar"), ..look.clone() }),
+                Inline::Math(m, block) => out += &self.formula(m, *block, look),
                 Inline::Break => out += "<w:r><w:br/></w:r>",
                 Inline::Marked(mark, inner) => {
                     let mut l = look.clone();
@@ -296,7 +300,8 @@ impl Writer<'_> {
             _ => None,
         };
         let known = made.map(|(ext, bytes, size)| {
-            let name = format!("image{}.{ext}", self.media.len() + 1);
+            // Numbered among the pictures; a formula's file is `math{n}`.
+            let name = format!("image{}.{ext}", self.media.len() - self.formulas.len() + 1);
             self.media.push((name.clone(), bytes));
             (name, size)
         });
@@ -327,14 +332,40 @@ impl Writer<'_> {
         let ratio = ph as f64 / pw as f64;
         let w = wanted.min(room).min(tallest / ratio).max(1.);
         let h = w * ratio;
+        format!("<w:r>{}</w:r>", self.drawing(&name, w, h, &p.alt))
+    }
+
+    /// A file of `word/media` drawn inline, `w` by `h` points.
+    fn drawing(&mut self, name: &str, w: f64, h: f64, alt: &str) -> String {
         let id = self.rel("http://schemas.openxmlformats.org/officeDocument/2006/relationships/image", format!("media/{name}"), false);
         self.drawings += 1;
         let n = self.drawings;
         let (cx, cy) = (emu(w), emu(h));
-        let descr = esc(&p.alt);
+        let descr = esc(alt);
         format!(
-            "<w:r><w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{descr}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"{name}\" descr=\"{descr}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{id}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>"
+            "<w:drawing><wp:inline distT=\"0\" distB=\"0\" distL=\"0\" distR=\"0\"><wp:extent cx=\"{cx}\" cy=\"{cy}\"/><wp:effectExtent l=\"0\" t=\"0\" r=\"0\" b=\"0\"/><wp:docPr id=\"{n}\" name=\"Picture {n}\" descr=\"{descr}\"/><wp:cNvGraphicFramePr><a:graphicFrameLocks noChangeAspect=\"1\"/></wp:cNvGraphicFramePr><a:graphic><a:graphicData uri=\"http://schemas.openxmlformats.org/drawingml/2006/picture\"><pic:pic><pic:nvPicPr><pic:cNvPr id=\"{n}\" name=\"{name}\" descr=\"{descr}\"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed=\"{id}\"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x=\"0\" y=\"0\"/><a:ext cx=\"{cx}\" cy=\"{cy}\"/></a:xfrm><a:prstGeom prst=\"rect\"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing>"
         )
+    }
+
+    /// A formula as the PDF sets it, a picture lowered under the words'
+    /// baseline as far as it reaches; its LaTeX as code where it cannot be
+    /// set. Each formula's file is written once.
+    fn formula(&mut self, m: &str, block: bool, look: &Run) -> String {
+        let m = m.trim();
+        let Some(f) = self.math.set(m, block) else { return self.text_run(m, &Run { style: Some("CodeChar"), ..look.clone() }) };
+        let key = (m.to_string(), block);
+        let name = match self.formulas.get(&key) {
+            Some(name) => name.clone(),
+            None => {
+                let name = format!("math{}.png", self.formulas.len() + 1);
+                self.media.push((name.clone(), f.png.clone()));
+                self.formulas.insert(key, name.clone());
+                name
+            }
+        };
+        // Word's position is in half points, down when below zero.
+        let lower = (f.depth * 2.).round() as i64;
+        format!("<w:r><w:rPr><w:position w:val=\"-{lower}\"/></w:rPr>{}</w:r>", self.drawing(&name, f.width, f.height, m))
     }
 
     /// A paragraph's properties, in the order Word's schema asks. `rule`
@@ -425,7 +456,7 @@ impl Writer<'_> {
                 self.para(&placed, &runs)
             }
             Block::Math(m) => {
-                let runs = self.text_run(m, &Run { style: Some("CodeChar"), ..Default::default() });
+                let runs = self.formula(m, true, &Run::default());
                 self.para(&Place { align: Some(Align::Center), number: None, ..at.clone() }, &runs)
             }
             Block::List { start, items } => self.list(*start, items, at),
@@ -710,6 +741,8 @@ pub fn write(note: &Note, look: &Look, o: &PdfConfig) -> Result<Vec<u8>, String>
         rels: [Vec::new(), Vec::new()],
         media: Vec::new(),
         files: HashMap::new(),
+        math: crate::pdf::MathSetter::new(size),
+        formulas: HashMap::new(),
         drawings: 0,
         bookmarks: 0,
         ordered: Vec::new(),

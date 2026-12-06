@@ -38,12 +38,14 @@ const SIDE_W: f32 = 352.;
 /// The room round the page, and the row under it.
 const PAGE_PAD: f32 = 28.;
 const PAGER_H: f32 = 44.;
-/// A pill that drops a menu (the paper, a face), and the pager's words,
-/// each one width, the longest of its words in every language, measured
-/// with the text system: a choice or a turn of the page changes the words,
-/// never the edges of what is beside them. The pill holds Spanish's "As
-/// in the note" (140), the pager Chinese's "Page 188 of 188" (120).
-const EXPORT_PILL_W: Pixels = px(168.);
+/// Every control on the sheet's right, a pill that drops a menu (the
+/// paper, a face), a choice and the size's steps, one width, so a group's
+/// edges line up; and the pager's words. Each is the longest of its words
+/// in every language, measured with the text system, or more: a choice or
+/// a turn of the page changes the words, never the edges of what is beside
+/// them. The pill holds Spanish's "As in the note" (140), the pager
+/// Chinese's "Page 188 of 188" (120).
+const EXPORT_CONTROL_W: Pixels = px(186.);
 const PAGER_W: Pixels = px(132.);
 /// A run of presses is one layout.
 const SETTLE: Duration = Duration::from_millis(40);
@@ -53,6 +55,16 @@ const FORMATS: &[(&str, &str, &str)] = &[("pdf", "PDF", "pdf"), ("image", phrase
 
 /// An image's pixels to a point of the page: as a Retina screen shows it.
 const IMAGE_PIXELS: f32 = 2.;
+
+/// A format's icon on its tab: the kind of file it makes.
+fn format_icon(format: &str) -> &'static str {
+    match format {
+        "image" => "icons/photo.svg",
+        "word" => "icons/file-type-doc.svg",
+        "html" => "icons/file-type-html.svg",
+        _ => "icons/file-type-pdf.svg",
+    }
+}
 
 fn extension_of(format: &str) -> &'static str {
     FORMATS.iter().find(|f| f.0 == format).map_or("pdf", |f| f.2)
@@ -447,15 +459,10 @@ impl Shell {
             "landscape" => self.set_export(|o| o.landscape = on, cx),
             "margins" => self.set_export(|o| o.margins = value, cx),
             "face" => self.set_export(|o| o.face = value, cx),
-            "mono" => self.set_export(|o| o.mono = value, cx),
             "size" => self.set_export(|o| o.size = value.parse().unwrap_or(o.size), cx),
-            "spacing" => self.set_export(|o| o.spacing = value, cx),
-            "name" => self.set_export(|o| o.name = on, cx),
             "numbers" => self.set_export(|o| o.numbers = on, cx),
+            "name" => self.set_export(|o| o.name = on, cx),
             "contents" => self.set_export(|o| o.contents = on, cx),
-            "color" => self.set_export(|o| o.color = on, cx),
-            "breaks" => self.set_export(|o| o.breaks = on, cx),
-            "attached" => self.set_export(|o| o.attached = on, cx),
             _ => {}
         }
     }
@@ -467,7 +474,7 @@ impl Shell {
             .id(id)
             .h(crate::settings::CONTROL_H)
             // One width whatever is chosen, so a choice moves nothing.
-            .w(EXPORT_PILL_W)
+            .w(EXPORT_CONTROL_W)
             .justify_between()
             .px(px(12.))
             .gap(px(7.))
@@ -478,9 +485,14 @@ impl Shell {
             .text_size(px(12.5))
             .cursor_pointer()
             .hover(|s| s.bg(theme.foreground.opacity(0.06)))
+            .relative()
+            .child(crate::widgets::anchor(&self.anchors, id))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 cx.stop_propagation();
-                this.menus.show(what, ev.position() + point(px(-100.), px(14.)), entries.clone());
+                match this.anchors.borrow().get(id).copied() {
+                    Some(b) => this.menus.show_under(what, b, entries.clone()),
+                    None => this.menus.show(what, ev.position(), entries.clone()),
+                }
                 cx.notify();
             }))
             .child(div().truncate().child(words))
@@ -494,23 +506,24 @@ impl Shell {
 
     fn export_choice(&self, id: &'static str, choices: Vec<(&'static str, &'static str, SharedString)>, now: &str, set: fn(&mut PdfConfig, &'static str), cx: &mut Context<Self>) -> AnyElement {
         let current = choices.iter().find(|c| c.0 == now).map_or(choices[0].0, |c| c.0);
-        div().w(px(186.)).child(self.motion.segmented(id, choices, current, true, Rc::new(move |this: &mut Self, key, _, cx| this.set_export(|o| set(o, key), cx)), cx)).into_any_element()
+        div().w(EXPORT_CONTROL_W).child(self.motion.segmented(id, choices, current, true, Rc::new(move |this: &mut Self, key, _, cx| this.set_export(|o| set(o, key), cx)), cx)).into_any_element()
     }
 
-    /// How the note is set: what the page is, what the words are in, and
-    /// what stands on it. What people change most comes first.
+    /// How the note is set, in three groups: the paper, the words' face
+    /// and size, and what stands on the page. What people change most
+    /// comes first; the rest is set as it reads best (`PdfConfig::settle`).
     fn export_rows(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
-        use crate::fonts::{MONOS, SANS, SERIFS};
+        use crate::fonts::{SANS, SERIFS};
         use crate::settings::{compact_line as row, group};
         let theme = cx.theme().clone();
         let o = self.cfg.pdf.clone();
         let paper_now = paper_of(&o);
         let papers = PAPERS.iter().map(|(key, name)| Entry::Choice { id: (*key).into(), icon: "icons/file.svg", label: t(name).into(), picture: false, chosen: *key == paper_now }).collect();
-        let face_entries = |now: &str, groups: &[&'static [crate::fonts::Face]]| {
-            let mut entries = vec![Entry::Choice { id: "".into(), icon: "icons/file-text.svg", label: t("As in the note").into(), picture: false, chosen: now.is_empty() }];
-            for faces in groups {
+        let faces = {
+            let mut entries = vec![Entry::Choice { id: "".into(), icon: "icons/file-text.svg", label: t("As in the note").into(), picture: false, chosen: o.face.is_empty() }];
+            for group in [SERIFS, SANS] {
                 entries.push(Entry::Rule);
-                entries.extend(faces.iter().map(|f| Entry::Choice { id: f.key.into(), icon: "icons/typography.svg", label: f.name.into(), picture: false, chosen: f.key == now }));
+                entries.extend(group.iter().map(|f| Entry::Choice { id: f.key.into(), icon: "icons/typography.svg", label: f.name.into(), picture: false, chosen: f.key == o.face }));
             }
             entries
         };
@@ -524,14 +537,13 @@ impl Shell {
             o.size,
             (o.size - 0.5).max(PdfConfig::LEAST_SIZE),
             (o.size + 0.5).min(PdfConfig::MOST_SIZE),
+            EXPORT_CONTROL_W,
             Rc::new(|this: &mut Self, to, cx| this.set_export(|o| o.size = to, cx)),
             cx,
         );
         let kind = vec![
-            row(t("Font").into(), self.export_pill("pdf-face", face_name(&o.face, &[SERIFS, SANS]), "pdf-face", face_entries(&o.face, &[SERIFS, SANS]), cx)),
-            row(t("Code font").into(), self.export_pill("pdf-mono", face_name(&o.mono, &[MONOS]), "pdf-mono", face_entries(&o.mono, &[MONOS]), cx)),
+            row(t("Font").into(), self.export_pill("pdf-face", face_name(&o.face, &[SERIFS, SANS]), "pdf-face", faces, cx)),
             row(t("Font size").into(), size),
-            row(t("Line spacing").into(), self.export_choice("pdf-spacing", vec![("tight", "", t("Tight").into()), ("normal", "", t("Normal").into()), ("loose", "", t("Loose").into())], &o.spacing, |o, k| o.spacing = k.into(), cx)),
         ];
         let format = o.format.as_str();
         // Every row is there in every format, so choosing one moves
@@ -542,21 +554,17 @@ impl Shell {
             row(t("Note's name").into(), self.export_switch("pdf-name", o.name, |o, on| o.name = on, cx)),
             only(matches!(format, "pdf" | "word"), row(t("Page numbers").into(), self.export_switch("pdf-numbers", o.numbers, |o, on| o.numbers = on, cx))),
             row(t("Contents").into(), self.export_switch("pdf-contents", o.contents, |o, on| o.contents = on, cx)),
-            row(t("Color").into(), self.export_switch("pdf-color", o.color, |o, on| o.color = on, cx)),
-            only(format == "pdf", row(t("New page for each top heading").into(), self.export_switch("pdf-breaks", o.breaks, |o, on| o.breaks = on, cx))),
-            row(t("Linked files").into(), self.export_switch("pdf-attached", o.attached, |o, on| o.attached = on, cx)),
         ];
-        // A web page has no paper: the reader's window is its width.
-        let mut groups = vec![only(format != "html", group(Some(t("Page").into()), None, page, &theme)), group(Some(t("Text").into()), None, kind, &theme)];
-        let include_title = if format == "pdf" || format == "word" { t("On the page") } else { t("Include") };
-        groups.push(group(Some(include_title.into()), None, include, &theme));
-        groups
+        // A web page has no paper: the reader's window is its width. An
+        // image is as wide as its paper less its margins.
+        let paged = matches!(format, "pdf" | "word");
+        vec![only(format != "html", group(Some(t("Page").into()), None, page, &theme)), group(Some(t("Text").into()), None, kind, &theme), group(Some(if paged { t("On the page") } else { t("Include") }.into()), None, include, &theme)]
     }
 
     /// What the sheet makes, across the side's width.
     fn export_formats(&self, cx: &mut Context<Self>) -> AnyElement {
         let now = FORMATS.iter().find(|f| f.0 == self.cfg.pdf.format).map_or("pdf", |f| f.0);
-        let choices = FORMATS.iter().map(|(key, name, _)| (*key, "", SharedString::from(t(name)))).collect();
+        let choices = FORMATS.iter().map(|(key, name, _)| (*key, format_icon(key), SharedString::from(t(name)))).collect();
         div().px(px(16.)).pb(px(6.)).child(self.motion.segmented("pdf-format", choices, now, true, Rc::new(|this: &mut Self, key, _, cx| this.set_export(|o| o.format = key.into(), cx)), cx)).into_any_element()
     }
 
@@ -697,18 +705,15 @@ impl Shell {
         Some(
             crate::widgets::fade_in(
                 "export-sheet",
-                div()
-                    .id("sheet-scrim")
+                crate::widgets::press_off(div().id("sheet-scrim"), cx.listener(|this, _, window, cx| this.close_export(window, cx)))
                     .absolute()
                     .inset_0()
-                    .occlude()
                     .bg(theme.overlay)
                     .children(crate::glass::cover("export"))
                     .flex()
                     .flex_col()
                     .items_center()
                     .pt(px(top))
-                    .on_click(cx.listener(|this, _, window, cx| this.close_export(window, cx)))
                     .child(
                         h_flex()
                             .id("sheet-card")

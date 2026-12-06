@@ -487,6 +487,8 @@ pub struct Shell {
     pub(crate) font_tiles: Rc<RefCell<HashMap<crate::fonts::Slot, Bounds<Pixels>>>>,
     pub(crate) font_scroll: ScrollHandle,
     pub(crate) font_list_box: Rc<Cell<Bounds<Pixels>>>,
+    /// Where each control that drops a menu was last drawn (`widgets::anchor`).
+    pub(crate) anchors: crate::widgets::Anchors,
     /// The settings window's own focus, given back when its list closes.
     pub(crate) settings_focus: Option<FocusHandle>,
     pub(crate) settings_scroll: ScrollHandle,
@@ -914,6 +916,7 @@ impl Shell {
             font_tiles: Rc::default(),
             font_scroll: ScrollHandle::new(),
             font_list_box: Rc::default(),
+            anchors: Rc::default(),
             settings_focus: None,
             settings_in: false,
             settings_own: cx.focus_handle(),
@@ -1937,9 +1940,10 @@ impl Shell {
         self.start_making(dir, true, name, window, cx);
     }
 
-    /// The name asked in the tree, in a row where it will stand, first in
-    /// its folder (`Piece::Making`): the folder opened, the sidebar shown
-    /// on the notes, and the list at its top for one at the vault's top.
+    /// The name asked in the tree, in a row where it will stand
+    /// (`Piece::Making`): a folder first in its folder, a note after the
+    /// folders there; the folder opened, the sidebar shown on the notes,
+    /// and the row kept in sight (`making_at`).
     fn start_making(&mut self, dir: PathBuf, folder: bool, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.rename = None;
         if let Some(v) = self.vault.as_mut() {
@@ -1949,13 +1953,12 @@ impl Shell {
                 up = d.parent();
             }
         }
-        if self.vault_root() == Some(dir.as_path()) {
-            self.side_scroll.set_offset(point(px(0.), px(0.)));
-        }
         self.set_side_view(SideView::Notes, window, cx);
         if !self.sidebar_open {
             self.toggle_sidebar(window, cx);
         }
+        let at = self.making_at(&dir, folder);
+        self.keep_row_in_sight(at);
         self.making = Some((dir, folder));
         self.rename_input.update(cx, |i, cx| {
             i.set_value(name.clone(), window, cx);
@@ -3135,10 +3138,18 @@ impl Shell {
     /// one piece, so the fold is drawn as a box wherever it stands.
     fn tree_pieces<'a>(&self, dir: &Path, entries: &'a [vault::Entry], depth: usize, cx: &mut Context<Self>, out: &mut Vec<Piece<'a>>) {
         let unfolded = self.vault.as_ref().map(|v| &v.unfolded);
-        if self.making.as_ref().is_some_and(|(d, _)| d == dir) {
+        // The row a new one is named in stands where it will be, as the
+        // list is sorted and as Emaki's files have it: a folder first in
+        // its folder, a note after the folders there (`making_at`).
+        let mut making = self.making.as_ref().filter(|(d, _)| d == dir).map(|(_, folder)| *folder);
+        if making == Some(true) {
             out.push(Piece::Making(depth));
+            making = None;
         }
         for e in entries {
+            if !e.dir && making.take().is_some() {
+                out.push(Piece::Making(depth));
+            }
             out.push(Piece::Row(e, depth));
             if !e.dir {
                 continue;
@@ -3155,6 +3166,9 @@ impl Shell {
                 None if open => self.tree_pieces(&e.path, &e.children, depth + 1, cx, out),
                 None => {}
             }
+        }
+        if making.is_some() {
+            out.push(Piece::Making(depth));
         }
     }
 
@@ -3810,13 +3824,7 @@ impl Shell {
         let card = self.render_notes_card(&theme, cx);
         self.scrollers.lift(false);
         let scrim = open.then(|| {
-            div().id("rail-fly-scrim").absolute().inset_0().occlude().on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.rail_fly_close(cx);
-                }),
-            )
+            crate::widgets::press_off(div().id("rail-fly-scrim"), cx.listener(|this, _, _, cx| this.rail_fly_close(cx))).absolute().inset_0()
         });
         Some(
             div()
@@ -4074,11 +4082,9 @@ impl Shell {
         // copied at each draw (the field's caret draws twice a second) to
         // draw the first 40.
         let results = self.search_results.as_ref();
-        div()
-            .id("search-overlay")
+        crate::widgets::press_off(div().id("search-overlay"), cx.listener(|this, _, window, cx| this.close_search(window, cx)))
             .absolute()
             .inset_0()
-            .occlude()
             .bg(theme.overlay)
             .children(crate::glass::cover("search"))
             .children(crate::widgets::reaches(theme.overlay))
@@ -4086,7 +4092,6 @@ impl Shell {
             .flex_col()
             .items_center()
             .pt(px(80.))
-            .on_click(cx.listener(|this, _, window, cx| this.close_search(window, cx)))
             .child(
                 v_flex()
                     .id("search-panel")
@@ -5849,17 +5854,16 @@ impl Shell {
     }
 
     /// A sheet: a card over a scrim, with a title, what the sheet asks,
-    /// and a line of keys under it. Esc or a press off the card lets it go.
-    /// The card occludes, so a press in it let go outside does not close it.
+    /// and a line of keys under it. Esc or a press off the card lets it go
+    /// (`widgets::press_off`), and only the card hides what is under it
+    /// from the pointer.
     fn render_sheet(&self, id: &'static str, title: SharedString, body: Vec<AnyElement>, hint: SharedString, cancel: fn(&mut Self, &mut Window, &mut Context<Self>), cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         crate::widgets::fade_in(
             id,
-            div()
-                .id("sheet-scrim")
+            crate::widgets::press_off(div().id("sheet-scrim"), cx.listener(move |this, _, window, cx| cancel(this, window, cx)))
                 .absolute()
                 .inset_0()
-                .occlude()
                 .bg(theme.overlay)
                 .children(crate::glass::cover("sheet"))
                 .children(crate::widgets::reaches(theme.overlay))
@@ -5867,7 +5871,6 @@ impl Shell {
                 .flex_col()
                 .items_center()
                 .pt(px(if self.compact { 96. } else { 140. }))
-                .on_click(cx.listener(move |this, _, window, cx| cancel(this, window, cx)))
                 .child(
                     v_flex()
                         .id("sheet-card")

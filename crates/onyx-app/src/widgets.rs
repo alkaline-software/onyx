@@ -797,3 +797,33 @@ pub fn round_corners(ground: Hsla, round: f32) -> impl IntoElement {
     .left_0()
     .size_full()
 }
+
+/// Where each control that drops a menu was last drawn, by its id, so its
+/// menu drops from under it, not from where the pointer pressed.
+pub type Anchors = Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>;
+
+/// Laid in a control, keeps its bounds in `anchors` under `id` as it is drawn.
+pub fn anchor(anchors: &Anchors, id: &'static str) -> AnyElement {
+    let anchors = anchors.clone();
+    canvas(move |b, _, _| { anchors.borrow_mut().insert(id, b); }, |_, _, _, _| ()).absolute().top_0().left_0().size_full().into_any_element()
+}
+
+/// The layer over the whole window under a sheet's, a menu's or a list's
+/// card: a press anywhere off the card, either button, puts it away and
+/// goes no further, so nothing under it is pressed. It takes no hover:
+/// what stands beside the card answers the pointer as ever, and only the
+/// card, which occludes, hides what is under it from the pointer. A layer
+/// that occluded the window left everything beside a card dead to it
+/// (`docs/design.md`, The pointer).
+pub fn press_off<E: InteractiveElement>(el: E, off: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> E {
+    let off = Rc::new(off);
+    let right = off.clone();
+    el.on_mouse_down(MouseButton::Left, move |e, window, cx| {
+        swallow_click(window, cx);
+        off(e, window, cx)
+    })
+    .on_mouse_down(MouseButton::Right, move |e, window, cx| {
+        swallow_click(window, cx);
+        right(e, window, cx)
+    })
+}

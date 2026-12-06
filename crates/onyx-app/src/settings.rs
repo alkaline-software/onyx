@@ -1407,16 +1407,17 @@ impl Shell {
     fn stepper(&self, key: &'static str, value: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
         use onyx_core::config::TextSizes;
         let (down, up) = (TextSizes::step(value, false), TextSizes::step(value, true));
-        self.stepper_of(key, value, live, down, up, Rc::new(move |this: &mut Self, to, cx| this.set_sizes(|s| if key == "code" { s.code = to } else { s.note = to }, cx)), cx)
+        self.stepper_of(key, value, live, down, up, px(140.), Rc::new(move |this: &mut Self, to, cx| this.set_sizes(|s| if key == "code" { s.code = to } else { s.note = to }, cx)), cx)
     }
 
     /// A size with a press down and a press up, for a sheet.
-    pub(crate) fn stepper_with(&self, key: &'static str, value: f32, down: f32, up: f32, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
-        self.stepper_of(key, value, true, down, up, set, cx)
+    pub(crate) fn stepper_with(&self, key: &'static str, value: f32, down: f32, up: f32, w: Pixels, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
+        self.stepper_of(key, value, true, down, up, w, set, cx)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn stepper_of(&self, key: &'static str, value: f32, live: bool, down: f32, up: f32, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
+    #[allow(clippy::too_many_arguments)]
+    fn stepper_of(&self, key: &'static str, value: f32, live: bool, down: f32, up: f32, w: Pixels, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
         let track = if dark { theme.tab_bar_segmented } else { theme.muted };
@@ -1443,7 +1444,7 @@ impl Shell {
         let down = step(false, down, "icons/minus.svg", cx);
         let up = step(true, up, "icons/plus.svg", cx);
         h_flex()
-            .w(px(140.))
+            .w(w)
             .h(control_h())
             .p(px(3.))
             .gap(px(4.))
@@ -1595,12 +1596,16 @@ impl Shell {
             .children(crate::widgets::press_light(999.))
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .relative()
+            .child(crate::widgets::anchor(&self.anchors, "language-pill"))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                let at = ev.position() + point(px(-60.), px(16.));
                 let chosen = crate::i18n::chosen(&this.cfg.app.language);
                 let mut entries = vec![Entry::Choice { id: "system".into(), icon: "icons/globe.svg", label: t("System").into(), picture: false, chosen: chosen == "system" }, Entry::Rule];
                 entries.extend(crate::i18n::CHOICES.iter().map(|(code, flag, letters)| Entry::Choice { id: (*code).into(), icon: flag, label: (*letters).into(), picture: true, chosen: chosen == *code }));
-                this.menus.show("language", at, entries);
+                match this.anchors.borrow().get("language-pill").copied() {
+                    Some(b) => this.menus.show_under("language", b, entries),
+                    None => this.menus.show("language", ev.position(), entries),
+                }
                 cx.notify();
             }))
             .map(|d| if picture { d.child(img(icon).w(px(17.)).h(px(hand(12.)))) } else { d.child(Icon::default().path(icon).with_size(px(hand(14.)))) })
@@ -1644,11 +1649,15 @@ impl Shell {
             .cursor_pointer()
             .hover(|s| s.bg(theme.foreground.opacity(0.06)))
             .children(crate::widgets::press_light(999.))
+            .relative()
+            .child(crate::widgets::anchor(&self.anchors, "writing-pill"))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                let at = ev.position() + point(px(-60.), px(16.));
                 let chosen = this.cfg.editor.writing_language.clone();
                 let entries = WRITING.iter().map(|(key, flag, name)| Entry::Choice { id: (*key).into(), icon: flag, label: t(name).into(), picture: true, chosen: chosen == *key }).collect();
-                this.menus.show("writing-language", at, entries);
+                match this.anchors.borrow().get("writing-pill").copied() {
+                    Some(b) => this.menus.show_under("writing-language", b, entries),
+                    None => this.menus.show("writing-language", ev.position(), entries),
+                }
                 cx.notify();
             }))
             .child(img(flag).w(px(17.)).h(px(hand(12.))))

@@ -113,6 +113,9 @@ pub struct Menu {
     pub corner: Anchor,
     /// Its width, where it is to be as wide as what opened it; else its rows'.
     pub width: Option<Pixels>,
+    /// Its least width, where it drops from a control: as wide as the
+    /// control, or its rows' where they are wider.
+    pub least: Option<Pixels>,
     pub entries: Vec<Entry>,
     pub serial: u32,
 }
@@ -154,7 +157,17 @@ fn here(entries: Vec<Entry>) -> Vec<Entry> {
 impl Menus {
     pub fn show(&mut self, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
         self.serial += 1;
-        self.open = Some(Menu { what, at, corner: Anchor::TopLeft, width: None, entries: here(entries), serial: self.serial });
+        self.open = Some(Menu { what, at, corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), serial: self.serial });
+    }
+
+    /// The same, dropped from under a control that stands at `under`:
+    /// its top left a little below the control's bottom left, as wide as
+    /// the control at least.
+    pub fn show_under(&mut self, what: &'static str, under: Bounds<Pixels>, entries: Vec<Entry>) {
+        self.show(what, point(under.origin.x, under.bottom() + px(4.)), entries);
+        if let Some(m) = self.open.as_mut() {
+            m.least = Some(under.size.width);
+        }
     }
 
     /// The same, the menu's bottom left at `at`, so it rises from there,
@@ -293,6 +306,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
     });
     let body = v_flex()
         .when_some(m.width, |d, w| d.w(w))
+        .when_some(m.least, |d, w| d.min_w(w))
         .p(px(5.))
         .rounded(px(if crate::glass::on() && in_hand { 18. } else { hand(10.) }))
         .border_1()
@@ -315,25 +329,13 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
     };
     let sheet = div().absolute().inset_0();
     let sheet = match going {
-        // A press anywhere off the card puts it away.
-        None => sheet
-            .id("menu-sheet")
-            .occlude()
-            .on_mouse_down(MouseButton::Left, cx.listener({
-                let close = close.clone();
-                move |this, _, window, cx| {
-                    swallow_click(window, cx);
-                    close(this, cx)
-                }
-            }))
-            .on_mouse_down(MouseButton::Right, cx.listener({
-                let close = close.clone();
-                move |this, _, window, cx| {
-                    swallow_click(window, cx);
-                    close(this, cx)
-                }
-            }))
-            .into_any_element(),
+        // A press anywhere off the card puts it away; the pointer's hover
+        // beside the card is not taken (`widgets::press_off`).
+        None => crate::widgets::press_off(sheet.id("menu-sheet"), cx.listener({
+            let close = close.clone();
+            move |this, _, _, cx| close(this, cx)
+        }))
+        .into_any_element(),
         Some(_) => sheet.into_any_element(),
     };
     div()

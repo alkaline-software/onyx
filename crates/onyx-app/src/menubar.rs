@@ -1924,10 +1924,7 @@ impl MenuNote {
             return div().flex_1().into_any_element();
         }
         let mut rows = Vec::new();
-        if naming_root {
-            rows.push(self.naming_row(0, &theme));
-        }
-        self.tree_rows(&tree.children, 0, &theme, window, cx, &mut rows);
+        self.tree_rows(&root, &tree.children, 0, &theme, window, cx, &mut rows);
         let scroll = self.browse.scroll.clone();
         self.scrollers.name(&scroll);
         div()
@@ -1945,8 +1942,20 @@ impl MenuNote {
     /// The rows of a folder's entries, an open folder's after its row; a
     /// folder opening or shutting runs its rows' box up to their height or
     /// down, as the sidebar's do.
-    fn tree_rows(&self, entries: &[vault::Entry], depth: usize, theme: &gpui_component::Theme, window: &Window, cx: &mut Context<Self>, out: &mut Vec<AnyElement>) {
+    /// The row a new one is named in stands where it will be, as the
+    /// sidebar's (`Shell::tree_pieces`): a folder first in `dir`, a note
+    /// after the folders there.
+    #[allow(clippy::too_many_arguments)]
+    fn tree_rows(&self, dir: &Path, entries: &[vault::Entry], depth: usize, theme: &gpui_component::Theme, window: &Window, cx: &mut Context<Self>, out: &mut Vec<AnyElement>) {
+        let mut naming = self.browse.naming.as_ref().filter(|n| n.dir == dir).map(|n| n.folder);
+        if naming == Some(true) {
+            out.push(self.naming_row(depth, theme));
+            naming = None;
+        }
         for e in entries {
+            if !e.dir && naming.take().is_some() {
+                out.push(self.naming_row(depth, theme));
+            }
             out.push(self.tree_row(e, depth, theme, window, cx));
             if !e.dir {
                 continue;
@@ -1958,10 +1967,7 @@ impl MenuNote {
                 continue;
             }
             let mut inside = Vec::new();
-            if self.browse.naming.as_ref().is_some_and(|n| n.dir == e.path) {
-                inside.push(self.naming_row(depth + 1, theme));
-            }
-            self.tree_rows(&e.children, depth + 1, theme, window, cx, &mut inside);
+            self.tree_rows(&e.path, &e.children, depth + 1, theme, window, cx, &mut inside);
             match moving {
                 Some((opening, serial)) => {
                     let full = self.rows_in(e) as f32 * TREE_ROW_H;
@@ -1979,6 +1985,9 @@ impl MenuNote {
                 }
                 None => out.extend(inside),
             }
+        }
+        if naming.is_some() {
+            out.push(self.naming_row(depth, theme));
         }
     }
 
@@ -2217,10 +2226,10 @@ impl Render for MenuNote {
         // as a double line.
         let edge = theme.foreground.opacity(if theme.mode.is_dark() { 0.13 } else { 0.07 });
         // The tree's ground, a shade toward the main window's frame, which
-        // its sidebar stands on: darker than the note's in a light
-        // appearance, nowhere near the frame itself.
-        // A shade toward the main window's sidebar, lighter than it.
-        let side = ground.blend(theme.title_bar.opacity(0.16));
+        // its sidebar stands on, nowhere near the frame itself: in a light
+        // appearance a breath off the note's white, the light theme's own
+        // sidebar gray, as a sixth of the frame there read as a gray panel.
+        let side = ground.blend(theme.title_bar.opacity(if theme.mode.is_dark() { 0.16 } else { 0.07 }));
         let arrow_x = self.arrow_x;
         // The tree beside the note, run open or shut on the slide's clock.
         let shown = self.tree_t();

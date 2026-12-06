@@ -206,15 +206,6 @@
     "de": "Fenster schließen",
     "es": "Cerrar ventana"
   },
-  "Code font": {
-    "zh-Hans": "代码字体",
-    "zh-Hant": "程式碼字體",
-    "ja": "コードのフォント",
-    "ko": "코드 글꼴",
-    "fr": "Police du code",
-    "de": "Code-Schrift",
-    "es": "Fuente del código"
-  },
   "Collapse All Folders": {
     "zh-Hans": "折叠所有文件夹",
     "zh-Hant": "收合所有資料夾",
@@ -223,15 +214,6 @@
     "fr": "Réduire tous les dossiers",
     "de": "Alle Ordner einklappen",
     "es": "Contraer todas las carpetas"
-  },
-  "Color": {
-    "zh-Hans": "彩色",
-    "zh-Hant": "彩色",
-    "ja": "カラー",
-    "ko": "컬러",
-    "fr": "Couleur",
-    "de": "Farbe",
-    "es": "Color"
   },
   "Contents": {
     "zh-Hans": "目录",
@@ -791,15 +773,6 @@
     "de": "Hell",
     "es": "Claro"
   },
-  "Line spacing": {
-    "zh-Hans": "行距",
-    "zh-Hant": "行距",
-    "ja": "行間",
-    "ko": "줄 간격",
-    "fr": "Interligne",
-    "de": "Zeilenabstand",
-    "es": "Interlineado"
-  },
   "Link": {
     "zh-Hans": "链接",
     "zh-Hant": "連結",
@@ -808,24 +781,6 @@
     "fr": "Lien",
     "de": "Link",
     "es": "Enlace"
-  },
-  "Linked files": {
-    "zh-Hans": "链接的文件",
-    "zh-Hant": "連結的檔案",
-    "ja": "リンクしたファイル",
-    "ko": "링크한 파일",
-    "fr": "Fichiers liés",
-    "de": "Verlinkte Dateien",
-    "es": "Archivos enlazados"
-  },
-  "Loose": {
-    "zh-Hans": "宽松",
-    "zh-Hant": "寬鬆",
-    "ja": "広い",
-    "ko": "넓게",
-    "fr": "Aéré",
-    "de": "Weit",
-    "es": "Amplio"
   },
   "Margins": {
     "zh-Hans": "页边距",
@@ -970,15 +925,6 @@
     "fr": "Nouvelle note (⌘N)",
     "de": "Neue Notiz (⌘N)",
     "es": "Nueva nota (⌘N)"
-  },
-  "New page for each top heading": {
-    "zh-Hans": "每个一级标题另起一页",
-    "zh-Hant": "每個一級標題另起一頁",
-    "ja": "大見出しごとに改ページ",
-    "ko": "큰 제목마다 새 페이지",
-    "fr": "Nouvelle page à chaque titre principal",
-    "de": "Neue Seite für jede Hauptüberschrift",
-    "es": "Página nueva por cada título principal"
   },
   "New Vault": {
     "zh-Hans": "新建仓库",
@@ -1825,15 +1771,6 @@
     "fr": "Vignettes",
     "de": "Miniaturen",
     "es": "Miniaturas"
-  },
-  "Tight": {
-    "zh-Hans": "紧凑",
-    "zh-Hant": "緊密",
-    "ja": "狭い",
-    "ko": "좁게",
-    "fr": "Serré",
-    "de": "Eng",
-    "es": "Estrecho"
   },
   "Toggle Full Screen": {
     "zh-Hans": "进入或退出全屏幕",

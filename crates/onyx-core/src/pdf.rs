@@ -908,6 +908,12 @@ fn head(title: &str, lang: &str, look: &Look, chain: &[String], o: &PdfConfig, p
         s += "#title();\n\n";
     }
     if o.contents {
+        // One long page has one number: its contents are the headings
+        // alone in the words' ink, as on paper, each still leading to its
+        // place.
+        if o.long() {
+            s += "#show outline.entry: it => link(it.element.location(), text(fill: ink, it.indented(it.prefix(), it.body())))\n";
+        }
         s += "#context if query(heading).len() > 0 { outline(title: none, depth: 3, indent: 1.2em); v(1em) }\n";
         if o.breaks && !o.long() {
             s += "#pagebreak(weak: true);\n";
@@ -1119,9 +1125,106 @@ pub fn finished(chosen: &Path, ext: &str) -> PathBuf {
         .unwrap_or_else(|| chosen.with_extension(ext))
 }
 
+/// A formula set as the PDF sets it, for a page that cannot set math
+/// itself (Word, the web): a PNG, its measures in points, and how far it
+/// reaches under the words' baseline.
+pub struct Formula {
+    pub png: Vec<u8>,
+    pub width: f64,
+    pub height: f64,
+    pub depth: f64,
+}
+
+/// How many pixels a formula's point is drawn at: sharp on a Retina
+/// screen at twice the size, and on paper.
+const FORMULA_PIXELS: f64 = 4.;
+
+/// Sets a note's formulas with the PDF's math (MiTeX, New Computer Modern
+/// Math) at the words' size, each once: a page names a formula as often as
+/// it likes. One MiTeX or Typst refuses is none, and the writer keeps its
+/// source.
+pub struct MathSetter {
+    place: Option<Place>,
+    size: f64,
+    set: HashMap<(String, bool), Option<Arc<Formula>>>,
+}
+
+impl MathSetter {
+    pub fn new(size: f64) -> Self {
+        Self { place: None, size, set: HashMap::new() }
+    }
+
+    pub fn set(&mut self, src: &str, block: bool) -> Option<Arc<Formula>> {
+        let key = (src.to_string(), block);
+        if let Some(known) = self.set.get(&key) {
+            return known.clone();
+        }
+        let made = self.make(src, block).map(Arc::new);
+        self.set.insert(key, made.clone());
+        made
+    }
+
+    fn make(&mut self, src: &str, block: bool) -> Option<Formula> {
+        let typ = mitex::convert_math(src, None).ok()?;
+        let place = self.place.get_or_insert_with(|| {
+            let fonts = carried().to_vec();
+            let sources = SCOPE.iter().filter_map(|(path, text)| file_id(path).map(|id| (id, Source::new(id, text.to_string())))).collect();
+            let main = file_id("/main.typ").expect("a main file");
+            Place { book: LazyHash::new(FontBook::from_fonts(&fonts)), fonts, main: Source::new(main, String::new()), sources, files: HashMap::new() }
+        });
+        // A block is set as display math inline, so it has a baseline too.
+        // The line's edges are the glyphs' bounds, so nothing of a
+        // denominator or a root hangs out of the picture.
+        let body = if block { "math.display(body)" } else { "body" };
+        place.with_main(format!(
+            "#import \"/mitex/mod.typ\": mitex-scope\n#set page(width: auto, height: auto, margin: 1pt, fill: none)\n#set text(size: {}pt, fill: rgb(\"#1F1E1D\"), top-edge: \"bounds\", bottom-edge: \"bounds\")\n#show math.equation: set text(font: \"New Computer Modern Math\")\n#let body = eval({}, mode: \"math\", scope: mitex-scope)\n#text(size: 0.01pt, fill: rgb(0, 0, 0, 0))[x]#math.equation(block: false, {body})\n",
+            self.size,
+            quoted(&tighten(&typ))
+        ));
+        // Typst goes deep on its stack: on a thread with room, a panic stopped there.
+        let place = &*place;
+        let doc = std::thread::scope(|scope| std::thread::Builder::new().stack_size(STACK).spawn_scoped(scope, || std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| place.compile())).ok()?.ok()).ok()?.join().ok()?)?;
+        let page = doc.pages().first()?;
+        let size = page.frame.size();
+        let (width, height) = (size.x.to_pt(), size.y.to_pt());
+        // The line's baseline: where the marker set before the formula
+        // stands, as a run of text stands on its baseline, in whatever
+        // group the line is laid in.
+        fn marker(frame: &typst::layout::Frame, top: f64) -> Option<f64> {
+            frame.items().find_map(|(at, item)| match item {
+                typst::layout::FrameItem::Text(t) if t.size.to_pt() < 0.1 => Some(top + at.y.to_pt()),
+                typst::layout::FrameItem::Group(g) => marker(&g.frame, top + at.y.to_pt()),
+                _ => None,
+            })
+        }
+        let baseline = marker(&page.frame, 0.);
+        let depth = baseline.map_or(0., |b| (height - b).max(0.));
+        let pixmap = typst_render::render(page, &typst_render::RenderOptions { pixel_per_pt: typst::utils::Scalar::new(FORMULA_PIXELS), ..Default::default() });
+        let png = pixmap.encode_png().ok()?;
+        comemo::evict(8);
+        Some(Formula { png, width, height, depth })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A formula is set with its baseline: a fraction reaches well under
+    /// the words' line, a power barely; a block is set larger than inline,
+    /// and one MiTeX cannot read is none.
+    #[test]
+    fn formulas_are_set_on_the_baseline() {
+        let mut math = MathSetter::new(10.5);
+        let power = math.set("x^2", false).expect("a power");
+        let fraction = math.set("\\frac{1}{3}", false).expect("a fraction");
+        let block = math.set("\\frac{1}{3}", true).expect("a block");
+        assert!(!power.png.is_empty());
+        assert!(power.depth < 2., "{}", power.depth);
+        assert!(fraction.depth > 3., "{}", fraction.depth);
+        assert!(block.height > fraction.height);
+        assert!(math.set("\\frac{", false).is_none());
+    }
 
     #[test]
     fn a_region_prints_on_its_own_paper() {

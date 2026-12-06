@@ -859,11 +859,9 @@ impl Render for Picker {
         let grid = self.render_grid(rows_shown, &theme, cx);
         crate::widgets::fade_in(
             "folder-look",
-            div()
-                .id("look-scrim")
+            crate::widgets::press_off(div().id("look-scrim"), cx.listener(|this, _, _, cx| this.dismiss(cx)))
                 .absolute()
                 .inset_0()
-                .occlude()
                 .bg(theme.overlay)
                 .children(crate::glass::cover("look"))
                 .children(crate::widgets::reaches(theme.overlay))
@@ -871,7 +869,6 @@ impl Render for Picker {
                 .flex_col()
                 .items_center()
                 .pt(px(self.top))
-                .on_click(cx.listener(|this, _, _, cx| this.dismiss(cx)))
                 .child(
                     v_flex()
                         .id("look-card")

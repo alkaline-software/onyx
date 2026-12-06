@@ -719,7 +719,10 @@ mod documents {
         // its words.
         assert_eq!(bytes_of(&bytes, "word/media/image1.png").as_deref(), Some(DOT));
         assert!(bytes_of(&bytes, "word/media/image2.png").is_none());
-        assert_eq!(document.matches("<w:drawing>").count(), 2);
+        // The two formulas are set as the PDF sets them, each a picture
+        // of its own, its LaTeX the picture's words.
+        assert!(bytes_of(&bytes, "word/media/math1.png").is_some() && bytes_of(&bytes, "word/media/math2.png").is_some());
+        assert_eq!(document.matches("<w:drawing>").count(), 4);
         assert!(document.contains(">Gone<"));
         assert!(part(&bytes, "word/numbering.xml").expect("the numbering").contains("<w:start w:val=\"3\"/>"));
     }
@@ -767,6 +770,10 @@ mod documents {
         assert!(page.contains("<nav class=\"contents\">") && page.contains("href=\"#two\""));
         assert!(page.contains("id=\"note-1\"") && page.contains("href=\"#ref-1\""));
         assert!(!page.contains("alert(1)") && !page.contains("tags:"));
+        // The formulas are set as the PDF sets them, on the words' line,
+        // their LaTeX the pictures' words.
+        assert!(page.contains("<img class=\"math\"") && page.contains("alt=\"\\frac{a}{b}\"") && page.contains("vertical-align: -"));
+        assert!(!page.contains("<code class=\"math"));
         // The note opens with its name, which is not printed twice.
         assert!(!page.contains("class=\"title\""));
     }

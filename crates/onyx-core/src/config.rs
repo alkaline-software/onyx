@@ -205,6 +205,19 @@ impl PdfConfig {
     pub fn long(&self) -> bool {
         matches!(self.format.as_str(), "image" | "html")
     }
+
+    /// What the sheet does not offer stands at its default: the code's
+    /// face, the spacing, color, a page for each top heading and linked
+    /// files, whatever a settings file from when the sheet offered them
+    /// says, so no choice it no longer shows changes what it makes.
+    pub fn settle(&mut self) {
+        let fixed = Self::default();
+        self.mono = fixed.mono;
+        self.spacing = fixed.spacing;
+        self.color = fixed.color;
+        self.breaks = fixed.breaks;
+        self.attached = fixed.attached;
+    }
 }
 
 impl Default for PdfConfig {
@@ -281,6 +294,7 @@ impl Config {
     fn on_disk() -> Config {
         let mut cfg: Config = paths::read_json(&paths::config_file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         cfg.editor.key_custom();
+        cfg.pdf.settle();
         cfg
     }
 
@@ -297,6 +311,15 @@ impl Config {
 #[cfg(test)]
 mod custom_key_tests {
     use super::*;
+
+    /// A settings file from when the sheet offered more keeps what the
+    /// sheet still chooses and nothing else.
+    #[test]
+    fn export_choices_no_longer_offered_stand_at_their_defaults() {
+        let mut o = PdfConfig { format: "word".into(), paper: "a5".into(), landscape: true, margins: "large".into(), face: "inter".into(), mono: "mono".into(), size: 14., spacing: "loose".into(), name: false, numbers: false, contents: true, color: false, breaks: true, attached: false };
+        o.settle();
+        assert_eq!(o, PdfConfig { format: "word".into(), paper: "a5".into(), landscape: true, margins: "large".into(), face: "inter".into(), size: 14., name: false, numbers: false, contents: true, ..PdfConfig::default() });
+    }
 
     #[test]
     fn a_name_typed_before_custom_was_a_key_is_custom_now() {

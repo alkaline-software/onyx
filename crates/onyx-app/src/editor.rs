@@ -2556,6 +2556,11 @@ struct Prepainted {
     /// The hitbox with room each side for a table's handles, which stand
     /// out in the page's margin.
     wide: Hitbox,
+    /// The same room, laid over the frames and blocking nothing: hovered
+    /// while nothing that occludes stands over the note there (a sheet's
+    /// card, a menu, the find bar), the frames being the note's own. The
+    /// pointer's hover in the note goes by it.
+    over: Hitbox,
     /// The frames of the files the note embeds that show, laid out over
     /// their rows (`embed.rs`).
     frames: Vec<AnyElement>,
@@ -3002,7 +3007,8 @@ impl Element for EditorElement {
         stamp("editor prepaint");
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let far = px(cells::ADD + cells::ADD_GAP + 4.);
-        let wide = window.insert_hitbox(Bounds::new(point(bounds.origin.x - far, bounds.origin.y), size(bounds.size.width + far * 2., bounds.size.height + far)), HitboxBehavior::Normal);
+        let room = Bounds::new(point(bounds.origin.x - far, bounds.origin.y), size(bounds.size.width + far * 2., bounds.size.height + far));
+        let wide = window.insert_hitbox(room, HitboxBehavior::Normal);
         self.editor.update(cx, |e, cx| {
             e.origin = bounds.origin;
             e.read_pictures(cx);
@@ -3026,7 +3032,8 @@ impl Element for EditorElement {
             el.prepaint_at(b.origin, window, cx);
             frames.push(el);
         }
-        Prepainted { hitbox, wide, frames }
+        let over = window.insert_hitbox(room, HitboxBehavior::Normal);
+        Prepainted { hitbox, wide, over, frames }
     }
 
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), prepaint: &mut Prepainted, window: &mut Window, cx: &mut App) {
@@ -3299,12 +3306,19 @@ impl Element for EditorElement {
                 cx.notify();
             });
         });
-        let ed = editor.clone();
+        let (ed, over) = (editor.clone(), prepaint.over.clone());
         window.on_mouse_event(move |ev: &MouseMoveEvent, phase, window, cx| {
             if phase != DispatchPhase::Bubble {
                 return;
             }
-            let (x, y) = (f32::from(ev.position.x - bounds.origin.x), f32::from(ev.position.y - bounds.origin.y));
+            // Under a sheet's card, a menu or the find bar the note is not
+            // under the pointer: nothing of it lights (`docs/design.md`, The
+            // pointer). A drag begun in it goes on wherever the pointer goes.
+            let (x, y) = if ev.pressed_button.is_none() && !over.is_hovered(window) {
+                (-1e6, -1e6)
+            } else {
+                (f32::from(ev.position.x - bounds.origin.x), f32::from(ev.position.y - bounds.origin.y))
+            };
             ed.update(cx, |e, cx| {
                 if ev.pressed_button == Some(MouseButton::Left) && e.table_drag.is_some() {
                     // A move's card follows the pointer.

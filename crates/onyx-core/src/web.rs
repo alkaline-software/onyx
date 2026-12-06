@@ -57,6 +57,10 @@ struct Writer<'a> {
     doc: &'a Doc,
     /// Off, a tag's color is left out, as on paper.
     color: bool,
+    /// The note's formulas, set as the PDF sets them.
+    math: crate::pdf::MathSetter,
+    /// The words' size in points, which a formula's measures are told in.
+    size: f64,
     out: String,
     /// Each heading's anchor, in order, given as the contents are made.
     anchors: Vec<String>,
@@ -69,8 +73,7 @@ impl Writer<'_> {
             match w {
                 Inline::Text(t) => self.out.push_str(&esc(t)),
                 Inline::Code(t) => self.out += &format!("<code>{}</code>", esc(t)),
-                Inline::Math(m, false) => self.out += &format!("<code class=\"math\">{}</code>", esc(m)),
-                Inline::Math(m, true) => self.out += &format!("<code class=\"math display\">{}</code>", esc(m)),
+                Inline::Math(m, block) => self.formula(m, *block),
                 Inline::Break => self.out.push_str("<br>"),
                 Inline::Marked(Mark::Ink(..) | Mark::Wash(..), inner) if !self.color => self.words(inner),
                 Inline::Marked(mark, inner) => {
@@ -115,6 +118,19 @@ impl Writer<'_> {
                 }
             }
         }
+    }
+
+    /// A formula as the PDF sets it, a picture in ems so it grows with
+    /// the words around it, its foot under their baseline as far as the
+    /// formula reaches; its LaTeX as code where it cannot be set.
+    fn formula(&mut self, m: &str, block: bool) {
+        let m = m.trim();
+        let Some(f) = self.math.set(m, block) else {
+            self.out += &format!("<code class=\"math\">{}</code>", esc(m));
+            return;
+        };
+        let em = |pt: f64| format!("{:.3}em", pt / self.size);
+        self.out += &format!("<img class=\"math\" src=\"data:image/png;base64,{}\" alt=\"{}\" style=\"width: {}; height: {}; vertical-align: -{}\">", reading::base64(&f.png), esc(m), em(f.width), em(f.height), em(f.depth));
     }
 
     /// A picture as an `<img>`: its file written in, or its address; with
@@ -168,7 +184,11 @@ impl Writer<'_> {
                 let class = if lang.is_empty() { String::new() } else { format!(" class=\"language-{}\"", esc(lang)) };
                 self.out += &format!("<pre><code{class}>{}</code></pre>\n", esc(text));
             }
-            Block::Math(m) => self.out += &format!("<pre class=\"math\"><code>{}</code></pre>\n", esc(m)),
+            Block::Math(m) => {
+                self.out.push_str("<p class=\"math\">");
+                self.formula(m, true);
+                self.out.push_str("</p>\n");
+            }
             Block::List { start, items } => {
                 let tasks = items.iter().any(|i| i.task.is_some());
                 let (open, close) = match start {
@@ -350,7 +370,8 @@ code, pre {{ font-family: {code}; font-size: 0.86em; }}
 code {{ background: {chip}; border-radius: 3pt; padding: 0.1em 0.25em; }}
 pre {{ background: {plate}; border-radius: 5pt; padding: 0.9em 1em; margin: 1.2em 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; tab-size: 4; }}
 pre code {{ background: none; padding: 0; font-size: 1em; }}
-pre.math {{ text-align: center; background: none; }}
+p.math {{ text-align: center; margin: 1em 0; }}
+img.math {{ max-width: none; }}
 mark {{ background: {wash}; color: inherit; border-radius: 2pt; padding: 0 0.1em; }}
 blockquote {{ margin: 1.2em 0; padding: 0.1em 0 0.1em 1em; border-left: 2pt solid {accent}; }}
 blockquote > :last-child {{ margin-bottom: 0; }}
@@ -398,7 +419,7 @@ p.leaf img {{ display: block; width: 100%; border: 0.5pt solid {border}; }}
 "#
     );
 
-    let mut w = Writer { doc: &doc, color: o.color, out: String::new(), anchors: anchors.clone(), heading: 0 };
+    let mut w = Writer { doc: &doc, color: o.color, math: crate::pdf::MathSetter::new(size as f64), size: size as f64, out: String::new(), anchors: anchors.clone(), heading: 0 };
     if let Some(title) = &doc.title {
         w.out += &format!("<h1 class=\"title\">{}</h1>\n", esc(title));
     }

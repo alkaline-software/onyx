@@ -256,6 +256,23 @@ impl Shell {
         cx.notify();
     }
 
+    /// Where, among the rows in view, a new one's row stands in `dir`:
+    /// a folder first in it, a note after its folders and whatever of
+    /// them is open, as `tree_pieces` lays it.
+    pub(crate) fn making_at(&self, dir: &Path, folder: bool) -> usize {
+        let rows = self.visible_rows();
+        let start = rows.iter().position(|(p, _)| p == dir).map_or(0, |i| i + 1);
+        if folder {
+            return start;
+        }
+        rows[start..].iter().position(|(p, is_dir)| !p.starts_with(dir) || p == dir || (p.parent() == Some(dir) && !is_dir)).map_or(rows.len(), |i| start + i)
+    }
+
+    /// A row kept in sight: the row the keys stand on, a new one's.
+    pub(crate) fn keep_row_in_sight(&self, ix: usize) {
+        self.scroll_to_cursor(ix)
+    }
+
     /// The row the keys stand on kept in sight.
     fn scroll_to_cursor(&self, ix: usize) {
         let view = f32::from(self.side_scroll.bounds().size.height);
