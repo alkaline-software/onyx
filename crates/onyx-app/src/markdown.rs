@@ -63,6 +63,8 @@ pub struct LineInfo {
     pub list_depth: usize,
     /// Where a task line's words begin, for striking a done task through.
     pub task_done: bool,
+    /// The bytes of the line's indent that belong to the blocks around it, as markdown reads them: a list item's, up to the column its words start at, and a fence's own indent, which its code is set in from. They are never drawn, so a line in an item stands at the item's words and a fenced block's every line starts at its edge.
+    pub lead: Range<usize>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -221,8 +223,129 @@ impl Analysis {
     }
 }
 
-/// The text read whole.
+/// A setext underline that is a list being started: one or two dashes under a line are what typing "- " under it shows before the item has words, and drawing the line above as a heading until then flashed it large. Three or more are an underline meant as one.
+fn starts_list(under: &str) -> bool {
+    !under.is_empty() && under.len() < 3 && under.chars().all(|c| c == '-')
+}
+
+/// How many columns an indent takes, a tab to the next stop of four.
+fn indent_columns(indent: &str) -> usize {
+    indent.bytes().fold(0, |c, b| if b == b'\t' { (c / 4 + 1) * 4 } else { c + 1 })
+}
+
+/// How many bytes of a line's indent stand before `column`: what a block around the line takes off it.
+fn indent_within(body: &str, column: usize) -> usize {
+    let mut c = 0;
+    body.bytes()
+        .take_while(|&b| {
+            let go = c < column && (b == b' ' || b == b'\t');
+            c = if b == b'\t' { (c / 4 + 1) * 4 } else { c + 1 };
+            go
+        })
+        .count()
+}
+
+/// The column a list item's words start at, from its first line, as markdown counts it: past its marker and the spaces after it, or one space past the marker when the line has no words or five spaces or more follow it (the item then starts with indented code).
+fn content_column(body: &str) -> Option<usize> {
+    let item = list_line(body)?;
+    let rest = &body[item.indent.len()..];
+    let core = match item.kind {
+        ListKind::Ordered(_) => rest.bytes().take_while(u8::is_ascii_digit).count() + 1,
+        _ => 1,
+    };
+    let after = rest.get(core..)?;
+    let spaces = after.len() - after.trim_start_matches(' ').len();
+    let spaces = if after.trim().is_empty() || spaces > 4 { 1 } else { spaces };
+    Some(indent_columns(&item.indent) + core + spaces)
+}
+
+/// A list's mark alone on its line with no space after it ("-", "*", "1.") is not an item yet: it reads as the words typed, and the space typed after it makes it one, so the bullet comes with the space. Read as markdown reads it, a bare "-" is an empty item, and under a line of words it makes those words a heading. The mark is masked for the parser alone, at its own length, so every offset holds.
+fn mask_bare_marks(text: &str) -> std::borrow::Cow<'_, str> {
+    let mut out: Option<String> = None;
+    let mut start = 0;
+    for line in text.split('\n') {
+        let at = quote_line(line).map_or(0, |(_, at)| at);
+        let body = &line[at..];
+        let mark = body.trim_start_matches([' ', '\t']);
+        let lead = body.len() - mark.len();
+        let number = mark.len() >= 2 && mark.len() <= 10 && mark.ends_with(['.', ')']) && mark[..mark.len() - 1].bytes().all(|b| b.is_ascii_digit());
+        if lead < 4 && (matches!(mark, "-" | "*" | "+") || number) {
+            let from = start + at + lead;
+            out.get_or_insert_with(|| text.to_string()).replace_range(from..from + mark.len(), &"x".repeat(mark.len()));
+        }
+        start += line.len() + 1;
+    }
+    out.map_or(std::borrow::Cow::Borrowed(text), std::borrow::Cow::Owned)
+}
+
+/// Whether an emphasis is made of `*`s that stand between two digits, at its opening or its closing: `16*0.9` is a product, so its stars stay as they are written. Markdown reads them as marks, since a `*` may open emphasis inside a word; a letter on both sides still may, as Chinese words around bold ones have no spaces between them.
+fn times_signs(text: &str, s: &Span) -> bool {
+    let digit = |b: Option<&u8>| b.is_some_and(u8::is_ascii_digit);
+    matches!(s.kind, SpanKind::Em | SpanKind::Strong)
+        && [&s.open, &s.close].into_iter().any(|m| {
+            !m.is_empty() && text.as_bytes().get(m.clone()).is_some_and(|b| b.iter().all(|c| *c == b'*')) && digit(m.start.checked_sub(1).and_then(|i| text.as_bytes().get(i))) && digit(text.as_bytes().get(m.end))
+        })
+}
+
+/// The addresses written bare in a run of words, as GitHub reads them (`https://…`, `http://…`, `www.…`): each a link with no marks, which pulldown-cmark does not find. One starts a word or follows `*`, `_`, `~` or `(`, and runs to a space or a `<`; the punctuation that ends a sentence is not part of it, nor a `)` it does not open.
+fn bare_links(text: &str, run: Range<usize>) -> Vec<Span> {
+    let s = &text[run.clone()];
+    let mut out = Vec::new();
+    let mut at = 0;
+    while at < s.len() {
+        let rest = &s[at..];
+        let lead = s[..at].chars().next_back().is_none_or(|c| c.is_whitespace() || matches!(c, '*' | '_' | '~' | '('));
+        let scheme = ["https://", "http://", "www."].into_iter().find(|p| rest.get(..p.len()).is_some_and(|h| h.eq_ignore_ascii_case(p)));
+        let Some(scheme) = scheme.filter(|_| lead) else {
+            at += rest.chars().next().map_or(1, char::len_utf8);
+            continue;
+        };
+        let mut end = rest.find(|c: char| c.is_whitespace() || c == '<').unwrap_or(rest.len());
+        loop {
+            let url = &rest[..end];
+            let Some(last) = url.chars().next_back() else { break };
+            let unopened = last == ')' && url.matches(')').count() > url.matches('(').count();
+            if matches!(last, '?' | '!' | '.' | ',' | ':' | ';' | '*' | '_' | '~' | '\'' | '"') || unopened {
+                end -= last.len_utf8();
+            } else {
+                break;
+            }
+        }
+        let url = &rest[..end];
+        // Something past the scheme, and a domain with a dot after `www.`.
+        if url.len() > scheme.len() && (scheme != "www." || url[scheme.len()..].contains('.')) {
+            let from = run.start + at;
+            let to = from + end;
+            let dest = if scheme == "www." { format!("http://{url}") } else { url.to_string() };
+            out.push(Span { range: from..to, kind: SpanKind::Link(dest), open: from..from, close: to..to });
+            at += end;
+        } else {
+            at += scheme.len();
+        }
+    }
+    out
+}
+
+/// The text read whole. The parser is a third party's and what is made of
+/// its places slices the text by them, so the reading runs where a panic
+/// is caught: a text that cannot be read is shown as plain lines.
 pub fn analyze(text: &str) -> Analysis {
+    std::panic::catch_unwind(|| read(text)).unwrap_or_else(|_| plain(text))
+}
+
+/// Every line as words or as blank, with nothing else known of it.
+fn plain(text: &str) -> Analysis {
+    let line_starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
+    let n = line_starts.len();
+    let blank = |i: usize| {
+        let end = line_starts.get(i + 1).map_or(text.len(), |e| e - 1);
+        text.get(line_starts[i]..end).is_none_or(|l| l.trim().is_empty())
+    };
+    let lines = (0..n).map(|i| LineInfo { kind: if blank(i) { LineKind::Blank } else { LineKind::Text }, ..Default::default() }).collect();
+    Analysis { lines, line_spans: vec![Vec::new(); n], line_starts, ..Default::default() }
+}
+
+fn read(text: &str) -> Analysis {
     let line_starts: Vec<usize> = std::iter::once(0).chain(text.match_indices('\n').map(|(i, _)| i + 1)).collect();
     let n = line_starts.len();
     let line_text = |i: usize| -> &str {
@@ -242,10 +365,13 @@ pub fn analyze(text: &str) -> Analysis {
     let mut opts = Options::empty();
     opts.insert(Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_MATH | Options::ENABLE_WIKILINKS | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS | Options::ENABLE_FOOTNOTES);
     // Read in parts, so a picture alone on its line ends its block of HTML
-    // (`html::parts`); each part's places are the note's.
-    let events = onyx_core::html::parts(text, opts).into_iter().flat_map(|part| {
+    // (`html::parts`); each part's places are the note's. A list's mark
+    // alone on its line is masked for the parser (`mask_bare_marks`).
+    let masked = mask_bare_marks(text);
+    let masked = masked.as_ref();
+    let events = onyx_core::html::parts(masked, opts).into_iter().flat_map(|part| {
         let at = part.start;
-        Parser::new_ext(&text[part], opts).into_offset_iter().map(move |(ev, r)| (ev, r.start + at..r.end + at))
+        Parser::new_ext(&masked[part], opts).into_offset_iter().map(move |(ev, r)| (ev, r.start + at..r.end + at))
     });
 
     // The lists open around the parser's place, as indices into `a.lists`.
@@ -261,8 +387,24 @@ pub fn analyze(text: &str) -> Analysis {
     let mut item_line: Option<usize> = None;
     // Tags among the words waiting for their closing one.
     let mut tags: Vec<(String, Style, Range<usize>)> = Vec::new();
+    // The run of words the parser has handed over in pieces, outside any
+    // link and any code, read for addresses written bare once it ends.
+    let mut words: Option<Range<usize>> = None;
 
     for (ev, r) in events {
+        let bare = matches!(ev, Event::Text(_))
+            && links.is_empty()
+            && !tags.iter().any(|(_, style, _)| matches!(style, Style::Link(_)))
+            && !matches!(lines[line_of(r.start)].kind, LineKind::Code | LineKind::FenceOpen(_) | LineKind::FenceClose | LineKind::Html | LineKind::FrontMatter | LineKind::FrontMatterEdge);
+        match words.as_mut() {
+            Some(run) if bare && run.end == r.start => run.end = r.end,
+            _ => {
+                if let Some(run) = words.take() {
+                    a.spans.extend(bare_links(text, run));
+                }
+                words = bare.then(|| r.clone());
+            }
+        }
         match ev {
             Event::Start(Tag::Heading { level, .. }) => {
                 let line = line_of(r.start);
@@ -284,7 +426,7 @@ pub fn analyze(text: &str) -> Analysis {
                     }
                     lines[line].kind = LineKind::Heading(level as u8);
                     lines[line].marks = marks;
-                } else {
+                } else if !starts_list(line_text(last_line_of(&r)).trim()) {
                     lines[line].kind = LineKind::Heading(level as u8);
                     let under = last_line_of(&r);
                     if under > line && under < n {
@@ -315,8 +457,25 @@ pub fn analyze(text: &str) -> Analysis {
                     lines[line].list = Some(ListMark { marker: from..from + item.marker.len(), kind: item.kind, depth });
                     lines[line].task_done = matches!(item.kind, ListKind::Task(true));
                 }
+                // Under its first line, the indent up to the column the
+                // item's words start at is the item's, not the line's.
+                let column = content_column(&t[body_start..]);
+                // The item's own line and the lines written in under it. A
+                // line after it written at the margin (markdown's lazy line,
+                // or a line left empty) stands at the margin as it is
+                // written: drawn at the item's indent, the caret stood there
+                // on a list just ended and the words typed came out at the
+                // margin.
                 for l in line..=last_line_of(&r).min(n - 1) {
-                    lines[l].list_depth = lines[l].list_depth.max(depth + 1);
+                    let t = line_text(l);
+                    let at = quote_line(t).map_or(0, |(_, at)| at);
+                    let body = &t[at..];
+                    if l == line || body.starts_with([' ', '\t']) {
+                        lines[l].list_depth = lines[l].list_depth.max(depth + 1);
+                    }
+                    if let (true, Some(column)) = (l > line, column) {
+                        lines[l].lead = at..at + indent_within(body, column);
+                    }
                 }
                 if let Some(&ix) = lists.last() {
                     a.lists[ix].items.push(line);
@@ -340,6 +499,34 @@ pub fn analyze(text: &str) -> Analysis {
             Event::Start(Tag::CodeBlock(kind)) => {
                 let first = line_of(r.start);
                 let last = last_line_of(&r).min(n - 1);
+                // Every line of the block stands where its first does, a
+                // blank one inside it too.
+                let depth = lines[first].list_depth;
+                for l in first..=last {
+                    lines[l].list_depth = depth;
+                }
+                if let CodeBlockKind::Fenced(_) = &kind {
+                    // The fences' indent goes whole; the code's as far as the
+                    // opening fence's reaches, as markdown takes it off.
+                    let body = |l: usize| {
+                        let t = line_text(l);
+                        let at = quote_line(t).map_or(0, |(_, at)| at);
+                        (at, &t[at..])
+                    };
+                    let blank_lead = |t: &str| t.len() - t.trim_start_matches([' ', '\t']).len();
+                    let (_, fence) = body(first);
+                    let column = indent_columns(&fence[..blank_lead(fence)]);
+                    let closed = last > first && ["```", "~~~"].iter().any(|f| body(last).1.trim_start().starts_with(f));
+                    for l in first..=last {
+                        let (at, t) = body(l);
+                        let fence_line = l == first || (closed && l == last);
+                        let k = if fence_line { blank_lead(t) } else { indent_within(t, column) };
+                        // An item's own indent is taken off whatever the
+                        // fence's is (a fence on the item's first line).
+                        let item = lines[l].lead.len();
+                        lines[l].lead = at..at + k.max(item);
+                    }
+                }
                 match kind {
                     CodeBlockKind::Fenced(lang) => {
                         let fence_of = |t: &str| t.trim_start().starts_with("```") || t.trim_start().starts_with("~~~");
@@ -520,6 +707,11 @@ pub fn analyze(text: &str) -> Analysis {
             }
         }
     }
+    if let Some(run) = words.take() {
+        a.spans.extend(bare_links(text, run));
+    }
+    // `16*0.9 … 15*0.9` is two products, not words in italics.
+    a.spans.retain(|s| !times_signs(text, s));
 
     // A quote's marks on each of its lines, by the depth the parser gave it.
     for (i, info) in lines.iter_mut().enumerate() {
@@ -545,6 +737,23 @@ pub fn analyze(text: &str) -> Analysis {
                 }
             }
         }
+    }
+
+    // A mark and its space with nothing after it, under a line of words,
+    // is an item too: markdown lets an empty item go on the paragraph over
+    // it, so the bullet came only with the first word typed after it, and
+    // the space that is to make it one changed nothing.
+    for l in 1..n {
+        if lines[l].kind != LineKind::Text || lines[l].list.is_some() || lines[l - 1].kind != LineKind::Text {
+            continue;
+        }
+        let t = line_text(l);
+        let at = quote_line(t).map_or(0, |(_, at)| at);
+        let Some(item) = list_line(&t[at..]).filter(|i| i.body.trim().is_empty() && i.marker.ends_with(' ')) else { continue };
+        let from = at + item.indent.len();
+        let depth = (indent_columns(&item.indent) / 2).min(lines[l - 1].list_depth);
+        lines[l].list = Some(ListMark { marker: from..from + item.marker.len(), kind: item.kind, depth });
+        lines[l].list_depth = lines[l].list_depth.max(depth + 1);
     }
 
     a.spans.sort_by(|x, y| x.range.start.cmp(&y.range.start).then(y.range.end.cmp(&x.range.end)));
@@ -759,6 +968,7 @@ pub struct Shown {
 impl Shown {
     /// `source` with `hidden` taken out. The ranges are in the line's bytes,
     /// in any order, and may overlap.
+    #[cfg(test)]
     pub fn new(source: &str, hidden: &[Range<usize>]) -> Shown {
         Self::with(source, hidden, &[])
     }
@@ -899,6 +1109,116 @@ mod tests {
         assert_eq!(kinds[20], &LineKind::Rule);
         assert_eq!(kinds[21], &LineKind::Heading(1));
         assert_eq!(kinds[22], &LineKind::SetextUnderline);
+    }
+
+    #[test]
+    fn a_fenced_block_in_an_item_loses_the_items_indent_and_the_fences() {
+        // At four spaces after a blank line, and at three right under the
+        // item's words: both blocks are the items', every line at their
+        // depth, and what is taken off is the item's column (3) and then as
+        // much as the fence stands in past it.
+        let text = "1. **Clean**: delete it:\n\n    ```bash\n    rm -rf a b\n      kept\n\n    ```\n\n\n2. **Install**: run:\n   ```r\n   devtools::install(force = TRUE)\n   ```\n";
+        let a = analyze(text);
+        let leads: Vec<Range<usize>> = a.lines.iter().map(|l| l.lead.clone()).collect();
+        assert_eq!(a.lines[2].kind, LineKind::FenceOpen("bash".into()));
+        assert_eq!(leads[2..7], [0..4, 0..4, 0..4, 0..0, 0..4]);
+        assert_eq!(a.lines[10].kind, LineKind::FenceOpen("r".into()));
+        assert_eq!(leads[10..13], [0..3, 0..3, 0..3]);
+        // The blank line inside the block stands with the block.
+        assert!(a.lines[2..7].iter().chain(&a.lines[10..13]).all(|l| l.list_depth == 1));
+        assert_eq!(a.code_blocks.len(), 2);
+        // An item's first line keeps its own indent: the marker hides it.
+        assert_eq!(a.lines[0].lead, 0..0);
+    }
+
+    #[test]
+    fn an_items_indent_is_its_words_column() {
+        let a = analyze("1. one\n\n     two\n- a\n  b\n\n10.  c\n     d\n");
+        assert_eq!(a.lines[2].lead, 0..3);
+        assert_eq!(a.lines[4].lead, 0..2);
+        // Two spaces after the marker: the words start one further in.
+        assert_eq!(a.lines[7].lead, 0..5);
+        // A fence at the margin keeps its code as written; one in by two
+        // spaces takes up to two off each line.
+        let a = analyze("  ```\n    x\n y\n  ```\n");
+        assert_eq!(a.lines.iter().map(|l| l.lead.clone()).collect::<Vec<_>>()[..4], [0..2, 0..2, 0..1, 0..2]);
+        assert_eq!(analyze("```\n  x\n```\n").lines[1].lead, 0..0);
+    }
+
+    #[test]
+    fn a_line_at_the_margin_after_an_item_stands_at_the_margin() {
+        // A list ended by ↩ on an empty item: the line left, and what is
+        // typed on it, are at the margin, empty or not.
+        for text in ["1. one\n2. two\n", "1. one\n2. two\nNext", "1. one\n2. two\n\n\nPlease"] {
+            assert_eq!(analyze(text).lines[2].list_depth, 0, "{text:?}");
+        }
+        // Lines written in under an item are the item's.
+        let a = analyze("- one\n  more\n  - two\n    deeper\n");
+        assert_eq!(a.lines.iter().map(|l| l.list_depth).collect::<Vec<_>>()[..4], [1, 1, 2, 2]);
+    }
+
+    #[test]
+    fn a_mark_is_an_item_once_its_space_is_typed() {
+        // The dash alone is the words typed: no bullet, and the line over it no heading.
+        for text in ["-", "*", "1.", "> -"] {
+            assert!(analyze(text).lines[0].list.is_none(), "{text:?}");
+        }
+        let a = analyze("A\n-");
+        assert_eq!((&a.lines[0].kind, &a.lines[1].kind), (&LineKind::Text, &LineKind::Text));
+        // The space makes it an item, under words too.
+        assert_eq!(analyze("- ").lines[0].list.as_ref().map(|m| m.kind), Some(ListKind::Bullet));
+        assert_eq!(analyze("A\n- ").lines[1].list.as_ref().map(|m| m.kind), Some(ListKind::Bullet));
+        assert_eq!(analyze("1. ").lines[0].list.as_ref().map(|m| m.kind), Some(ListKind::Ordered(1)));
+        assert!(analyze("- a").lines[0].list.is_some());
+        assert_eq!(analyze("---").lines[0].kind, LineKind::Rule);
+    }
+
+    #[test]
+    fn an_address_written_bare_is_a_link() {
+        let links = |text: &str| -> Vec<(String, String)> {
+            analyze(text)
+                .spans
+                .into_iter()
+                .filter_map(|s| match s.kind {
+                    SpanKind::Link(url) => Some((text[s.range].to_string(), url)),
+                    _ => None,
+                })
+                .collect()
+        };
+        let url = "https://example.com/jobs/view/ai-engineering-lead-4483253805";
+        assert_eq!(links(&format!("- **Link:** {url}")), vec![(url.to_string(), url.to_string())]);
+        // Its words are its own: nothing hides.
+        let a = analyze(&format!("see {url} now"));
+        let s = a.spans.iter().find(|s| matches!(s.kind, SpanKind::Link(_))).unwrap();
+        assert!(s.open.is_empty() && s.close.is_empty() && s.inner() == s.range);
+        assert_eq!(links("at https://a.com/x_y_z."), vec![("https://a.com/x_y_z".into(), "https://a.com/x_y_z".into())]);
+        assert_eq!(links("(see https://en.wikipedia.org/wiki/Rust_(language))"), vec![("https://en.wikipedia.org/wiki/Rust_(language)".into(), "https://en.wikipedia.org/wiki/Rust_(language)".into())]);
+        assert_eq!(links("go to www.example.com, then"), vec![("www.example.com".into(), "http://www.example.com".into())]);
+        // A link written as one, code, a wikilink and a word that only holds one are not.
+        assert_eq!(links("[words](https://a.com)"), vec![("[words](https://a.com)".into(), "https://a.com".into())]);
+        assert!(links("`https://a.com` and\n\n```\nhttps://b.com\n```").is_empty());
+        assert!(links("xhttps://a.com and www. and https://").is_empty());
+        assert!(links("<a href=\"https://a.com\">https://a.com</a>").iter().all(|(w, _)| w.starts_with('<')));
+    }
+
+    #[test]
+    fn a_star_between_digits_is_a_times_sign() {
+        let styled = |text: &str| analyze(text).spans.iter().filter(|s| matches!(s.kind, SpanKind::Em | SpanKind::Strong)).count();
+        assert_eq!(styled("so 16*0.9=14.4, and 15*0.9=13.5 here"), 0);
+        assert_eq!(styled("2**3 and 4**2"), 0);
+        assert_eq!(styled("an *italic* word, x*y*z and **bold**"), 3);
+        assert_eq!(styled("这是**重点**内容"), 1);
+    }
+
+    #[test]
+    fn a_dash_under_words_starts_a_list() {
+        for under in ["-", "- ", "--"] {
+            let a = analyze(&format!("surveydown:\n{under}"));
+            assert_eq!((&a.lines[0].kind, &a.lines[1].kind), (&LineKind::Text, &LineKind::Text), "{under:?}");
+        }
+        let a = analyze("Title\n---");
+        assert_eq!((&a.lines[0].kind, &a.lines[1].kind), (&LineKind::Heading(2), &LineKind::SetextUnderline));
+        assert_eq!(analyze("Title\n=").lines[0].kind, LineKind::Heading(1));
     }
 
     #[test]

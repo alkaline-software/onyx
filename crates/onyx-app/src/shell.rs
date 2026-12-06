@@ -39,12 +39,26 @@ use crate::tabs::{Item as TabItem, Tabs};
 use crate::ui_state::{Rect, UiState};
 use crate::widgets::{choice_pill, float_shadow, hand, kbd_hint, key_text, page_in, small_pill, swallow_click, tip, Fig, Motion, Press, FOLD_ANIM, SLIDE};
 
-actions!(onyx, [ExportPdf, PrintNote, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, CloseVault, ChooseContainer, ToggleSource, ToggleTerminal, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
+actions!(onyx, [ExportPdf, PrintNote, GoHome, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, CloseVault, ChooseContainer, ToggleSource, ToggleTerminal, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
 
 /// The key context of the main window.
 pub const KEY_CONTEXT: &str = "Shell";
 /// The key context of a sheet over the window.
 pub(crate) const SHEET_CONTEXT: &str = "Sheet";
+
+/// Where a name is written, as Emaki writes a session's: where it was
+/// asked for. A row of the tree or of the assets, a tab, the vault's
+/// band or its switch; or the note's own title over its words, where a
+/// compact window has neither row nor tab in sight.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum NameAt {
+    #[default]
+    Row,
+    Tab,
+    Band,
+    Switch,
+    Title,
+}
 
 pub(crate) mod library;
 pub(crate) mod places;
@@ -158,7 +172,6 @@ const SOURCE_HEAD: f32 = 8.;
 /// The gap between the note's sheet and a pane beside it, the source's or
 /// the terminal's: half the page's margin, so the three read as one row.
 const PANE_GAP: f32 = 8.;
-/// The vaults the landing page offers, the last opened first.
 const SHEET_GUTTER: f32 = 32.;
 /// The least the window is dragged to.
 pub const MIN_W: Pixels = px(720.);
@@ -418,6 +431,10 @@ pub struct Shell {
     rename: Option<PathBuf>,
     making: Option<(PathBuf, bool)>,
     rename_input: Entity<InputState>,
+    /// Where the rename under way is written, and where the last menu
+    /// that can ask one was opened.
+    rename_at: NameAt,
+    pub(crate) menu_at: NameAt,
     /// A new vault under way: the sheet, and the field for its name.
     new_vault: Option<NewVaultSheet>,
     vault_input: Entity<InputState>,
@@ -564,6 +581,8 @@ pub(crate) const TREE_FIRST: f32 = 4000.;
 /// One piece of the tree as drawn (`Shell::render_tree`).
 enum Piece<'a> {
     Row(&'a vault::Entry, usize),
+    /// A note or a folder being named, first in its folder (`making`).
+    Making(usize),
     /// A folder's children on their way in or out: whether in, the
     /// change's number, and how far along, as a share of their height.
     Fold { folder: &'a vault::Entry, inside: Vec<Piece<'a>>, opening: bool, serial: u32, at: f32 },
@@ -573,7 +592,7 @@ impl Piece<'_> {
     /// The rows in it, folds and all.
     fn rows(&self) -> usize {
         match self {
-            Piece::Row(..) => 1,
+            Piece::Row(..) | Piece::Making(_) => 1,
             Piece::Fold { inside, .. } => inside.iter().map(Piece::rows).sum(),
         }
     }
@@ -581,7 +600,7 @@ impl Piece<'_> {
     /// What it stands for in the list now.
     fn height(&self) -> f32 {
         match self {
-            Piece::Row(..) => tree_row_h(),
+            Piece::Row(..) | Piece::Making(_) => tree_row_h(),
             Piece::Fold { at, .. } => self.rows() as f32 * tree_row_h() * at,
         }
     }
@@ -625,12 +644,17 @@ impl Shell {
         .detach();
         let rename_input = cx.new(|cx| InputState::new(window, cx));
         cx.subscribe_in(&rename_input, window, |this, _, ev: &InputEvent, window, cx| {
-            if let InputEvent::PressEnter { .. } = ev {
-                if this.making.is_some() {
-                    this.finish_making(window, cx);
-                } else {
-                    this.finish_rename(window, cx);
+            match ev {
+                InputEvent::PressEnter { .. } if this.making.is_some() => this.finish_making(window, cx),
+                InputEvent::PressEnter { .. } => this.finish_rename(true, window, cx),
+                // Left for somewhere else: a new name is kept, as Emaki
+                // keeps one; a note or folder not yet made is not made.
+                InputEvent::Blur if this.making.is_some() => {
+                    this.making = None;
+                    cx.notify();
                 }
+                InputEvent::Blur if this.rename.is_some() => this.finish_rename(false, window, cx),
+                _ => {}
             }
         })
         .detach();
@@ -756,7 +780,7 @@ impl Shell {
             _ => {}
         }
         let mut shell = Self {
-            look: Self::look_of(&cfg.editor),
+            look: Self::look_of(&cfg.editor, cx),
             source_on: ui.source_open.unwrap_or(false),
             source_anim: None,
             source_share: ui.source_share.unwrap_or(0.5).clamp(0.1, 0.9),
@@ -861,6 +885,8 @@ impl Shell {
             rename: None,
             making: None,
             rename_input,
+            rename_at: NameAt::Row,
+            menu_at: NameAt::Row,
             new_vault: None,
             vault_input,
             link_sheet: None,
@@ -981,19 +1007,21 @@ impl Shell {
     }
 
     /// The faces and size the editors are set in, from the settings.
-    pub(crate) fn look_of(e: &onyx_core::config::EditorConfig) -> Look {
+    pub(crate) fn look_of(e: &onyx_core::config::EditorConfig, cx: &mut App) -> Look {
         let sizes = e.text_sizes();
         let (text_family, mono_family) = (crate::fonts::text_family(&e.text_face, &e.text_custom), crate::fonts::mono_family(&e.mono_face, &e.mono_custom));
         let (text_fallbacks, mono_fallbacks) = (Some(crate::fonts::cjk_fallbacks(&text_family, &e.cjk_face, &e.cjk_custom)), Some(crate::fonts::cjk_fallbacks(&mono_family, &e.cjk_face, &e.cjk_custom)));
         let cjk_family = crate::fonts::cjk_text_family(&e.cjk_face, &e.cjk_custom, &text_family);
         let cjk_fallbacks = Some(crate::fonts::cjk_behind(&text_family));
         crate::fonts::set_fields_cjk(cjk_family.clone(), cjk_fallbacks.clone());
-        Look { text_family, mono_family, text_px: sizes.note, mono_px: sizes.code, text_fallbacks, mono_fallbacks, cjk_family, cjk_fallbacks }
+        crate::fonts::cut_mono(&mono_family, cx);
+        let inline_family = crate::fonts::inline_family(&mono_family);
+        Look { text_family, mono_family, inline_family, text_px: sizes.note, mono_px: sizes.code, text_fallbacks, mono_fallbacks, cjk_family, cjk_fallbacks }
     }
 
     /// The settings changed: every editor takes the faces and size.
     pub(crate) fn push_look(&mut self, cx: &mut Context<Self>) {
-        self.look = Self::look_of(&self.cfg.editor);
+        self.look = Self::look_of(&self.cfg.editor, cx);
         let look = self.look.clone();
         for tab in &self.tabs {
             tab.editor.update(cx, |ed, cx| ed.set_look(look.clone(), cx));
@@ -1722,19 +1750,13 @@ impl Shell {
         cx.notify();
     }
 
-    /// ⌘W: the tab showing closes; with none, the window.
     /// ⌘W: the tab showing closes; on the vault's page with tabs still
     /// open, the page gives way to the tab shown last, or the row's last;
     /// on the page with none, the window closes.
     fn close_nearest(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         match self.shown.clone() {
             Some(path) => self.close_tab(&path, window, cx),
-            None if !self.tabs.is_empty() => {
-                let back = self.last_shown.clone().filter(|p| self.tabs.iter().any(|t| t.path == *p)).or_else(|| self.tabs.last().map(|t| t.path.clone()));
-                if let Some(back) = back {
-                    self.show_tab(&back, window, cx);
-                }
-            }
+            None if !self.tabs.is_empty() => self.show_back(window, cx),
             None => {
                 self.save_all(cx);
                 self.save_ui(window);
@@ -1915,8 +1937,25 @@ impl Shell {
         self.start_making(dir, true, name, window, cx);
     }
 
+    /// The name asked in the tree, in a row where it will stand, first in
+    /// its folder (`Piece::Making`): the folder opened, the sidebar shown
+    /// on the notes, and the list at its top for one at the vault's top.
     fn start_making(&mut self, dir: PathBuf, folder: bool, name: String, window: &mut Window, cx: &mut Context<Self>) {
         self.rename = None;
+        if let Some(v) = self.vault.as_mut() {
+            let mut up = Some(dir.as_path());
+            while let Some(d) = up.filter(|d| d.starts_with(&v.tree.path) && *d != v.tree.path.as_path()) {
+                v.unfolded.insert(d.to_path_buf());
+                up = d.parent();
+            }
+        }
+        if self.vault_root() == Some(dir.as_path()) {
+            self.side_scroll.set_offset(point(px(0.), px(0.)));
+        }
+        self.set_side_view(SideView::Notes, window, cx);
+        if !self.sidebar_open {
+            self.toggle_sidebar(window, cx);
+        }
         self.making = Some((dir, folder));
         self.rename_input.update(cx, |i, cx| {
             i.set_value(name.clone(), window, cx);
@@ -1946,6 +1985,7 @@ impl Shell {
                     self.focus_editor_or_shell(window, cx);
                 } else {
                     self.open_note(path, window, cx);
+                    self.page_forward(window, cx);
                     // On an iPhone and an iPad a note just made is to be
                     // written in: the keyboard is in its words, unless
                     // notes only read.
@@ -2068,9 +2108,21 @@ impl Shell {
 
     // -- renaming and the menus -------------------------------------------------
 
-    fn start_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    /// A rename asked `at` a place: its name in a field there, selected
+    /// whole. At the note's title it is the title's own field.
+    fn start_rename(&mut self, path: PathBuf, at: NameAt, window: &mut Window, cx: &mut Context<Self>) {
+        self.making = None;
+        if at == NameAt::Title {
+            if let Some(field) = self.tabs.iter().find(|t| t.path == path).map(|t| t.title.clone()) {
+                window.focus(&field.read(cx).focus_handle(cx), cx);
+                field.update(cx, |f, cx| f.select_all(window, cx));
+                cx.notify();
+                return;
+            }
+        }
         let name = if path.is_dir() { path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { vault::title(&path) };
         self.rename = Some(path);
+        self.rename_at = if at == NameAt::Title { NameAt::Row } else { at };
         self.rename_input.update(cx, |i, cx| {
             i.set_value(name.clone(), window, cx);
             i.select_all(window, cx);
@@ -2079,15 +2131,23 @@ impl Shell {
         cx.notify();
     }
 
-    fn finish_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The name in the field kept. `refocus`: ↩, and the keyboard goes
+    /// back where it was; a name refused then keeps the field, to be
+    /// mended. Left for somewhere else, the field goes whatever came of it.
+    fn finish_rename(&mut self, refocus: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(path) = self.rename.take() else { return };
         let name = self.rename_input.read(cx).value().to_string();
-        if self.vault_root() == Some(path.as_path()) {
+        let done = if self.vault_root() == Some(path.as_path()) {
             self.rename_vault(&name, window, cx);
+            true
         } else {
-            self.rename_entry(&path, &name, window, cx);
+            self.rename_entry(&path, &name, window, cx)
+        };
+        if refocus && !done {
+            self.rename = Some(path);
+        } else if refocus {
+            self.focus_editor_or_shell(window, cx);
         }
-        self.focus_editor_or_shell(window, cx);
         cx.notify();
     }
 
@@ -2492,7 +2552,7 @@ impl Shell {
             }
             ("entry", "rename") => {
                 if let Some(p) = pressed {
-                    self.start_rename(p, window, cx);
+                    self.start_rename(p, self.menu_at, window, cx);
                 }
             }
             ("entry", "trash") => {
@@ -2512,7 +2572,7 @@ impl Shell {
             }
             ("vault", "rename") => {
                 if let Some(root) = self.vault_root().map(Path::to_path_buf) {
-                    self.start_rename(root, window, cx);
+                    self.start_rename(root, self.menu_at, window, cx);
                 }
             }
             ("vault", "look") => {
@@ -3009,6 +3069,12 @@ impl Shell {
             theme.primary = Rgba::try_from(accent).map(Hsla::from).unwrap_or(theme.primary);
             theme.primary_foreground = Rgba::try_from(on).map(Hsla::from).unwrap_or(theme.primary_foreground);
         }
+        // The frame's plates from its own ink, as Emaki's shell has them:
+        // the light theme's accent is a pale gray, and under the frame's
+        // light words it hid them.
+        theme.sidebar_foreground = theme.foreground;
+        theme.sidebar_accent = theme.foreground.opacity(0.1);
+        theme.sidebar_border = theme.foreground.opacity(0.1);
         theme
     }
 
@@ -3037,7 +3103,7 @@ impl Shell {
             }
         }
         let mut pieces = Vec::new();
-        self.tree_pieces(&v.tree.children, 0, cx, &mut pieces);
+        self.tree_pieces(&v.tree.path, &v.tree.children, 0, cx, &mut pieces);
         // The list's box as last painted; before the first paint, more
         // rows than any sidebar holds.
         let view = f32::from(self.side_scroll.bounds().size.height);
@@ -3067,8 +3133,11 @@ impl Shell {
     /// The tree flattened: a row for each entry, an open folder's
     /// children after its row, and a folder's on their way in or out as
     /// one piece, so the fold is drawn as a box wherever it stands.
-    fn tree_pieces<'a>(&self, entries: &'a [vault::Entry], depth: usize, cx: &mut Context<Self>, out: &mut Vec<Piece<'a>>) {
+    fn tree_pieces<'a>(&self, dir: &Path, entries: &'a [vault::Entry], depth: usize, cx: &mut Context<Self>, out: &mut Vec<Piece<'a>>) {
         let unfolded = self.vault.as_ref().map(|v| &v.unfolded);
+        if self.making.as_ref().is_some_and(|(d, _)| d == dir) {
+            out.push(Piece::Making(depth));
+        }
         for e in entries {
             out.push(Piece::Row(e, depth));
             if !e.dir {
@@ -3079,11 +3148,11 @@ impl Shell {
             match self.motion.presence(&key, open, cx) {
                 Some((opening, serial)) => {
                     let mut inside = Vec::new();
-                    self.tree_pieces(&e.children, depth + 1, cx, &mut inside);
+                    self.tree_pieces(&e.path, &e.children, depth + 1, cx, &mut inside);
                     let t = self.motion.progress(&key);
                     out.push(Piece::Fold { folder: e, inside, opening, serial, at: if opening { t } else { 1. - t } });
                 }
-                None if open => self.tree_pieces(&e.children, depth + 1, cx, out),
+                None if open => self.tree_pieces(&e.path, &e.children, depth + 1, cx, out),
                 None => {}
             }
         }
@@ -3092,6 +3161,7 @@ impl Shell {
     fn render_piece(&self, piece: &Piece, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         match piece {
             Piece::Row(e, depth) => self.render_row(e, *depth, theme, cx),
+            Piece::Making(depth) => self.render_making(*depth, theme, cx),
             // A folder's children under its row, in a box that runs up to
             // their height and back, the content fading with it, keyed on
             // the folder's path so each change plays once and the first
@@ -3111,6 +3181,31 @@ impl Shell {
                     .into_any_element()
             }
         }
+    }
+
+    /// The row of a note or a folder being named, where it will stand,
+    /// as Emaki's files panel asks a new file's name: a folder's icon or
+    /// none, as a note has none, and the field where the name will be.
+    fn render_making(&self, depth: usize, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let folder = self.making.as_ref().is_some_and(|(_, f)| *f);
+        div()
+            .h(px(tree_row_h()))
+            .flex_shrink_0()
+            .py(px(ROW_BREATH))
+            .text_size(px(hand(13.)))
+            .text_color(theme.foreground)
+            .child(
+                h_flex()
+                    .size_full()
+                    .pl(px(hand(8.) + hand(14.) * depth as f32))
+                    .pr(px(hand(8.)))
+                    .gap(px(hand(6.)))
+                    .items_center()
+                    .child(div().w(px(hand(12.))).flex_shrink_0())
+                    .when(folder, |d| d.child(Icon::default().path("icons/folder.svg").with_size(px(hand(16.))).flex_shrink_0().text_color(theme.muted_foreground)))
+                    .child(self.place_field("making-name", hand(13.), cx)),
+            )
+            .into_any_element()
     }
 
     /// A row: the chevron (a folder), Catppuccin's icon, the name, on a
@@ -3154,7 +3249,10 @@ impl Shell {
                 .children(crate::widgets::press_light(hand(7.)).filter(|_| !chosen))
                 .child(div().w(px(hand(12.))).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if is_open_folder { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground))))
                 .children(icon)
-                .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
+                .child(match self.naming_at(&e.path, NameAt::Row, hand(13.), cx) {
+                    Some(field) => field,
+                    None => div().flex_1().min_w_0().truncate().child(e.name.clone()).into_any_element(),
+                })
                 // A note on its way from iCloud (`await_note`): a cloud
                 // that breathes on the window's clock until it is here.
                 .when(self.fetching.as_ref() == Some(&e.path), |d| {
@@ -3227,6 +3325,7 @@ impl Shell {
                     MouseButton::Right,
                     cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         swallow_click(window, cx);
+                        this.menu_at = NameAt::Row;
                         this.show_entry_menu(menu_path.clone(), ev.position, cx);
                     }),
                 );
@@ -3242,7 +3341,35 @@ impl Shell {
         let gear_dot = self.motion.presence("gear-dot", waiting, cx);
         let theme = self.frame_theme(cx);
         let accent = theme.foreground.opacity(0.1);
-        let brand = h_flex().gap(px(5.)).items_center().child(img("icon/icon-128.png").size(px(31.)).flex_shrink_0()).child(crate::widgets::wordmark("Onyx", 23.5, theme.primary, cx));
+        // The icon and the name are one button, Emaki's: to the vault's
+        // page and back (`home_toggle`), on a plate under the pointer and
+        // a deeper one pressed, which reaches past the pair while the pair
+        // stays where it stood. The name does not say Home, so its hover
+        // does, with its keys.
+        let (plate, pressed) = (theme.sidebar_accent.opacity(0.6), theme.sidebar_accent);
+        let brand = h_flex()
+            .id("side-brand")
+            .relative()
+            .gap(px(5.))
+            .items_center()
+            .px(px(6.))
+            .py(px(2.))
+            .mr(px(-6.))
+            .rounded(px(9.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(plate))
+            .active(move |s| s.bg(pressed))
+            .children(crate::widgets::press_light(9.))
+            .managed_tooltip_at(gpui_component::Placement::Bottom, |window, cx| tip(t("Home (⌘⇧H)"), window, cx))
+            // The strip moves the window by its empty room: a press on the
+            // button is the button's.
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press_taken = true))
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.home_toggle(window, cx);
+            }))
+            .child(img("icon/icon-128.png").size(px(31.)).flex_shrink_0())
+            .child(crate::widgets::wordmark("Onyx", 23.5, theme.primary, cx));
         let header = Self::drag_region(h_flex().h(TITLEBAR_H).flex_shrink_0().pt(px(2.) + FRAME).pr(px(16.)).justify_end().items_center().child(brand), cx);
         let name = self.user_name.clone();
         let family = crate::fonts::wordmark_family(cx);
@@ -3328,10 +3455,7 @@ impl Shell {
             return self.render_side_stack(div().flex().flex_col().child(assets), ground, theme, cx);
         }
         let rows = self.render_tree(theme, cx);
-        // A compact window names the vault once, on its block at the
-        // drawer's top, which has the row's menu and takes its drops.
-        let head = if self.compact { None } else { self.render_vault_root(theme, cx) };
-        let list = div().flex().flex_col().children(head).child(
+        let list = div().flex().flex_col().child(
                 div()
                     .relative()
                     .flex_1()
@@ -3575,7 +3699,7 @@ impl Shell {
             // last place given to the whole list when they do not all fit.
             let room = self.room.height - top - px(150.);
             let fit = ((f32::from(room) / f32::from(RAIL_ENTRY + RAIL_GAP)).floor() as usize).max(2) - 1;
-            let vaults = library::vault_list(Some(&dir), None);
+            let vaults = library::vault_list(Some(&dir));
             let more = vaults.len() > fit;
             let take = if more { fit - 1 } else { vaults.len() };
             let mut i = 0.;
@@ -4405,6 +4529,31 @@ impl Shell {
         self.tabs.iter().find(|t| t.path == path).map(|t| t.editor.read(cx).text())
     }
 
+    /// From the vault's page back to the tab shown last, or the row's
+    /// last; with no tab open, the page stays.
+    fn show_back(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let back = self.last_shown.clone().filter(|p| self.tabs.iter().any(|t| t.path == *p)).or_else(|| self.tabs.last().map(|t| t.path.clone()));
+        if let Some(back) = back {
+            self.show_tab(&back, window, cx);
+        }
+    }
+
+    /// The wordmark's press and ⌘⇧H, as Emaki's: the vault's page from a
+    /// tab, and from the vault's page back to the tab it was left from
+    /// (`show_back`), so presses go to and fro. In a compact window the
+    /// page comes forward from the drawer, as a note picked there does.
+    fn home_toggle(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.vault.is_none() {
+            return;
+        }
+        if self.shown.is_some() {
+            self.show_home(window, cx);
+        } else {
+            self.show_back(window, cx);
+        }
+        self.page_forward(window, cx);
+    }
+
     /// The vault's page, with every tab left open.
     pub(crate) fn show_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.shown.is_none() {
@@ -4514,6 +4663,7 @@ impl Shell {
                 }
                 // The menu's bottom right over the bar's top right, under the button pressed.
                 let b = this.foot_at.get();
+                this.menu_at = NameAt::Title;
                 this.show_entry_menu(path, point(b.right(), b.top() - px(6.)), cx);
                 if let Some(m) = this.menus.open.as_mut() {
                     m.corner = Anchor::BottomRight;
@@ -4817,6 +4967,7 @@ impl Shell {
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 if let Some(path) = this.shown.clone() {
+                    this.menu_at = if crate::sys::one_file() { NameAt::Title } else { NameAt::Tab };
                     this.show_entry_menu(path, ev.position(), cx);
                 }
             }))
@@ -5750,43 +5901,47 @@ impl Shell {
         div().id(id).track_focus(&focus).px(px(hand(10.))).h(px(hand(36.))).flex().items_center().rounded(px(hand(8.))).bg(theme.muted).text_size(px(hand(14.))).child(Input::new(input).appearance(false).text_size(px(hand(14.))).on_secondary_click(Self::input_menu(input, "edit", cx))).into_any_element()
     }
 
-    /// A rename: the name in a field. ↩ keeps it.
-    fn render_rename(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if let Some((_, folder)) = &self.making {
-            let theme = cx.theme().clone();
-            let title = if *folder { t("New Folder") } else { t("New Note") };
-            let body = vec![
-                Self::sheet_field("rename-field", &self.rename_input, &theme, cx),
-                h_flex()
-                    .gap(px(8.))
-                    .justify_end()
-                    .child(small_pill("make-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, false, &theme).on_click(cx.listener(|this, _, window, cx| this.cancel_rename(window, cx))))
-                    .child(small_pill("make-ok", "icons/check.svg", t("Create"), Press::Primary, false, &theme).on_click(cx.listener(|this, _, window, cx| this.finish_making(window, cx))))
-                    .into_any_element(),
-            ];
-            return Some(self.render_sheet("make-sheet", title.into(), body, t("↩ to create, Esc to cancel").into(), Self::cancel_rename, cx));
-        }
-        let path = self.rename.as_ref()?;
+    /// A name written in place, Emaki's: the toolkit's field in an
+    /// outline, its words standing where the name stood (the outline and
+    /// its two points of room to the left of them). `size` is the words'
+    /// size there. Esc gives the name back; ↩ and leaving the field are
+    /// the field's own subscription. A press in it is the field's: not a
+    /// row's, a tab's drag, nor the window's.
+    pub(crate) fn place_field(&self, id: impl Into<ElementId>, size: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let title = if self.vault_root() == Some(path.as_path()) {
-            t("Rename Vault")
-        } else if path.is_dir() {
-            t("Rename Folder")
-        } else if vault::is_note(path) {
-            t("Rename Note")
-        } else {
-            t("Rename File")
-        };
-        let body = vec![
-            Self::sheet_field("rename-field", &self.rename_input, &theme, cx),
-            h_flex()
-                .gap(px(8.))
-                .justify_end()
-                .child(small_pill("rename-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, false, &theme).on_click(cx.listener(|this, _, window, cx| this.cancel_rename(window, cx))))
-                .child(small_pill("rename-ok", "icons/check.svg", t("Rename"), Press::Primary, false, &theme).on_click(cx.listener(|this, _, window, cx| this.finish_rename(window, cx))))
-                .into_any_element(),
-        ];
-        Some(self.render_sheet("rename-sheet", title.into(), body, t("↩ to rename, Esc to cancel").into(), Self::cancel_rename, cx))
+        let input = &self.rename_input;
+        let focus = input.read(cx).focus_handle(cx);
+        div()
+            .id(id.into())
+            .key_context(SHEET_CONTEXT)
+            .on_action(cx.listener(|this, _: &Escape, window, cx| this.cancel_rename(window, cx)))
+            .track_focus(&focus)
+            .flex_1()
+            .min_w_0()
+            .h(px(size + 8.))
+            .flex()
+            .items_center()
+            .ml(px(-3.))
+            .pl(px(2.))
+            .rounded(px(4.))
+            .bg(theme.background)
+            .text_color(theme.foreground)
+            .font_weight(FontWeight::NORMAL)
+            .border_1()
+            .border_color(theme.primary)
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
+                this.press_taken = true;
+                cx.stop_propagation();
+            }))
+            .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+            .on_click(|_, window, cx| swallow_click(window, cx))
+            .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false).bordered(false).px_0().text_size(px(size)).on_secondary_click(Self::input_menu(input, "edit", cx))))
+            .into_any_element()
+    }
+
+    /// The field over a name `at` a place while that name is renamed.
+    pub(crate) fn naming_at(&self, path: &Path, at: NameAt, size: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+        (self.rename.as_deref() == Some(path) && self.rename_at == at).then(|| self.place_field(SharedString::from(format!("name-{at:?}")), size, cx))
     }
 
     /// A new vault: its name in a field, Cancel and Create; ↩ makes it
@@ -6097,7 +6252,12 @@ impl crate::tabs::TabHost for Shell {
         self.close_tab(path, window, cx);
     }
 
+    fn tab_rename(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_rename(path, NameAt::Tab, window, cx);
+    }
+
     fn tab_menu(&mut self, path: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.menu_at = NameAt::Tab;
         self.show_entry_menu(path, at, cx);
     }
 
@@ -6248,7 +6408,8 @@ impl Render for Shell {
         } else if items.is_empty() {
             (div().flex_1().min_w_0().into_any_element(), path_bar)
         } else {
-            (self.tabs_row.render(&items, self.shown.as_deref(), root.as_deref(), cx), path_bar)
+            let naming = self.rename.clone().filter(|_| self.rename_at == NameAt::Tab).map(|p| (p, self.place_field("name-tab", crate::tabs::tab_text(), cx)));
+            (self.tabs_row.render(&items, self.shown.as_deref(), root.as_deref(), naming, cx), path_bar)
         };
         let (modes, widths) = self.render_strip_ends(cx);
         let notice = self.render_notice(&theme, cx);
@@ -6307,7 +6468,7 @@ impl Render for Shell {
         // The settings window's are drawn there.
         let ours = |m: &crate::menu::Menu| !crate::settings::menu_is_ours(m.what);
         // Over the window nothing under it scrolls (`scroll.rs`).
-        if self.menus.open.as_ref().is_some_and(ours) || self.new_vault.is_some() || self.rename.is_some() || self.export.is_some() || self.search_open || self.viewer.is_some() || self.settings_in {
+        if self.menus.open.as_ref().is_some_and(ours) || self.new_vault.is_some() || self.export.is_some() || self.search_open || self.viewer.is_some() || self.settings_in {
             self.scrollers.over();
         }
         if self.settings_in {
@@ -6317,7 +6478,7 @@ impl Render for Shell {
             self.scrollers.name_over(&picker.read(cx).scroll);
         }
         let menu = if self.menus.open.as_ref().is_some_and(ours) || self.menus.gone.as_ref().is_some_and(|(m, _)| ours(m)) { self.menus.render(pick, close, cx) } else { None };
-        let sheet = self.render_link_sheet(cx).or_else(|| self.render_new_vault(cx)).or_else(|| self.render_rename(cx)).or_else(|| self.render_export(window, cx));
+        let sheet = self.render_link_sheet(cx).or_else(|| self.render_new_vault(cx)).or_else(|| self.render_export(window, cx));
         let search = self.search_open.then(|| self.render_search(window, cx));
         let viewer = self.render_viewer(window, cx);
         let settings = self.render_settings_sheet(window, cx);
@@ -6376,6 +6537,7 @@ impl Render for Shell {
             .bg(frame)
             .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, cx| this.tabs_row.modifiers_changed(&e.modifiers, cx)))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)))
+            .on_action(cx.listener(|this, _: &GoHome, window, cx| this.home_toggle(window, cx)))
             .on_action(cx.listener(Self::new_note))
             .on_action(cx.listener(Self::new_folder))
             .on_action(cx.listener(|this, _: &NewVault, window, cx| this.start_new_vault(window, cx)))
@@ -6419,7 +6581,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(1, cx)))
             .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.find_step(-1, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if this.rename.is_some() {
+                if this.rename.is_some() || this.making.is_some() {
                     this.cancel_rename(window, cx);
                 }
                 if this.new_vault.is_some() {
@@ -7352,7 +7514,7 @@ impl Shell {
                 "rename" => {
                     let first = self.vault.as_ref().and_then(|v| v.tree.children.iter().find(|e| !e.dir).map(|e| e.path.clone()));
                     if let Some(p) = first {
-                        self.start_rename(p, window, cx);
+                        self.start_rename(p, NameAt::Row, window, cx);
                     }
                 }
                 _ => {}

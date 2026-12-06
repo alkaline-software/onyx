@@ -189,6 +189,7 @@ impl Doc {
 
     /// The offset of a place in UTF-16 units, as an input method counts.
     pub fn utf16_of(&self, p: Pos) -> usize {
+        let p = self.clamp(p);
         self.units[..p.line].iter().sum::<usize>() + p.line + self.lines[p.line][..p.col].encode_utf16().count()
     }
 

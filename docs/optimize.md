@@ -38,6 +38,35 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### The sidebar's head and foot after Emaki's, 2026-12-06
+
+Covers the same span as the entry under it, from its own changes on: the wordmark a button to the vault's page and back, the vault's band with its line at the tree's head and the vault's switch at its foot, in the sidebar and the menu bar note. Nothing new at a frame but a few elements: the line's tint under the band is the vault's look, answered from memory as the mark's is (`folder_look::ensure`, `LOOK_AGAIN`), and the Home toggle runs at a press. Then the band moved to the card's head over Notes and Assets, now two pills: the same elements in another order. Then names written in place: the field is one input made with the window, drawn only where a name is being written, and the tree's new row is one piece more while it shows. The vaults' list is sorted once a read of the container (`LOOK_AGAIN`), its marks read as the menu opens, never at a frame. The media players no longer hide for a rename, which no longer covers the page. Then the frame's plates took its own ink (`frame_theme`), three colors set where the theme is copied already. Nothing measured, as nothing a frame does was added.
+
+### After v0.6.1, 2026-12-06
+
+Covers `cb9a19a` to the commit that adds this entry: the editor brought up to Emaki's copy of it (hairline bullets, a list mark made an item by its space, bare links, times signs, the caret kept out of a list's marker and indent, the indent of a line in an item or a fence not drawn, room around code among words).
+
+| `markdown::analyze` on a note of 1 MB (lists, code, a table, links), the dev build (optimized), 20 runs | Before | This pass |
+|---|---|---|
+| As written | 20.95 ms | 20.96 ms |
+| With a bare "-" on its last line, which the reader masks in a copy of the text | 20.92 ms | 20.96 ms |
+
+Looked at and left as it is:
+- `mask_bare_marks` copies the text only when a line holds a bare mark, as it does while one is typed; the copy is lost in the parse itself, as the table shows.
+- `bare_links` reads the runs of words the parser hands over once each, as it reads them; `times_signs` looks at each emphasis's marks.
+- `code_pads` and the plate's pad (one advance of the text face) run as a line is laid out, which is only when its key changed; a line's `lead` is part of its key.
+- `writing_link` runs at a press on a link and as the pointer moves over one, never at rest.
+
+The tables, from Emaki's: what each row of a table asks is kept by the row's key (`Cache::asks`, `row_asks`), a grid whose columns come out as they were stands (`Grid::serial`), and a row on a new grid keeps the cells whose column is as wide (`TableRow::made_of`). Before, the grid's key held every row's words, so a letter typed in a cell measured every cell again and laid out every row.
+
+| A letter typed in a cell of a table of 60 rows and 6 columns, 12 letters posted to the copy (`CGEvent.postToPid`), `ONYX_TRACE`, the dev build (optimized) | Before | This pass |
+|---|---|---|
+| The note's layout a letter (`relayout`) | 5.4 ms on average, 11.9 ms at most | 2.9 ms on average, 4.8 ms at most |
+| The table's grid a letter (`grids`) | 3.3 ms on average, 7.9 ms at most | 0.36 ms on average, 0.59 ms at most |
+
+- A column moved out of sight is not painted, and the code font's cut (`fonts::cut_mono`) is made once, for the family in use.
+- Emaki's look (headings, the short blank line, table words at the body's size, semibold strong words, code colors for more languages) adds no work at a frame: `blank_room` walks the run of blank lines a blank line is in as its row is keyed, and the highlighter's new queries run only where a block of that language is colored, once a block. A highlighter that panics leaves its block in one ink (`color_code`), and the reader that panics leaves the note as plain lines (`markdown::analyze`).
+
 ### v0.6.1, 2026-11-28
 
 Covers `cb612cf` to the commit that adds this entry. The entries since v0.6.0 had looked at all that `cb612cf` holds, so this pass took up what they left for later, and the one change since: the source pane put away with the keyboard in it, which handed the caret back to the note and moved it.

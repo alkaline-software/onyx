@@ -663,9 +663,11 @@ fn numbering_xml(ordered: &[u64]) -> String {
         let left = tw(LIST_STEP * (i + 1) as f64);
         format!("<w:lvl w:ilvl=\"{i}\"><w:start w:val=\"1\"/><w:numFmt w:val=\"{fmt}\"/><w:lvlText w:val=\"{text}\"/><w:lvlJc w:val=\"left\"/><w:pPr><w:ind w:left=\"{left}\" w:hanging=\"{}\"/></w:pPr></w:lvl>", tw(LIST_STEP * 0.75))
     };
+    // A bullet at every level is an en dash in the quiet ink, the nearest
+    // Word comes to the editor's hairline.
     s += "<w:abstractNum w:abstractNumId=\"0\"><w:multiLevelType w:val=\"hybridMultilevel\"/>";
     for i in 0..9 {
-        s += &level(i, "bullet", ["•", "◦", "▪"][i % 3]);
+        s += &level(i, "bullet", "–").replacen("</w:lvl>", &format!("<w:rPr><w:color w:val=\"{MUTED}\"/></w:rPr></w:lvl>"), 1);
     }
     s += "</w:abstractNum>";
     // Each ordered list is a numbering of its own, its first level

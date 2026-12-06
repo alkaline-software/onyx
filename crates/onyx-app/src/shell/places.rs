@@ -89,7 +89,7 @@ impl Shell {
         let tiles: Vec<AnyElement> = match &container {
             None => Vec::new(),
             Some(dir) => {
-                let mut tiles: Vec<AnyElement> = vault_list(Some(dir), None)
+                let mut tiles: Vec<AnyElement> = vault_list(Some(dir))
                     .into_iter()
                     .map(|p| {
                         fit(vault_tile(ElementId::Name(format!("page-vault-{}", p.display()).into()), &p, &theme, cx), 16.)
@@ -187,7 +187,7 @@ impl Shell {
                 .into_any_element();
         }
         let (lit, muted) = (theme.foreground, theme.muted_foreground);
-        let rows: Vec<AnyElement> = vault_list(self.container().as_deref(), None)
+        let rows: Vec<AnyElement> = vault_list(self.container().as_deref())
             .into_iter()
             .map(|p| {
                 let name = vault_name(&p);

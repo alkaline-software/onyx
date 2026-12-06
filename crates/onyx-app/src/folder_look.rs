@@ -889,8 +889,8 @@ impl Render for Picker {
                         .border_1()
                         .border_color(theme.border)
                         .shadow(crate::widgets::float_shadow(&theme))
-                        .child(h_flex().gap(px(8.)).items_center().child(div().size(px(16.)).child(preview)).child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(name)))
-                        .child(v_flex().gap(px(8.)).child(label(if vault { t("Color") } else { t("Folder Color") })).child(colors).children(making))
+                        .child(h_flex().gap(px(8.)).items_center().child(div().size(px(if vault { 20. } else { 16. })).flex_shrink_0().flex().items_center().justify_center().child(preview)).child(div().min_w_0().truncate().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(name)))
+                        .child(v_flex().gap(px(8.)).child(label(if vault { t("Vault Color") } else { t("Folder Color") })).child(colors).children(making))
                         .child(
                             v_flex()
                                 .gap(px(8.))

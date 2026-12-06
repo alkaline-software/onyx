@@ -36,6 +36,8 @@ pub enum Entry {
     /// how a link shows, a size, a place. Each icon's words come with
     /// the pointer, and the one chosen stands lit.
     Icons { label: SharedString, items: Vec<Tool> },
+    /// A vault, with its mark in the icon's place (`library::Badge`).
+    Mark { id: SharedString, mark: crate::shell::library::Badge, label: SharedString, chosen: bool },
     /// The line between two groups.
     Rule,
 }
@@ -241,9 +243,10 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 .into_any_element()
         }
         entry => {
-            let (id, icon, label, picture, chosen, danger) = match entry {
-                Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, false),
-                Entry::Danger { id, icon, label } => (id, icon, label, false, false, true),
+            let (id, icon, label, picture, chosen, danger, mark) = match entry {
+                Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, false, None),
+                Entry::Danger { id, icon, label } => (id, icon, label, false, false, true, None),
+                Entry::Mark { id, mark, label, chosen } => (id, "", label, false, chosen, false, Some(mark)),
                 Entry::Rule | Entry::Icons { .. } => unreachable!(),
             };
             let pick = pick.clone();
@@ -268,7 +271,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 // the card and cannot be seen: a wash of the ink is.
                 .hover(|s| s.bg(if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent }))
                 .children(crate::widgets::press_light(hand(6.)))
-                .map(|d| if picture { d.child(img(icon).w(px(hand(17.))).h(px(hand(12.))).flex_shrink_0()) } else { d.child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(if danger { theme.danger } else { theme.muted_foreground })) })
+                .map(|d| if let Some(mark) = mark { d.child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.)))) } else if picture { d.child(img(icon).w(px(hand(17.))).h(px(hand(12.))).flex_shrink_0()) } else { d.child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(if danger { theme.danger } else { theme.muted_foreground })) })
                 .child(div().flex_1().child(label))
                 .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(hand(14.))).text_color(theme.primary)))
                 .when(going.is_none(), |d| {

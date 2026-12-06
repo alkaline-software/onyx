@@ -377,6 +377,8 @@ upstream revision finds them.
 
 79. `crates/base/src/input/base/state.rs` (`text_input_configuration`, `plain`): a field tells a touch keyboard to correct, capitalize sentences and suggest, as the system's fields do, except in a code editor, a password, or a field made `plain` (an address); its Return says Done where Enter submits. gpui's default turns every aid off, so on an iPhone a note's name came out in small letters with no suggestions.
 
+80. `crates/ui/src/highlighter/languages.rs`, `languages/{c,cpp,graphql,proto}/highlights.scm`, `registry.rs` (`lua_matches`), from Emaki's copy: every language with a grammar colors its code. C++ took only its own grammar's query, which extends C's and colors next to nothing alone; it now has both, its own first. In both, C's catch-all `(identifier) @variable`, first in C's file, goes last, since here the first pattern to match a node colors it. Swift, C# and CMake take their crates' queries, Protobuf its crate's file (which the crate does not export), and GraphQL one written for it (its crate has none); upstream gave all five an empty query. A query written for Neovim has its `#lua-match?` tests made `#match?` with each Lua pattern as a regex: tree-sitter ignores the first, so CMake's shebang pattern colored every first comment as a keyword.
+
 ## Updating
 
 Check out the new upstream revision, copy the four crates over these, re-apply

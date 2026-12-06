@@ -335,6 +335,13 @@ mod pdf {
     }
 
     #[test]
+    fn bullets_at_every_depth_are_set() {
+        // A list in a list, in a numbered one, and among tasks in a list.
+        let text = "- one\n  - two\n    - three\n\n1. first\n   - under a number\n\n- [ ] a task\n- plain\n  - [x] done\n  - plain under it\n";
+        assert_eq!(pages(text), 1);
+    }
+
+    #[test]
     fn a_note_with_everything_in_it_is_made() {
         let text = "---\ntags: [a]\n---\nWords, **bold**, *italic*, ~~gone~~, ==marked==, `code`, [a link](https://example.com), [[A Note|words]]. 中文也在。[^1]\n\n# One\n\n$e^{i\\pi} + 1 = 0$\n\n$$\n\\frac{a}{b}\n$$\n\n- [ ] open\n- [x] done\n  - under it\n- plain\n\n1. first\n2. second\n\n> A quote.\n\n| Name | N |\n|:---|--:|\n| a | 1 |\n\n```rust\nfn main() {}\n```\n\n---\n\n<div>html</div>\n\n[^1]: A note under the page.\n";
         let done = laid(text, &PdfConfig::default()).expect("the note is set");
@@ -715,6 +722,21 @@ mod documents {
         assert_eq!(document.matches("<w:drawing>").count(), 2);
         assert!(document.contains(">Gone<"));
         assert!(part(&bytes, "word/numbering.xml").expect("the numbering").contains("<w:start w:val=\"3\"/>"));
+    }
+
+    #[test]
+    fn a_bullet_is_a_quiet_dash_in_word_and_a_hairline_on_the_web() {
+        let text = "- one\n  - under it\n\n1. first\n   - under a number\n\n- [ ] a task\n- plain among tasks\n";
+        let bytes = with_note(text, |note| docx::write(note, &look(), &PdfConfig::default())).expect("written");
+        let numbering = part(&bytes, "word/numbering.xml").expect("the numbering");
+        assert!(numbering.contains("<w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"–\"/>"));
+        assert!(numbering.contains("<w:rPr><w:color w:val=\"77746B\"/></w:rPr>"));
+        assert!(!numbering.contains('•') && !numbering.contains('◦') && !numbering.contains('▪'));
+        let page = with_note(text, |note| web::write(note, &look(), &PdfConfig::default())).expect("written");
+        assert!(!page.contains("disc"));
+        assert!(page.contains("ul:not(.tasks) > li::before, li.plain::before { content: \"\"; position: absolute; left: -0.95em; top: calc(0.864em - 0.5px); width: 0.55em; border-top: 1px solid #77746B; }"));
+        assert!(page.contains("li ul:not(.tasks) > li::before, li li.plain::before { width: 0.35em; }"));
+        assert!(page.contains("<li class=\"plain\">plain among tasks"));
     }
 
     #[test]

@@ -48,7 +48,7 @@ use gpui_component::Root;
 
 use i18n::t;
 use onyx_core::config::Config;
-use shell::{ZoomIn, ZoomOut, ZoomReset, CloseTab, Escape, ExportPdf, PrintNote, FindInNote, FindNext, FindPrev, NewFolder, NewNote, NewVault, CloseVault, ReopenTab, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, OpenSettings, ChooseContainer, Shell, ToggleSearch, ToggleSidebar, ToggleSource, ToggleTerminal, KEY_CONTEXT, MIN_W};
+use shell::{GoHome, ZoomIn, ZoomOut, ZoomReset, CloseTab, Escape, ExportPdf, PrintNote, FindInNote, FindNext, FindPrev, NewFolder, NewNote, NewVault, CloseVault, ReopenTab, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, OpenSettings, ChooseContainer, Shell, ToggleSearch, ToggleSidebar, ToggleSource, ToggleTerminal, KEY_CONTEXT, MIN_W};
 
 actions!(onyx_app, [Quit, CloseWindow, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen]);
 
@@ -58,6 +58,7 @@ actions!(onyx_app, [Quit, CloseWindow, Hide, HideOthers, ShowAll, Minimize, Zoom
 fn key_bindings(cx: &App) -> Vec<KeyBinding> {
     let mut keys = vec![
         crate::sys::key("secondary-shift-b", ToggleSidebar, None, cx),
+        crate::sys::key("secondary-shift-h", GoHome, None, cx),
         crate::sys::key("secondary-shift-p", menubar::TogglePin, Some(menubar::CONTEXT), cx),
         // Over the main window's Open Vault…, in the note alone.
         crate::sys::key("secondary-shift-o", menubar::OpenInOnyx, Some(menubar::CONTEXT), cx),
@@ -168,6 +169,9 @@ pub(crate) fn app_menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action(t("Bold"), editor::Bold),
                 MenuItem::action(t("Italic"), editor::Italic),
+                MenuItem::action(t("Underline"), editor::MakeUnderline),
+                MenuItem::action(t("Strikethrough"), editor::MakeStrike),
+                MenuItem::action(t("Code"), editor::MakeCode),
                 MenuItem::action(t("Toggle Task"), editor::ToggleTask),
                 MenuItem::separator(),
                 MenuItem::action(t("Find…"), FindInNote),
@@ -179,7 +183,7 @@ pub(crate) fn app_menus() -> Vec<Menu> {
     menus.push(Menu {
         name: t("View").into(),
         disabled: false,
-        items: vec![MenuItem::action(t("Markdown Source"), ToggleSource), MenuItem::action(t("Shell Terminal"), ToggleTerminal), MenuItem::separator(), MenuItem::action(t("Zoom In"), ZoomIn), MenuItem::action(t("Zoom Out"), ZoomOut), MenuItem::action(t("Reset Zoom"), ZoomReset), MenuItem::separator(), MenuItem::action(t("Search…"), ToggleSearch), MenuItem::separator(), MenuItem::action(t("Toggle Sidebar"), ToggleSidebar)],
+        items: vec![MenuItem::action(t("Home"), GoHome), MenuItem::separator(), MenuItem::action(t("Markdown Source"), ToggleSource), MenuItem::action(t("Shell Terminal"), ToggleTerminal), MenuItem::separator(), MenuItem::action(t("Zoom In"), ZoomIn), MenuItem::action(t("Zoom Out"), ZoomOut), MenuItem::action(t("Reset Zoom"), ZoomReset), MenuItem::separator(), MenuItem::action(t("Search…"), ToggleSearch), MenuItem::separator(), MenuItem::action(t("Toggle Sidebar"), ToggleSidebar)],
     });
     menus.push(Menu { name: t("Window").into(), disabled: false, items: vec![MenuItem::action(t("Minimize"), Minimize), MenuItem::action(t("Zoom"), Zoom), MenuItem::action(t("Toggle Full Screen"), ToggleFullScreen)] });
     menus
@@ -468,6 +472,7 @@ fn main() {
         let cfg = Config::load();
         i18n::set(&i18n::chosen(&cfg.app.language));
         fonts::install(cx);
+        look::install_languages();
         look::install(&cfg.app.accent, cx);
         look::apply(&cfg.app.appearance, None, cx);
 

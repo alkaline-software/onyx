@@ -1996,7 +1996,7 @@ pub(crate) fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         crate::sys::key("end", ToEnd, c, cx),
     ];
     for key in [
-        "enter", "shift-enter", "tab", "shift-tab", "backspace", "shift-backspace", "delete", "alt-backspace", "secondary-backspace", "left", "right", "shift-left", "shift-right", "shift-up", "shift-down", "alt-left", "alt-right", "alt-shift-left", "alt-shift-right", "secondary-left", "secondary-right", "secondary-shift-left", "secondary-shift-right", "shift-home", "shift-end", "secondary-shift-up", "secondary-shift-down", "secondary-b", "secondary-i", "secondary-enter", "secondary-x", "secondary-v", "secondary-z", "secondary-shift-z",
+        "enter", "shift-enter", "tab", "shift-tab", "backspace", "shift-backspace", "delete", "alt-backspace", "secondary-backspace", "left", "right", "shift-left", "shift-right", "shift-up", "shift-down", "alt-left", "alt-right", "alt-shift-left", "alt-shift-right", "secondary-left", "secondary-right", "secondary-shift-left", "secondary-shift-right", "shift-home", "shift-end", "secondary-shift-up", "secondary-shift-down", "secondary-b", "secondary-i", "secondary-u", "secondary-shift-x", "secondary-shift-c", "secondary-enter", "secondary-x", "secondary-v", "secondary-z", "secondary-shift-z",
     ] {
         keys.push(crate::sys::key(key, Still, c, cx));
     }

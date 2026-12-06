@@ -4,9 +4,9 @@
 //!
 //! The sidebar is the vault's card, after Emaki's computers
 //! (`render_side_stack`): the tabs of Notes and Assets at its top, the
-//! vault's own row over the tree, and the vault's button at the foot (a
-//! compact window's drawer has the button and the tabs over the card and
-//! no vault's row). The
+//! vault's band over the tree, as Emaki's computer's, and the vault's
+//! switch at the foot, as Emaki's computers' (a compact window's drawer
+//! has the switch and the tabs over the card and no band). The
 //! assets' card lists every file of the folder
 //! by its kind (`preview::kind`), a row each: a picture's with its small
 //! square in the icon's place, on a taller row. A press opens the file in a
@@ -300,24 +300,24 @@ impl Shell {
 
     // -- the stack ----------------------------------------------------------
 
-    /// The vault's card, and under it the vault's block, which lists the
-    /// vaults (`render_vault_block`). The card's top is a pair of tabs, Notes and
-    /// Assets, each half the width, after a design of Emaki's: the one
-    /// open stands on a plate, which slides to the other at a press, and
-    /// the card's content fades in under it. The tabs stand on a tinted
-    /// band, its top rounded as the card's, since the card's own corner
-    /// does not cut what is drawn in it.
+    /// The vault's card, and under it the vault's switch, which lists the
+    /// vaults (`render_vault_block`). The card's head is the vault's band
+    /// (`render_vault_root`), and under it a pair of pills, Notes and
+    /// Assets, each half the card less the room at its ends: the one open
+    /// stands on a plate, which slides to the other at a press, and the
+    /// card's content fades in under it. A compact window has no band, and
+    /// the pills on a track of their own over the card.
     pub(crate) fn render_side_stack(&self, content: Div, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let moved = self.side_moved.filter(|(_, at)| at.elapsed() < FOLD_ANIM);
         let serial = self.side_view.key();
         let fading = moved.is_some();
         let fade_in = move |d: Div, id: String| d.with_animation(ElementId::Name(id.into()), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| if fading { d.opacity(0.35 + 0.65 * t) } else { d });
         let track_bg = if theme.mode.is_dark() { theme.foreground.opacity(0.035) } else { theme.foreground.opacity(0.05) };
-        let plate_bg = if theme.mode.is_dark() { theme.foreground.opacity(0.09) } else { theme.background };
+        let plate_bg = theme.foreground.opacity(0.1);
         // The plate: under the tab open, or on its way there from the other.
         let at = |v: SideView| if v == SideView::Notes { 0. } else { 0.5 };
         let to = at(self.side_view);
-        let plate = div().absolute().top_0().bottom_0().w(relative(0.5)).rounded(px(7.)).bg(plate_bg).when(!theme.mode.is_dark(), |d| d.shadow_xs());
+        let plate = div().absolute().top_0().bottom_0().w(relative(0.5)).rounded_full().bg(plate_bg);
         let plate: AnyElement = match moved {
             Some((from, _)) => {
                 let from = at(from);
@@ -337,8 +337,8 @@ impl Shell {
                 .h_full()
                 .justify_center()
                 .items_center()
-                .gap(px(hand(7.)))
-                .text_size(px(hand(12.5)))
+                .gap(px(hand(5.)))
+                .text_size(px(hand(12.)))
                 .font_weight(if open { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .text_color(ink)
                 .when(!open, |d| d.cursor_pointer().hover(move |s| s.text_color(hover)))
@@ -347,24 +347,27 @@ impl Shell {
                     swallow_click(window, cx);
                     this.set_side_view(view, window, cx);
                 }))
-                .child(Icon::default().path(icon).with_size(px(hand(14.))))
+                .child(Icon::default().path(icon).with_size(px(hand(13.))))
                 .child(div().min_w_0().truncate().child(name))
         };
-        let tabs = div().relative().h(px(hand(30.))).child(plate).child(h_flex().size_full().child(tab(SideView::Notes)).child(tab(SideView::Assets)));
+        let tabs = div().relative().h(px(hand(24.))).child(plate).child(h_flex().size_full().child(tab(SideView::Notes)).child(tab(SideView::Assets)));
         let content = fade_in(content.flex_1().min_h_0(), format!("side-card-{serial}"));
         let compact = self.is_compact();
-        let card = v_flex().mx(px(8.)).mt(px(if compact { 0. } else { 10. })).mb(px(8.)).flex_1().min_h_0().rounded(px(10.)).border_1().border_color(theme.foreground.opacity(0.1)).bg(ground).overflow_hidden();
-        let block = self.render_vault_block(theme, cx);
+        let card = v_flex().mx(px(8.)).mt(px(if compact { 0. } else { 8. })).mb(px(8.)).flex_1().min_h_0().rounded(px(10.)).border_1().border_color(theme.foreground.opacity(0.1)).bg(ground).overflow_hidden();
+        let block = self.render_vault_block(ground, theme, cx);
         // In a compact window, held in a hand, the drawer reads from its
         // top as what is shown: the vault's block, which names the vault
         // and lists the others, the two tabs on a track of their own, and
         // the card, the tree alone; the tools are under it, by the thumb.
         if compact {
-            let band = div().flex_shrink_0().mx(px(8.)).mb(px(8.)).p(px(4.)).rounded(px(11.)).bg(track_bg).border_1().border_color(theme.foreground.opacity(0.1)).child(tabs);
+            let band = div().flex_shrink_0().mx(px(8.)).mb(px(8.)).p(px(4.)).rounded_full().bg(track_bg).border_1().border_color(theme.foreground.opacity(0.1)).child(tabs);
             return v_flex().flex_1().min_h_0().children(block).child(band).child(card.child(content)).child(self.render_side_tools(theme, cx)).into_any_element();
         }
-        let band = div().flex_shrink_0().p(px(4.)).rounded_t(px(9.)).bg(track_bg).border_b_1().border_color(theme.foreground.opacity(0.1)).child(tabs);
-        v_flex().flex_1().min_h_0().child(card.child(band).child(content)).children(block).into_any_element()
+        // The vault's band at the card's head, then the two pills across
+        // the card under it, with room at either end.
+        let head = self.render_vault_root(theme, cx);
+        let pills = div().flex_shrink_0().px(px(12.)).pt(px(8.)).pb(px(2.)).child(tabs);
+        v_flex().flex_1().min_h_0().child(card.children(head).child(pills).child(content)).children(block).into_any_element()
     }
 
     /// The tools at the foot of a compact window's sidebar, where the
@@ -431,27 +434,28 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The vault under its card (`vault_block`, as the menu bar note has
-    /// it on its head): a press lists the vaults over it, as wide as it
+    /// The vault under its card (`vault_switch`, as the menu bar note has
+    /// it at its tree's foot), on the card's own `ground`: a press lists
+    /// the vaults over it, as wide as it
     /// (`show_vaults_at`), and a press while they show puts them away; a
     /// compact window has it at the drawer's top, over the tabs, and its
     /// list drops from it; a
     /// right click gives the vault's menu (Rename, Icon and Color…, Reveal
     /// in Finder); a row let go on it goes to the vault's top.
-    pub(crate) fn render_vault_block(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    pub(crate) fn render_vault_block(&self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let root = self.vault_root()?.to_path_buf();
         let name = self.vault.as_ref().map(|v| v.tree.name.clone()).unwrap_or_default();
         let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
         let place = self.vaults_at.clone();
         let wash = theme.primary.opacity(0.22);
-        let under = cx.theme().title_bar;
-        let block = vault_block("vault-block", &root, &name, BlockSize::sidebar(), under, listed, theme, cx);
+        let field = self.naming_at(&root, super::NameAt::Switch, hand(12.5), cx);
+        let block = vault_switch("vault-block", &root, &name, field, ground, listed, theme, cx);
         let compact = self.is_compact();
         Some(
             block
                 .mx(px(8.))
-                .mb(px(if compact { 8. } else { 10. }))
-                .when(compact, |d| d.mt(px(10.)))
+                .mb(px(8.))
+                .when(compact, |d| d.mt(px(8.)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
@@ -468,6 +472,7 @@ impl Shell {
                 }))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     swallow_click(window, cx);
+                    this.menu_at = super::NameAt::Switch;
                     this.show_vault_menu(ev.position, cx);
                 }))
                 .drag_over::<super::TreeDrag>(move |style, _, _, _| style.bg(wash))
@@ -481,8 +486,9 @@ impl Shell {
         )
     }
 
-    /// The vault at the top of its tree (`vault_root_row`), with the
-    /// Notes tools at its right: Collapse All Folders, and New Note and
+    /// The vault at the head of its card (`vault_root_row`), a band with
+    /// its line under it (`band_line`), over the pills of Notes and
+    /// Assets, with the Notes tools at its right: Collapse All Folders, and New Note and
     /// New Folder at the vault's top (⌘N makes beside the note showing).
     /// A right click gives the vault's menu; a row let go on it goes to
     /// the vault's top. A compact window has no such row: its drawer
@@ -492,34 +498,45 @@ impl Shell {
         let name = self.vault.as_ref().map(|v| v.tree.name.clone()).unwrap_or_default();
         let [collapse, note, folder] = notes_tools("side", theme);
         let wash = theme.primary.opacity(0.22);
-        let tools = h_flex()
-            .flex_shrink_0()
-            .gap(px(2.))
-            .child(collapse.on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.collapse_all(window, cx);
-            })))
-            .child(note.on_click(cx.listener({
-                let root = root.clone();
-                move |this, _, window, cx| {
+        // They act on the notes: over Assets they stand pale and take
+        // nothing, no press, no hover and no tip.
+        let tools = if self.side_view == SideView::Notes {
+            h_flex()
+                .flex_shrink_0()
+                .gap(px(2.))
+                .child(collapse.on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
-                    this.new_note_in(root.clone(), window, cx);
-                }
-            })))
-            .child(folder.on_click(cx.listener({
-                let root = root.clone();
-                move |this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.new_folder_in(root.clone(), window, cx);
-                }
-            })));
-        Some(
-            vault_root_row("side-vault-root", &root, &name, theme, cx)
-                .mx(px(8.))
-                .mt(px(4.))
-                .pr(px(4.))
+                    this.collapse_all(window, cx);
+                })))
+                .child(note.on_click(cx.listener({
+                    let root = root.clone();
+                    move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.new_note_in(root.clone(), window, cx);
+                    }
+                })))
+                .child(folder.on_click(cx.listener({
+                    let root = root.clone();
+                    move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.new_folder_in(root.clone(), window, cx);
+                    }
+                })))
+        } else {
+            h_flex().flex_shrink_0().gap(px(2.)).children(NOTES_ICONS.iter().map(|icon| still_tool(icon, theme)))
+        };
+        let line = band_line(&root, theme, cx);
+        let field = self.naming_at(&root, super::NameAt::Band, hand(12.5), cx);
+        let band = vault_root_row("side-vault-root", &root, &name, field, theme, cx)
+                // The mark over the rows' chevrons, the tools over a
+                // folder's own.
+                .pl(px(13.))
+                .pr(px(12.))
+                // At the card's head: round at its corners, inside its edge.
+                .rounded_t(px(9.))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     swallow_click(window, cx);
+                    this.menu_at = super::NameAt::Band;
                     this.show_vault_menu(ev.position, cx);
                 }))
                 .drag_over::<super::TreeDrag>(move |style, _, _, _| style.bg(wash))
@@ -527,20 +544,21 @@ impl Shell {
                     cx.stop_propagation();
                     this.tree_drop(drag, root.clone(), window, cx)
                 }))
-                .child(tools)
-                .into_any_element(),
-        )
+                .child(tools);
+        Some(v_flex().flex_shrink_0().child(band).child(line).into_any_element())
     }
 
-    /// The vaults' list (`vault_list`), the open one ticked; then New
+    /// The vaults' list (`vault_list`), each with its mark, the open one
+    /// ticked; then New
     /// Vault…, made in the container, and Choose Container….
     pub(crate) fn show_vaults_at(&mut self, at: Point<Pixels>, width: Option<Pixels>, above: bool, cx: &mut Context<Self>) {
         let open = self.vault_root().map(Path::to_path_buf);
-        let mut entries: Vec<Entry> = vault_list(self.container().as_deref(), open.as_deref())
+        let theme = cx.theme().clone();
+        let mut entries: Vec<Entry> = vault_list(self.container().as_deref())
             .into_iter()
             .map(|p| {
                 let chosen = open.as_ref() == Some(&p);
-                Entry::Choice { id: p.to_string_lossy().to_string().into(), icon: "icons/book-open.svg", label: vault_name(&p).into(), picture: false, chosen }
+                Entry::Mark { id: p.to_string_lossy().to_string().into(), mark: Badge::of(&p, &vault_name(&p), &theme, cx), label: vault_name(&p).into(), chosen }
             })
             .collect();
         if !entries.is_empty() {
@@ -673,7 +691,10 @@ impl Shell {
             .when(!chosen, |d| d.group_hover("asset-row", move |s| s.bg(hover_bg)))
             .when(self.pressed.as_deref() == Some(path), |d| d.bg(theme.foreground.opacity(0.1)))
             .child(mark)
-            .child(div().flex_1().min_w_0().truncate().child(name.clone()));
+            .child(match self.naming_at(path, super::NameAt::Row, hand(13.), cx) {
+                Some(field) => field,
+                None => div().flex_1().min_w_0().truncate().child(name.clone()).into_any_element(),
+            });
         div()
             .id(ElementId::Name(format!("asset-row-{}", path.display()).into()))
             .group("asset-row")
@@ -691,6 +712,7 @@ impl Shell {
             }))
             .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                 swallow_click(window, cx);
+                this.menu_at = super::NameAt::Row;
                 this.show_asset_menu(menu.clone(), ev.position, false, cx);
             }))
             .child(plate)
@@ -722,7 +744,7 @@ impl Shell {
     /// A choice on an asset's menu.
     pub(crate) fn asset_pick(&mut self, id: &str, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match id {
-            "rename" => self.start_rename(path, window, cx),
+            "rename" => self.start_rename(path, self.menu_at, window, cx),
             "open" => self.open_asset(path, window, cx),
             "open-app" => self.open_outside(&path.to_string_lossy()),
             "reveal" => crate::sys::reveal(&path),
@@ -842,7 +864,10 @@ impl Shell {
         let heard = cx.subscribe(&frame, |this, frame, ev: &TabAsk, cx| {
             let path = frame.read(cx).path().to_path_buf();
             match ev {
-                TabAsk::Menu(at) => this.show_asset_menu(path, *at, true, cx),
+                TabAsk::Menu(at) => {
+                    this.menu_at = if crate::sys::one_file() { super::NameAt::Title } else { super::NameAt::Tab };
+                    this.show_asset_menu(path, *at, true, cx)
+                }
                 TabAsk::View(from) => {
                     let size = frame.read(cx).picture_size().unwrap_or((1, 1));
                     this.open_viewer(&Viewing { pictures: vec![Seen { path, size, drawn: None }], at: 0, from: *from }, cx);
@@ -886,7 +911,7 @@ impl Shell {
     /// the window's over it, and once the page has faded in: the system's
     /// view is drawn over the window's drawing.
     pub(crate) fn sync_players(&mut self, window: &mut Window) {
-        let over = self.menus.open.is_some() || self.search_open || self.rename.is_some() || self.making.is_some() || self.new_vault.is_some() || self.export.is_some() || self.rail_fly.is_some();
+        let over = self.menus.open.is_some() || self.search_open || self.new_vault.is_some() || self.export.is_some() || self.rail_fly.is_some();
         let shown = self.shown.clone();
         // The keyboard back to the window as a player goes from sight, not
         // at every frame one stays hidden: a call into the system a frame.
@@ -993,23 +1018,23 @@ pub(crate) fn container_of(cfg: &onyx_core::config::Config) -> Option<PathBuf> {
 }
 
 /// The vaults to offer, for the sidebar's list, the landing page and the
-/// menu bar note's: the one open first, then those in the container
-/// opened before, the last opened first, then the rest of the folder's by
-/// name (`vault::vaults_in`). With no container there is no vault: the
-/// ones opened before in a container since closed are not offered, in
-/// either window.
-pub(crate) fn vault_list(folder: Option<&Path>, open: Option<&Path>) -> Vec<PathBuf> {
+/// menu bar note's: the container's, by name as Finder orders them
+/// (`vault::vaults_in`), the one open among them where its name puts it,
+/// so a list never reorders as vaults are opened. With no container there
+/// is no vault: the ones opened before in a container since closed are
+/// not offered, in either window.
+pub(crate) fn vault_list(folder: Option<&Path>) -> Vec<PathBuf> {
     let Some(folder) = folder else { return Vec::new() };
     // Asked by the page, the card, the rail and the menu bar note, each at
     // every frame: answered from memory, the disk looked at again no more
     // often than `LOOK_AGAIN`, and at once after this app's own change
     // (`forget_vaults`).
-    let key = (folder.to_path_buf(), open.map(Path::to_path_buf));
+    let key = folder.to_path_buf();
     let kept = VAULTS.with_borrow(|k| k.as_ref().filter(|(at, was, _)| at.elapsed() < LOOK_AGAIN && *was == key).map(|(_, _, v)| v.clone()));
     if let Some(v) = kept {
         return v;
     }
-    let listed = list_vaults(folder, open);
+    let listed = vault::vaults_in(folder);
     VAULTS.set(Some((Instant::now(), key, listed.clone())));
     listed
 }
@@ -1019,7 +1044,7 @@ pub(crate) fn vault_list(folder: Option<&Path>, open: Option<&Path>) -> Vec<Path
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 thread_local! {
-    static VAULTS: std::cell::RefCell<Option<(Instant, (PathBuf, Option<PathBuf>), Vec<PathBuf>)>> = const { std::cell::RefCell::new(None) };
+    static VAULTS: std::cell::RefCell<Option<(Instant, PathBuf, Vec<PathBuf>)>> = const { std::cell::RefCell::new(None) };
     static CONTAINER: std::cell::RefCell<Option<(Instant, Option<PathBuf>)>> = const { std::cell::RefCell::new(None) };
 }
 
@@ -1042,22 +1067,6 @@ pub(crate) fn container_now() -> Option<PathBuf> {
     c
 }
 
-fn list_vaults(folder: &Path, open: Option<&Path>) -> Vec<PathBuf> {
-    let in_folder: Vec<PathBuf> = vault::vaults_in(folder);
-    let mut out: Vec<PathBuf> = open.filter(|o| o.is_dir()).map(Path::to_path_buf).into_iter().collect();
-    for p in crate::ui_state::UiState::load().recent_vaults {
-        if p.is_dir() && in_folder.contains(&p) && !out.contains(&p) {
-            out.push(p);
-        }
-    }
-    for p in in_folder {
-        if !out.contains(&p) {
-            out.push(p);
-        }
-    }
-    out
-}
-
 pub(crate) fn vault_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string())
 }
@@ -1070,17 +1079,34 @@ pub(crate) fn vault_name(path: &Path) -> String {
 /// looks and not its lightness: a full yellow has the lightness of a full
 /// blue.
 pub(crate) fn vault_badge(root: &Path, name: &str, size: f32, theme: &gpui_component::Theme, cx: &mut App) -> Div {
-    let look = crate::folder_look::vault_look(root, cx);
-    let ink = tile_ink(vault_ink(root, theme, cx), theme.mode.is_dark());
-    let rgb = ink.to_rgb();
-    let bright = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
-    let on = if bright > 0.7 { gpui::black().opacity(0.78) } else { gpui::white() };
-    let tile = div().size(px(size)).flex_shrink_0().rounded(px(size * 0.3)).bg(ink).flex().items_center().justify_center();
-    match look.icon {
-        Some(glyph) => tile.child(Icon::default().path(crate::folder_look::glyph(&glyph)).with_size(px((size * 0.62).round())).text_color(on)),
-        None => {
-            let letter: String = name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-            tile.text_size(px(size * 0.58)).font_weight(FontWeight::SEMIBOLD).text_color(on).child(letter)
+    Badge::of(root, name, theme, cx).draw(size)
+}
+
+/// A vault's mark as it is drawn, read once: for a menu, which draws it
+/// with no window's context of its own (`Entry::Mark`).
+#[derive(Clone)]
+pub(crate) struct Badge {
+    glyph: Option<SharedString>,
+    letter: String,
+    fill: Hsla,
+    on: Hsla,
+}
+
+impl Badge {
+    pub fn of(root: &Path, name: &str, theme: &gpui_component::Theme, cx: &mut App) -> Self {
+        let look = crate::folder_look::vault_look(root, cx);
+        let fill = tile_ink(vault_ink(root, theme, cx), theme.mode.is_dark());
+        let rgb = fill.to_rgb();
+        let bright = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
+        let on = if bright > 0.7 { gpui::black().opacity(0.78) } else { gpui::white() };
+        Self { glyph: look.icon.map(|g| crate::folder_look::glyph(&g)), letter: name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(), fill, on }
+    }
+
+    pub fn draw(&self, size: f32) -> Div {
+        let tile = div().size(px(size)).flex_shrink_0().rounded(px(size * 0.3)).bg(self.fill).flex().items_center().justify_center();
+        match &self.glyph {
+            Some(glyph) => tile.child(Icon::default().path(glyph.clone()).with_size(px((size * 0.62).round())).text_color(self.on)),
+            None => tile.text_size(px(size * 0.58)).font_weight(FontWeight::SEMIBOLD).text_color(self.on).child(self.letter.clone()),
         }
     }
 }
@@ -1121,8 +1147,10 @@ pub(crate) fn vault_ink(root: &Path, theme: &gpui_component::Theme, cx: &mut App
     crate::folder_look::vault_look(root, cx).color.as_deref().and_then(crate::folder_look::parse_hex).unwrap_or(theme.muted_foreground)
 }
 
-/// A vault block's measures: the sidebar's, and the menu bar note's,
-/// smaller for its narrower tree.
+/// A vault block's measures, in the menu bar note's list of vaults and
+/// its new vault's name, which is asked in the vault switch's place at
+/// the tree's foot and so stands as tall as it (`SWITCH_ROW_H` and the
+/// card's edges).
 #[derive(Clone, Copy)]
 pub(crate) struct BlockSize {
     pub h: f32,
@@ -1131,23 +1159,12 @@ pub(crate) struct BlockSize {
 }
 
 impl BlockSize {
-    pub const SIDEBAR: Self = Self { h: VAULT_BLOCK_H, mark: 22., text: 14. };
-
-    /// The sidebar's as it is drawn now: `SIDEBAR`, larger in a compact window.
-    pub fn sidebar() -> Self {
-        Self { h: hand(Self::SIDEBAR.h), mark: hand(Self::SIDEBAR.mark), text: hand(Self::SIDEBAR.text) }
-    }
-    pub const MENU: Self = Self { h: 38., mark: 17., text: 13. };
+    pub const MENU: Self = Self { h: SWITCH_ROW_H + 2., mark: 17., text: 13. };
 }
 
-/// The vault over its tree, the same in the sidebar and the menu bar
-/// note, which give it its press: a gray block with an edge, its mark and
-/// its name. The block is the switch: no
-/// arrows say so. Each has it at the tree's foot: under the card in the
-/// sidebar, under the tree in the menu bar note. A compact window's
-/// drawer has it at its top (`render_vault_block`).
-/// `under` is the ground it stands on; `listed` lights it while its list
-/// shows.
+/// A vault in a list of vaults (the menu bar note's, with no vault
+/// shown): a gray block with an edge, its mark and its name, for the
+/// caller to give its press.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vault_block(id: impl Into<ElementId>, root: &Path, name: &str, size: BlockSize, under: Hsla, listed: bool, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
     let (face, lit, edge) = block_grounds(under, theme);
@@ -1173,36 +1190,128 @@ pub(crate) fn vault_block(id: impl Into<ElementId>, root: &Path, name: &str, siz
         .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name.to_string()))
 }
 
+/// The vault switch's row, inside its card's edge and padding: Emaki's
+/// computers' row at its sidebar's foot.
+const SWITCH_ROW_H: f32 = 35.;
+
+/// The vault showing, at its tree's foot in the sidebar and the menu bar
+/// note, and at the top of a compact window's drawer: Emaki's computer at
+/// the foot of its sidebar. A slim card on `face` with an edge, and in it
+/// one row: the vault's mark, its name in the muted ink and the sign of a
+/// list, on a plate that lights under the pointer and while the list
+/// shows (`listed`). The caller gives it its presses and margins.
+///
+/// `field` takes the name's place while the name is written there.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn vault_switch(id: impl Into<ElementId>, root: &Path, name: &str, field: Option<AnyElement>, face: Hsla, listed: bool, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
+    let mark = vault_badge(root, name, hand(16.), theme, cx);
+    let (lit, fg, muted) = (theme.sidebar_accent, theme.foreground, theme.muted_foreground);
+    let row = h_flex()
+        .relative()
+        .h(px(hand(SWITCH_ROW_H)))
+        .pl(px(5.))
+        .pr(px(5.))
+        .gap(px(6.))
+        .items_center()
+        .text_size(px(hand(12.5)))
+        .child(
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .top(px(ROW_BREATH))
+                .bottom(px(ROW_BREATH))
+                .rounded(px(7.))
+                .id("vault-switch-plate")
+                .map(|d| if listed { d.bg(lit) } else { d.group_hover("vault-switch", move |s| s.bg(lit.opacity(0.6))).group_active("vault-switch", move |s| s.bg(lit)) }),
+        )
+        .child(div().w(px(hand(22.))).flex_shrink_0().flex().justify_center().child(mark))
+        .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(name.to_string()).into_any_element()))
+        .child(div().w(px(hand(22.))).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(hand(13.)))));
+    div()
+        .id(id.into())
+        .group("vault-switch")
+        .relative()
+        .flex_shrink_0()
+        .px(px(2.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(theme.foreground.opacity(0.1))
+        .bg(face)
+        .text_color(if listed { fg } else { muted })
+        .hover(move |s| s.text_color(fg))
+        .cursor_pointer()
+        .children(crate::widgets::press_light(10.))
+        .child(row)
+}
+
+/// The Notes tools' icons, in their order (`notes_tools`).
+const NOTES_ICONS: [&str; 3] = ["icons/copy-minus.svg", "icons/file-plus.svg", "icons/folder-plus.svg"];
+
+/// A row tool that cannot be pressed now: its icon pale in its place,
+/// and nothing under the pointer.
+pub(crate) fn still_tool(icon: &'static str, theme: &gpui_component::Theme) -> Div {
+    div()
+        .size(px(if crate::widgets::in_hand() { 32. } else { 22. }))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(theme.muted_foreground)
+        .opacity(0.35)
+        .child(Icon::default().path(icon).with_size(px(hand(14.))))
+}
+
 /// The Notes tab's own tools, the same in both trees: Collapse All
 /// Folders, New Note and New Folder, each a `row_tool`, for the caller to
 /// give its press. New Note and New Folder stand in the columns a
 /// folder's own do under the pointer.
 pub(crate) fn notes_tools(prefix: &str, theme: &gpui_component::Theme) -> [Stateful<Div>; 3] {
     [
-        row_tool(SharedString::from(format!("{prefix}-collapse")), "icons/copy-minus.svg", t("Collapse All Folders").into(), theme),
-        row_tool(SharedString::from(format!("{prefix}-new-note")), "icons/file-plus.svg", t("New Note").into(), theme),
-        row_tool(SharedString::from(format!("{prefix}-new-folder")), "icons/folder-plus.svg", t("New Folder").into(), theme),
+        row_tool(SharedString::from(format!("{prefix}-collapse")), NOTES_ICONS[0], t("Collapse All Folders").into(), theme),
+        row_tool(SharedString::from(format!("{prefix}-new-note")), NOTES_ICONS[1], t("New Note").into(), theme),
+        row_tool(SharedString::from(format!("{prefix}-new-folder")), NOTES_ICONS[2], t("New Folder").into(), theme),
     ]
 }
 
-/// The vault at the top of its tree, the same in both trees, after
-/// Emaki's: a row of the tree's height, the vault's mark in the chevron's
-/// column and its name in bold, for the caller to give the Notes tools
-/// (`notes_tools`) at its right, its right padding and its presses. The
-/// vault's block lists the vaults; this row is the tree's own head.
-pub(crate) fn vault_root_row(id: &'static str, root: &Path, name: &str, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
+/// The vault at the top of its tree, the same in both trees: the band at
+/// the head of Emaki's computer card, across the tree's width, on its
+/// gray whatever the vault's color (the line under it wears that), with
+/// its mark, its name in bold
+/// and room at its right for the Notes tools (`notes_tools`). The caller
+/// gives it the padding that puts the mark in the chevrons' column and
+/// the tools in the rows' own, its presses, and `band_line` under it.
+///
+/// `field` takes the name's place while the name is written there.
+pub(crate) fn vault_root_row(id: &'static str, root: &Path, name: &str, field: Option<AnyElement>, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
     let mark = vault_badge(root, name, hand(16.), theme, cx);
+    let gray = theme.foreground.opacity(if theme.mode.is_dark() { 0.035 } else { 0.05 });
     h_flex()
         .id(id)
+        .relative()
         .flex_shrink_0()
-        .h(px(hand(32.)))
-        .pl(px(hand(5.)))
+        .h(px(hand(36.)))
         .gap(px(hand(9.)))
         .items_center()
-        .rounded(px(7.))
-        .text_size(px(hand(13.)))
+        .bg(gray)
+        .text_size(px(hand(12.5)))
+        .font_weight(FontWeight::SEMIBOLD)
+        .text_color(theme.foreground)
         .child(mark)
-        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name.to_string()))
+        .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(name.to_string()).into_any_element()))
+}
+
+/// The line under the vault's band (`vault_root_row`): the card's edge,
+/// with the vault's color over it when it has one, as Emaki's has its
+/// link's.
+pub(crate) fn band_line(root: &Path, theme: &gpui_component::Theme, cx: &mut App) -> Div {
+    let tint = vault_tint(root, cx);
+    div().h(px(1.)).w_full().flex_shrink_0().bg(theme.foreground.opacity(0.1)).when_some(tint, |d, c| d.child(div().size_full().bg(c.opacity(0.6))))
+}
+
+/// The color a vault was given, if any: its band's line's.
+fn vault_tint(root: &Path, cx: &mut App) -> Option<Hsla> {
+    crate::folder_look::vault_look(root, cx).color.as_deref().and_then(crate::folder_look::parse_hex)
 }
 
 /// A small square button on a row of the tree: an icon in the muted ink,

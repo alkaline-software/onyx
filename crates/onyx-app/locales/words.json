@@ -1358,33 +1358,6 @@
     "de": "Umbenennen",
     "es": "Renombrar"
   },
-  "Rename File": {
-    "zh-Hans": "重命名文件",
-    "zh-Hant": "重新命名檔案",
-    "ja": "ファイル名を変更",
-    "ko": "파일 이름 변경",
-    "fr": "Renommer le fichier",
-    "de": "Datei umbenennen",
-    "es": "Renombrar archivo"
-  },
-  "Rename Folder": {
-    "zh-Hans": "重命名文件夹",
-    "zh-Hant": "重新命名檔案夾",
-    "ja": "フォルダの名前を変更",
-    "ko": "폴더 이름 변경",
-    "fr": "Renommer le dossier",
-    "de": "Ordner umbenennen",
-    "es": "Renombrar la carpeta"
-  },
-  "Rename Note": {
-    "zh-Hans": "重命名笔记",
-    "zh-Hant": "重新命名筆記",
-    "ja": "ノートの名前を変更",
-    "ko": "노트 이름 변경",
-    "fr": "Renommer la note",
-    "de": "Notiz umbenennen",
-    "es": "Renombrar la nota"
-  },
   "Reopen Closed Tab": {
     "zh-Hans": "重新打开关闭的标签页",
     "zh-Hant": "重新開啟關閉的標籤頁",
@@ -2123,15 +2096,6 @@
     "de": "↩ zum Erstellen, Esc zum Abbrechen",
     "es": "↩ para crear, Esc para cancelar"
   },
-  "↩ to rename, Esc to cancel": {
-    "zh-Hans": "按 ↩ 重命名，按 Esc 取消",
-    "zh-Hant": "按 ↩ 重新命名，按 Esc 取消",
-    "ja": "↩ で名前を変更、Esc で取り消し",
-    "ko": "↩로 이름 변경, Esc로 취소",
-    "fr": "↩ pour renommer, Échap pour annuler",
-    "de": "↩ zum Umbenennen, Esc zum Abbrechen",
-    "es": "↩ para renombrar, Esc para cancelar"
-  },
   "New Tab": {
     "zh-Hans": "新建标签页",
     "zh-Hant": "新增標籤頁",
@@ -2744,15 +2708,6 @@
     "de": "Fenster anheften (⌘⇧P)",
     "es": "Fijar la ventana (⌘⇧P)"
   },
-  "Rename Vault": {
-    "zh-Hans": "重命名仓库",
-    "zh-Hant": "重新命名儲存庫",
-    "ja": "保管庫の名前を変更",
-    "ko": "보관소 이름 변경",
-    "fr": "Renommer le coffre",
-    "de": "Tresor umbenennen",
-    "es": "Renombrar bóveda"
-  },
   "Close Vault": {
     "zh-Hans": "关闭仓库",
     "zh-Hant": "關閉儲存庫",
@@ -2950,5 +2905,41 @@
     "fr": "Fermer",
     "de": "Schlie<c3><9f>en",
     "es": "Cerrar"
+  },
+  "Strikethrough": {
+    "zh-Hans": "删除线",
+    "zh-Hant": "刪除線",
+    "ja": "取り消し線",
+    "ko": "취소선",
+    "fr": "Barré",
+    "de": "Durchgestrichen",
+    "es": "Tachado"
+  },
+  "Home": {
+    "zh-Hans": "主页",
+    "zh-Hant": "首頁",
+    "ja": "ホーム",
+    "ko": "홈",
+    "fr": "Accueil",
+    "de": "Startseite",
+    "es": "Inicio"
+  },
+  "Home (⌘⇧H)": {
+    "zh-Hans": "主页 (⌘⇧H)",
+    "zh-Hant": "首頁 (⌘⇧H)",
+    "ja": "ホーム (⌘⇧H)",
+    "ko": "홈 (⌘⇧H)",
+    "fr": "Accueil (⌘⇧H)",
+    "de": "Startseite (⌘⇧H)",
+    "es": "Inicio (⌘⇧H)"
+  },
+  "Vault Color": {
+    "zh-Hans": "仓库颜色",
+    "zh-Hant": "儲存庫顏色",
+    "ja": "保管庫の色",
+    "ko": "보관소 색상",
+    "fr": "Couleur du coffre",
+    "de": "Tresorfarbe",
+    "es": "Color de la bóveda"
   }
 }

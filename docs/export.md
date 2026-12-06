@@ -29,6 +29,7 @@ A line break in a note is a line break on the page, as the editor shows it. The 
 | An embedded PDF, note or other file (`![](a.pdf)`, `![[Plan]]`, `<embed>`), or a card of one (`<a data-card>`) | a card as the editor's medium one, whatever the line asks: its words or its file's name, a few of a document's words, its kind and size, and a PDF's first page beside them, the whole leading to the file set after the words; alone in its paragraph, else its name leading there; with Linked files off, its words. A card of a page of the web is its link |
 | A picture beside the note, from the vault's top, or by a bare name anywhere in the vault | as large as it is or as its width asks (`![alt|300](src)`, `<img width>`), never past the words' width or most of a page |
 | A picture missing, at an address, or Typst cannot read it | its alt text |
+| A bullet | a hairline in the quiet ink, as the editor draws it: 0.95em before the item's words, 0.55em long at the first level and 0.35em in a list within a list, a numbered one too, at 0.54 of the first line's height (`bullet`, `hair` in the template); a bullet among tasks the same (`plain`) |
 | A task | a box, ticked and struck when done; a list under it is not struck |
 | A footnote | at the foot of the page; a second reference points at the first |
 | A table | each column as wide as what stands in it asks, as the canvas sets it, or the widths a person set, each a share of the page as on the canvas it is of the room (`rhythm::widths_of`); the header repeated over a page and no row split |
@@ -71,7 +72,7 @@ An image and a web page are set on one page as long as the note (`PdfConfig::lon
 
 ## Word and the web page
 
-`reading::read` turns the note into a small tree of blocks once, and both writers set it. Word gets real styles (Title, Heading 1 to 6, Code, Hyperlink, footnotes, a table of contents field), real numbering for lists, real footnotes, and each picture embedded once; the web page is one file with its styles and pictures inside (`data:` addresses), code that wraps, and footnotes at its end. Neither carries Onyx's faces, so a reader without Inter sees their own; syntax colors and set math are the PDF's alone.
+`reading::read` turns the note into a small tree of blocks once, and both writers set it. Word gets real styles (Title, Heading 1 to 6, Code, Hyperlink, footnotes, a table of contents field), real numbering for lists, real footnotes, and each picture embedded once; the web page is one file with its styles and pictures inside (`data:` addresses), code that wraps, and footnotes at its end. A bullet on the web page is the PDF's hairline, drawn before the item (`li::before`); Word's numbering draws a bullet only as a character, so there it is an en dash in the quiet ink at every level. Neither carries Onyx's faces, so a reader without Inter sees their own; syntax colors and set math are the PDF's alone.
 
 ## Printing
 

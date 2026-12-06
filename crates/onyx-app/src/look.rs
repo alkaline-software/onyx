@@ -176,3 +176,11 @@ pub fn apply(appearance: &str, window: Option<&mut Window>, cx: &mut App) {
     // wears the palette.
     cx.refresh_windows();
 }
+
+/// The grammars the toolkit does not carry. R is one: its own crate has
+/// the grammar and the queries, and the toolkit's registry takes them
+/// under the name a code block's `r` gives, as Emaki does.
+pub fn install_languages() {
+    use gpui_component::highlighter::{LanguageConfig, LanguageRegistry};
+    LanguageRegistry::singleton().register("r", &LanguageConfig::new("r", tree_sitter_r::LANGUAGE.into(), vec![], tree_sitter_r::HIGHLIGHTS_QUERY, "", tree_sitter_r::LOCALS_QUERY));
+}

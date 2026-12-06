@@ -47,6 +47,8 @@ pub trait TabHost: Sized + 'static {
     fn pill_menu(&mut self, _folder: PathBuf, _at: Point<Pixels>, _cx: &mut Context<Self>) {}
     /// The plus after the last pill: a new note.
     fn tab_plus(&mut self, window: &mut Window, cx: &mut Context<Self>);
+    /// A second click on a tab: its name written on it, as Emaki's.
+    fn tab_rename(&mut self, _path: PathBuf, _window: &mut Window, _cx: &mut Context<Self>) {}
 }
 
 /// A tab's width is its name's and no more: the title in the tab's type
@@ -62,6 +64,11 @@ pub const TAB_LEAST: f32 = 140.;
 /// to an ellipsis.
 const TAB_ROOM: f32 = 10. + 6. + 18. + 5. + 2. + 2.;
 const TAB_TEXT: f32 = 12.5;
+
+/// The size of a tab's name, for a field written over it.
+pub fn tab_text() -> f32 {
+    sz(TAB_TEXT)
+}
 pub const TAB_GAP: f32 = 2.;
 pub const TAB_ANIM: Duration = Duration::from_millis(220);
 /// The room kept clear between the tabs and whatever stands at either
@@ -564,8 +571,10 @@ impl Tabs {
 
     /// The row: the pills at their widths, `lead` in from its left, in
     /// the middle while they fit and from the left with the row scrolling
-    /// once they do not.
-    pub fn render<H: TabHost>(&self, items: &[Item], shown: Option<&Path>, root: Option<&Path>, cx: &mut Context<H>) -> AnyElement {
+    /// once they do not. `naming` is a tab whose name is being written,
+    /// and the field that stands in its title's place.
+    pub fn render<H: TabHost>(&self, items: &[Item], shown: Option<&Path>, root: Option<&Path>, naming: Option<(PathBuf, AnyElement)>, cx: &mut Context<H>) -> AnyElement {
+        let mut naming = naming;
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
         let track_bg = if dark { theme.tab_bar_segmented } else { theme.muted };
@@ -703,11 +712,18 @@ impl Tabs {
                         }
                     }))
                     .on_drag(DragTab(key.clone()), move |_, _, _, cx| cx.new(|_| Ghost(ghost.clone())))
-                    .on_click(cx.listener(move |this, _, window, cx| {
+                    .on_click(cx.listener(move |this, ev: &ClickEvent, window, cx| {
                         swallow_click(window, cx);
-                        this.tab_show(&open_key, window, cx)
+                        if ev.click_count() >= 2 {
+                            this.tab_rename(open_key.clone(), window, cx);
+                        } else {
+                            this.tab_show(&open_key, window, cx)
+                        }
                     }))
-                    .child(div().flex_1().min_w_0().truncate().text_size(px(sz(TAB_TEXT))).font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(if active { theme.foreground } else { theme.muted_foreground }).child(title))
+                    .child(match naming.take_if(|(p, _)| p == key) {
+                        Some((_, field)) => field,
+                        None => div().flex_1().min_w_0().truncate().text_size(px(sz(TAB_TEXT))).font_weight(if active { FontWeight::MEDIUM } else { FontWeight::NORMAL }).text_color(if active { theme.foreground } else { theme.muted_foreground }).child(title).into_any_element(),
+                    })
                     // The close button. A note is written on its own
                     // (`Shell::note_changed`), so no dot says it is not.
                     .child(

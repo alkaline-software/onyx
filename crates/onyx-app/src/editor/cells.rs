@@ -88,12 +88,37 @@ pub(super) enum TableDrag {
 }
 
 /// A table's box on the page, from the element's top left.
+/// A table's box on the page, from the element's top left: what shows of
+/// it, which is less than the whole of a table wider than its room.
 pub(super) struct TableBox {
     pub left: f32,
     pub top: f32,
     pub bottom: f32,
     pub right: f32,
+    /// Where the first column's left edge is: left of `left` by as much as
+    /// the table is moved along.
+    pub origin: f32,
     pub grid: Rc<Grid>,
+}
+
+impl TableBox {
+    /// The column under `x`, a point beside the table the one at that edge.
+    pub fn column_at(&self, x: f32) -> usize {
+        let x = x.clamp(self.left, (self.right - 1.).max(self.left));
+        self.grid.xs.iter().rposition(|at| self.origin + *at <= x).unwrap_or(0)
+    }
+
+    /// The middle of what shows of a column, where its handle stands.
+    pub fn column_mid(&self, col: usize) -> Option<f32> {
+        let (x, w) = (self.origin + self.grid.xs.get(col)?, *self.grid.cols.get(col)?);
+        Some((x.max(self.left) + (x + w).min(self.right)) / 2.)
+    }
+
+    /// A column's right edge, where it shows.
+    pub fn edge(&self, col: usize) -> Option<f32> {
+        let x = self.origin + self.grid.xs.get(col)? + self.grid.cols.get(col)?;
+        (x >= self.left && x <= self.right + 1.).then_some(x)
+    }
 }
 
 /// The rows' tops and foots of a table, by row.
@@ -105,8 +130,8 @@ fn row_span(t: &Table, row: usize, cache: &Cache) -> Option<(f32, f32)> {
 pub(super) fn table_box(t: &Table, cache: &Cache) -> Option<TableBox> {
     let Row::Table(r) = &*cache.entries.get(t.first)?.row else { return None };
     let last = cache.entries.get(t.last)?;
-    let (left, top) = (r.left(), cache.tops[t.first]);
-    Some(TableBox { left, top, bottom: cache.tops[t.last] + last.height, right: left + r.grid.width, grid: r.grid.clone() })
+    let (left, top) = (r.inset, cache.tops[t.first]);
+    Some(TableBox { left, top, bottom: cache.tops[t.last] + last.height, right: left + r.grid.shown(), origin: r.left(), grid: r.grid.clone() })
 }
 
 impl Editor {
@@ -187,7 +212,17 @@ impl Editor {
     }
 
     pub(super) fn settled(&self, p: Pos, select: bool) -> Pos {
-        if select { self.held_to(self.sel.anchor, p) } else { self.into_cell(p) }
+        if select { self.held_to(self.sel.anchor, p) } else { self.past_marker(self.into_cell(p)) }
+    }
+
+    /// Where the words of a line begin for the caret: past a list's marker, which is drawn in the margin and never as it is written, and past the indent a list item or a fence takes (`LineInfo::lead`), so a place inside either would show the caret where it was. 0 on any other line.
+    pub(super) fn floor(&self, line: usize) -> usize {
+        self.analysis.lines.get(line).map_or(0, |info| info.list.as_ref().map_or(0, |m| m.marker.end).max(info.lead.end).min(self.doc.line(line).len()))
+    }
+
+    /// A place moved past the list's marker it stands in.
+    pub(super) fn past_marker(&self, p: Pos) -> Pos {
+        Pos::new(p.line, p.col.max(self.floor(p.line)))
     }
 
     pub(super) fn settled_sel(&self) -> Sel {
@@ -213,6 +248,11 @@ impl Editor {
                 };
             }
         }
+        // From where a list item's words begin, the end of the line
+        // before: the marker is not stepped through.
+        if p.col <= self.floor(p.line) && p.col > 0 {
+            return if p.line > 0 { Pos::new(p.line - 1, self.doc.line(p.line - 1).len()) } else { p };
+        }
         let q = self.doc.prev_grapheme(p);
         match self.break_at(q) {
             Some((a, b)) if a < q.col && q.col < b => Pos::new(q.line, a),
@@ -236,7 +276,7 @@ impl Editor {
                 };
             }
         }
-        let q = self.doc.next_grapheme(p);
+        let q = self.past_marker(self.doc.next_grapheme(p));
         match self.break_at(q) {
             Some((a, b)) if a < q.col && q.col < b => Pos::new(q.line, b),
             _ => q,
@@ -487,7 +527,7 @@ impl Editor {
                         continue;
                     }
                     let row = (0..t.rows.len()).rev().find(|r| row_span(t, *r, &cache).is_some_and(|(top, _)| top <= y)).unwrap_or(0);
-                    let col = b.grid.xs.iter().rposition(|at| b.left + *at <= x).unwrap_or(0);
+                    let col = b.column_at(x);
                     found = Some((t.first, row, col));
                     break;
                 }
@@ -518,13 +558,12 @@ impl Editor {
         if x >= b.left - GRIP_SHORT && x <= b.left + GRIP_SHORT / 2. && (y - (top + foot) / 2.).abs() <= (GRIP_LONG / 2. + 4.).min((foot - top) / 2. + 2.) {
             return Some(Control::RowGrip(hover.row));
         }
-        let (cx0, cw) = (b.left + b.grid.xs.get(hover.col)?, *b.grid.cols.get(hover.col)?);
-        if y >= b.top - GRIP_SHORT && y <= b.top + GRIP_SHORT / 2. && (x - (cx0 + cw / 2.)).abs() <= GRIP_LONG / 2. + 4. {
+        if y >= b.top - GRIP_SHORT && y <= b.top + GRIP_SHORT / 2. && (x - b.column_mid(hover.col)?).abs() <= GRIP_LONG / 2. + 4. {
             return Some(Control::ColumnGrip(hover.col));
         }
         if y >= b.top && y <= b.bottom {
-            for (c, (at, w)) in b.grid.xs.iter().zip(&b.grid.cols).enumerate() {
-                if (x - (b.left + at + w)).abs() <= EDGE {
+            for c in 0..b.grid.cols.len() {
+                if b.edge(c).is_some_and(|at| (x - at).abs() <= EDGE) {
                     return Some(Control::Edge(c));
                 }
             }
@@ -570,7 +609,7 @@ impl Editor {
             let cache = self.cache.borrow();
             let t = self.table(first);
             let row = t.and_then(|t| (0..t.rows.len()).rev().find(|r| row_span(t, *r, &cache).is_some_and(|(top, _)| top <= y)));
-            let col = t.and_then(|t| table_box(t, &cache)).map(|b| b.grid.xs.iter().rposition(|at| b.left + *at <= x).unwrap_or(0));
+            let col = t.and_then(|t| table_box(t, &cache)).map(|b| b.column_at(x));
             (row.unwrap_or(0), col.unwrap_or(0))
         };
         match self.table_drag.as_mut() {
@@ -590,8 +629,9 @@ impl Editor {
                     now[col] = w;
                     now[col + 1] = pair - w;
                 } else {
+                    // In a table already wider than its room, it only narrows.
                     let others: f32 = now.iter().sum::<f32>() - now[col];
-                    let most = (*room - others).max(LEAST_COLUMN);
+                    let most = (*room - others).max(now[col]).max(LEAST_COLUMN);
                     let mut w = (now[col] + d).clamp(LEAST_COLUMN, most);
                     if (w - fit).abs() <= SNAP && fit <= most {
                         w = fit;
@@ -753,7 +793,7 @@ impl Editor {
         let b = table_box(t, &cache)?;
         // Each one's start and size along the move, in the table's order.
         let spans: Vec<(f32, f32)> = if column {
-            b.grid.xs.iter().zip(&b.grid.cols).map(|(x, w)| (b.left + x, *w)).collect()
+            b.grid.xs.iter().zip(&b.grid.cols).map(|(x, w)| (b.origin + x, *w)).collect()
         } else {
             (0..t.rows.len()).filter_map(|r| row_span(t, r, &cache).map(|(top, foot)| (top, foot - top))).collect()
         };

@@ -269,7 +269,7 @@ impl MenuNote {
             pressed: None,
             scrollers: Rc::new(Scrollers::default()),
             focus: cx.focus_handle(),
-            look: Shell::look_of(&cfg.editor),
+            look: Shell::look_of(&cfg.editor, cx),
             words: Rc::new(Words::load()),
             held_paths: Rc::new(RefCell::new(Vec::new())),
             left: None,
@@ -1374,9 +1374,10 @@ impl MenuNote {
         let b = self.vault_at.get();
         let at = point(b.origin.x, b.origin.y - px(6.));
         let shown = self.browse.vault.clone();
+        let theme = cx.theme().clone();
         let mut entries: Vec<Entry> = known_vaults()
             .into_iter()
-            .map(|v| Entry::Choice { id: v.to_string_lossy().to_string().into(), icon: "icons/book-open.svg", label: vault_name(&v).into(), picture: false, chosen: shown.as_ref() == Some(&v) })
+            .map(|v| Entry::Mark { id: v.to_string_lossy().to_string().into(), mark: crate::shell::library::Badge::of(&v, &vault_name(&v), &theme, cx), label: vault_name(&v).into(), chosen: shown.as_ref() == Some(&v) })
             .collect();
         if !entries.is_empty() {
             entries.push(Entry::Rule);
@@ -1612,7 +1613,7 @@ impl MenuNote {
         if self.tabs_row.moving() {
             window.request_animation_frame();
         }
-        self.tabs_row.render(&items, shown.as_deref(), root.as_deref(), cx)
+        self.tabs_row.render(&items, shown.as_deref(), root.as_deref(), None, cx)
     }
 
     /// No tab open: the landing page, the vault's page of the main window
@@ -1660,12 +1661,12 @@ impl MenuNote {
             .into_any_element()
     }
 
-    /// The vault's block (`library::vault_block`) at the tree's foot, as
+    /// The vault's switch (`library::vault_switch`) at the tree's foot, as
     /// the sidebar has it under its card: its press lists the vaults Onyx
     /// knows over it, as wide as it, and a press while they show puts them
     /// away. With no vault, nothing.
     fn render_tree_foot(&self, ground: Hsla, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use crate::shell::library::{vault_block, BlockSize};
+        use crate::shell::library::{block_grounds, vault_switch};
         let theme = cx.theme().clone();
         let root = self.browse.vault.clone()?;
         if self.browse.naming.as_ref().is_some_and(|n| n.vault) {
@@ -1675,7 +1676,7 @@ impl MenuNote {
         let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
         let place = self.vault_at.clone();
         Some(
-            vault_block("menu-note-vault", &root, &name, BlockSize::MENU, ground, listed, &theme, cx)
+            vault_switch("menu-note-vault", &root, &name, None, block_grounds(ground, &theme).0, listed, &theme, cx)
                 .mx(px(6.))
                 .mt(px(4.))
                 .mb(px(6.))
@@ -1752,7 +1753,8 @@ impl MenuNote {
     }
 
     /// A new vault's name being given, in the shape of the block it will
-    /// be (`library::vault_block` at `BlockSize::MENU`): an empty mark's
+    /// be in the list (`library::vault_block` at `BlockSize::MENU`), as
+    /// tall as the switch whose place it takes at the tree's foot: an empty mark's
     /// tile and the field, its edge the accent, or the danger's while a
     /// name is refused.
     fn vault_naming(&self, ground: Hsla, theme: &gpui_component::Theme) -> Div {
@@ -1865,7 +1867,7 @@ impl MenuNote {
     /// (`library::vault_root_row`), with the Notes tools
     /// (`library::notes_tools`) at its right.
     fn render_tree_head(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::shell::library::{notes_tools, vault_root_row};
+        use crate::shell::library::{band_line, notes_tools, vault_root_row};
         let theme = cx.theme().clone();
         let Some(root) = self.browse.vault.clone() else { return div().h(px(8.)).into_any_element() };
         let name = vault_name(&root);
@@ -1891,7 +1893,9 @@ impl MenuNote {
                     this.start_folder(root.clone(), cx);
                 }
             })));
-        vault_root_row("menu-note-vault-root", &root, &name, &theme, cx).mx(px(6.)).mt(px(4.)).child(tools).into_any_element()
+        let line = band_line(&root, &theme, cx);
+        let band = vault_root_row("menu-note-vault-root", &root, &name, None, &theme, cx).pl(px(11.)).pr(px(6.)).child(tools);
+        v_flex().flex_shrink_0().child(band).child(line).into_any_element()
     }
 
     /// The tree: the vault's folders and notes, as the main window's
@@ -2088,8 +2092,9 @@ impl MenuNote {
             .into_any_element()
     }
 
-    /// The new note's row, where it will stand: the note's icon and the
-    /// field its name is typed in.
+    /// The new note's row, where it will stand: a folder's icon or none,
+    /// as the sidebar's (`Shell::render_making`), and the field its name
+    /// is typed in.
     fn naming_row(&self, depth: usize, theme: &gpui_component::Theme) -> AnyElement {
         let Some(n) = &self.browse.naming else { return div().into_any_element() };
         let rim = if n.why.is_some() { theme.danger } else { theme.primary };
@@ -2101,18 +2106,30 @@ impl MenuNote {
             .child(
                 h_flex()
                     .size_full()
-                    .pl(px(7. + 14. * depth as f32))
+                    .pl(px(8. + 14. * depth as f32))
                     .pr(px(8.))
                     .gap(px(6.))
                     .items_center()
-                    .rounded(px(7.))
-                    // In by its rim, so its icon stands where its siblings' do.
-                    .bg(theme.foreground.opacity(0.06))
-                    .border_1()
-                    .border_color(rim.opacity(0.6))
                     .child(div().w(px(12.)).flex_shrink_0())
-                    .when(n.folder, |d| d.child(Icon::default().path("icons/folder.svg").with_size(px(15.)).text_color(theme.muted_foreground)))
-                    .child(div().flex_1().min_w_0().child(Input::new(&n.input).appearance(false).bordered(false).xsmall().px_0())),
+                    .when(n.folder, |d| d.child(Icon::default().path("icons/folder.svg").with_size(px(15.)).flex_shrink_0().text_color(theme.muted_foreground)))
+                    // The main window's field (`Shell::place_field`): an
+                    // outline, the words where the name will stand; the
+                    // danger's while a name is refused.
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .h(px(21.))
+                            .flex()
+                            .items_center()
+                            .ml(px(-3.))
+                            .pl(px(2.))
+                            .rounded(px(4.))
+                            .bg(theme.background)
+                            .border_1()
+                            .border_color(rim)
+                            .child(div().flex_1().min_w_0().child(Input::new(&n.input).appearance(false).bordered(false).px_0().text_size(px(13.)))),
+                    ),
             )
             .into_any_element()
     }
@@ -2500,8 +2517,7 @@ fn writing_language() -> Option<String> {
 /// window's, then the container's, the last opened first
 /// (`library::vault_list`).
 fn known_vaults() -> Vec<PathBuf> {
-    let ui = UiState::load();
-    crate::shell::library::vault_list(crate::shell::library::container_now().as_deref(), ui.vault.as_deref())
+    crate::shell::library::vault_list(crate::shell::library::container_now().as_deref())
 }
 
 fn vault_name(path: &Path) -> String {

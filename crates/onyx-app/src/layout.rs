@@ -31,6 +31,10 @@ use crate::markdown::{self, Align, Analysis, HtmlBlock, LineKind, Shown, SpanKin
 /// Each level of a list, and each level of a quote, stands this far in.
 pub(crate) const LIST_INDENT: f32 = 26.;
 pub(crate) const QUOTE_INDENT: f32 = 18.;
+/// A bullet as Emaki's conversation draws it, in the note's text size from the item's words: its hairline begins this far before them, is this long at the first level and below it, and stands at this share of the first line's height.
+const BULLET_IN: f32 = 0.95;
+const BULLET_LONG: (f32, f32) = (0.55, 0.35);
+const BULLET_Y: f32 = 0.54;
 /// How far code stands in from its plate's edge.
 pub(crate) const PLATE_X: f32 = 12.;
 pub(crate) const CELL_X: f32 = 10.;
@@ -114,6 +118,8 @@ impl Para {
 pub(crate) struct Flow {
     pub paras: Vec<Para>,
     pub line_h: f32,
+    /// How far a plate reaches past its words at each end.
+    pub pad: f32,
     /// The caret's height here, standing in the middle of a line.
     pub caret_h: f32,
     pub height: f32,
@@ -144,7 +150,11 @@ impl Flow {
         let Some(p) = self.para_at(y) else { return 0 };
         let local_y = (y - p.top).max(0.);
         let row = ((local_y / self.line_h) as usize).min(p.rows() - 1);
-        let local = point(px(x - p.x_of(row)), px(local_y));
+        // Asked at the middle of the row it is in, never below the last:
+        // gpui takes a point under a paragraph's last row for its first
+        // byte, so a press under the words, with the least move before its
+        // release, selected the last paragraph whole.
+        let local = point(px(x - p.x_of(row)), px((row as f32 + 0.5) * self.line_h));
         let ix = match p.line.closest_index_for_position(local, px(self.line_h)) {
             Ok(i) | Err(i) => i,
         };
@@ -250,8 +260,8 @@ pub(crate) struct TextRow {
 }
 
 pub(crate) enum Widget {
-    /// A bullet's disc, centered here.
-    Bullet { x: f32, y: f32, r: f32 },
+    /// A bullet's hairline: a short thin line from `x` at `y`, `w` long.
+    Bullet { x: f32, y: f32, w: f32 },
     /// A number before its item.
     Number { line: ShapedLine, x: f32, y: f32 },
     /// A task's box.
@@ -280,7 +290,18 @@ pub(crate) struct Grid {
     /// How far a table wider than its room is moved along, to the left:
     /// 0 to `width - room` (`Editor::shift_table`).
     pub shift: std::cell::Cell<f32>,
+    /// Which grid this is, of all made: a row laid out on it is kept for as
+    /// long as its table keeps this one (`make_grids`).
+    pub serial: u64,
 }
+
+/// How many grids have been made, which numbers the next.
+static GRID_SERIAL: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// What each cell of a table's row asks with no caret near, by the key of
+/// what the row is made from (`Reader::row_asks`): its longest line and
+/// its longest run that cannot break.
+pub(crate) type Asks = HashMap<u64, Rc<Vec<(f32, f32)>>>;
 
 impl Grid {
     /// Whether it is wider than its room, and moves along it.
@@ -292,6 +313,11 @@ impl Grid {
     pub fn reach(&self) -> f32 {
         (self.width - self.room).max(0.)
     }
+
+    /// How wide it shows: its width, or its room when it is wider.
+    pub fn shown(&self) -> f32 {
+        self.width.min(self.room)
+    }
 }
 
 /// One row of a table on a line of its own.
@@ -299,12 +325,16 @@ pub(crate) struct TableRow {
     pub grid: Rc<Grid>,
     /// Whether this is the table's head.
     pub head: bool,
-    /// Each cell's words, and where they stand in the line.
-    pub cells: Vec<Flow>,
+    /// Each cell's words, and where they stand in the line. Shared with the
+    /// row as it was on another grid, where its column is as wide.
+    pub cells: Vec<Rc<Flow>>,
     pub spots: Vec<Range<usize>>,
     pub height: f32,
     pub inset: f32,
     pub cell_y: f32,
+    /// The key of what the row is made from but its grid: a row with this
+    /// one's is this row at other widths (`Reader::table_row`).
+    pub made_of: u64,
 }
 
 impl TableRow {
@@ -316,6 +346,12 @@ impl TableRow {
     /// Where its columns begin, as it is moved along its room.
     pub fn left(&self) -> f32 {
         self.inset - self.grid.shift.get()
+    }
+
+    /// `x` in the line held to what shows of the table, so a point beside
+    /// it is the column at that edge and not one out of sight.
+    pub fn within(&self, x: f32) -> f32 {
+        x.clamp(self.inset, self.inset + (self.grid.shown() - 1.).max(0.))
     }
 
     /// The column under `x`, from the table's left.
@@ -404,7 +440,8 @@ pub(crate) enum Row {
     /// Room with nothing to draw, a line's or a fence's, which holds its
     /// height whether what stands there shows or not. On a hidden opening
     /// fence, the language's mark: its name shaped, its icon and color.
-    Pad { lang: Option<(ShapedLine, &'static str, Hsla)>, h: f32 },
+    /// `blank`: a blank line, which a selection across it marks.
+    Pad { lang: Option<(ShapedLine, &'static str, Hsla)>, h: f32, blank: bool },
     /// A line drawn as part of another, of no height.
     Hidden,
     Rule { inset: f32, line_h: f32 },
@@ -450,6 +487,8 @@ pub(crate) struct Cache {
     pub highlighters: HashMap<String, gpui_component::highlighter::SyntaxHighlighter>,
     /// Each table's grid, by its first line, with the key it was made for.
     pub grids: HashMap<usize, (u64, Rc<Grid>)>,
+    /// What each cell of a table's rows asks, by the row's key.
+    pub asks: Asks,
 }
 
 /// The note's pictures: where each is, its size, and its pixels once read.
@@ -666,6 +705,28 @@ pub(crate) struct PdfFile {
     pub outline_asked: bool,
 }
 
+/// A width no line reaches: a cell set at it is on one line.
+const UNWRAPPED: f32 = 1.0e6;
+
+/// The narrow no-break space set around code among words: gpui's line wrapper keeps it with its word.
+const CODE_PAD: char = '\u{202F}';
+/// A hidden backtick's room: the plate's padding and its margin.
+const PADS: &str = "\u{202F}\u{202F}";
+/// A hidden backtick's room at the edge of its paragraph: the padding.
+const PAD: &str = "\u{202F}";
+
+/// Whether every byte of `range` is in one of `out`.
+fn covered(out: &[Range<usize>], range: Range<usize>) -> bool {
+    let mut at = range.start;
+    while at < range.end {
+        match out.iter().filter(|h| h.start <= at && at < h.end).map(|h| h.end).max() {
+            Some(end) => at = end,
+            None => return false,
+        }
+    }
+    true
+}
+
 /// A style a byte of the source.
 #[derive(Clone, Copy, PartialEq)]
 struct St {
@@ -673,6 +734,8 @@ struct St {
     italic: bool,
     strike: bool,
     mono: bool,
+    /// Code among words, set in the look's smaller cut of the mono face.
+    inline: bool,
     color: Hsla,
     chip: Option<Hsla>,
     underline: Option<Hsla>,
@@ -727,6 +790,17 @@ impl<'a> Reader<'a> {
         if inclusive { ga <= r.end && gb >= r.start } else { ga < r.end && gb > r.start }
     }
 
+    /// Whether a blank line is the room between two blocks, the short
+    /// height Emaki's view sets them apart by (`rhythm::BLANK`). Of a run
+    /// of blank lines one is, and the others are lines of their own, as
+    /// tall as a line of words: a line made with ↩ is one at once, and a
+    /// word typed on it moves nothing. The room is the run's last, or its
+    /// first while the caret stands on the last, so the caret's line is a
+    /// whole one and the run as tall as before.
+    pub fn blank_room(&self, line: usize) -> bool {
+        blank_room(self.analysis, line, self.sel.filter(|(a, b)| a == b).map(|(a, _)| a.line))
+    }
+
     /// The marks hidden on a line, in the line's bytes, by the mode and
     /// where the caret is.
     pub fn hidden_on(&self, line: usize) -> Vec<Range<usize>> {
@@ -738,6 +812,10 @@ impl<'a> Reader<'a> {
         let mut hidden = Vec::new();
         if !on_line {
             hidden.extend(info.marks.iter().cloned());
+        }
+        // The indent the blocks around the line take is never drawn.
+        if !info.lead.is_empty() {
+            hidden.push(info.lead.clone());
         }
         if let Some(m) = &info.list {
             hidden.push(0..m.marker.end);
@@ -796,6 +874,7 @@ impl<'a> Reader<'a> {
         let mut h = DefaultHasher::new();
         self.look.text_family.hash(&mut h);
         self.look.mono_family.hash(&mut h);
+        self.look.inline_family.hash(&mut h);
         // The CJK face too: a change of it alone left every row as it was
         // laid out until the note's tab was made again.
         self.look.cjk_family.hash(&mut h);
@@ -812,6 +891,10 @@ impl<'a> Reader<'a> {
         let look_key = self.look_key(theme.mode.is_dark());
         let n = self.doc.line_count();
         self.pictures.borrow_mut().met.clear();
+        // What a cell asks goes by the faces and sizes, not by the width.
+        if cache.look_key != look_key {
+            cache.asks.clear();
+        }
         if cache.width != width || cache.look_key != look_key {
             cache.entries.clear();
             cache.width = width;
@@ -830,7 +913,7 @@ impl<'a> Reader<'a> {
             eprintln!("trace code colors {:.2}ms", at.elapsed().as_secs_f64() * 1000.);
         }
         let probe = crate::editor::tracing().then(std::time::Instant::now);
-        self.make_grids(&mut cache.grids, width, theme, window);
+        self.make_grids(&mut cache.grids, &mut cache.asks, width, theme, window);
         if let Some(at) = probe {
             eprintln!("trace grids {:.2}ms", at.elapsed().as_secs_f64() * 1000.);
         }
@@ -854,9 +937,12 @@ impl<'a> Reader<'a> {
             info.kind.hash_key(&mut h);
             info.task_done.hash(&mut h);
             info.list_depth.hash(&mut h);
+            info.lead.hash(&mut h);
             info.quote_depth.hash(&mut h);
             revealed.hash(&mut h);
             (line == 0).hash(&mut h);
+            (line > 0 && matches!(self.analysis.lines[line - 1].kind, LineKind::Heading(_))).hash(&mut h);
+            (matches!(info.kind, LineKind::Blank) && self.blank_room(line)).hash(&mut h);
             // Ranges from the line's own start, as its row reads them: by
             // the whole text's, a letter typed made every line under it new.
             let start = self.analysis.line_starts[line] as i64;
@@ -869,9 +955,16 @@ impl<'a> Reader<'a> {
             for &ix in &self.analysis.line_spans[line] {
                 local(&self.analysis.spans[ix].range).hash(&mut h);
             }
+            // A table's row, apart from its grid: the grid it is laid out on
+            // goes in after, by its serial, not the key of the table's
+            // words, by which a letter typed in one cell laid out every row
+            // of its table again, their columns as before.
+            let mut made_of = 0;
             if let LineKind::TableFirst(t) | LineKind::TableRow(t) = info.kind {
-                let first = self.analysis.tables[t].first;
-                cache.grids.get(&first).map(|(k, _)| *k).hash(&mut h);
+                let table = &self.analysis.tables[t];
+                table.aligns.iter().for_each(|a| std::mem::discriminant(a).hash(&mut h));
+                made_of = h.clone().finish();
+                cache.grids.get(&table.first).map(|(_, g)| g.serial).hash(&mut h);
             }
             if let Some(b) = self.block_of_html(line).filter(|_| !revealed) {
                 (b.first..=b.last).for_each(|l| self.doc.line(l).hash(&mut h));
@@ -892,7 +985,10 @@ impl<'a> Reader<'a> {
                     Some(kept) => kept,
                     None => {
                         let probe = crate::editor::tracing().then(std::time::Instant::now);
-                        let row = self.lay_out(line, &hidden, &colors, revealed, width, &cache.grids, theme, window);
+                        // The row that stood here, for a table's row on a new
+                        // grid to keep its cells from.
+                        let was = cache.entries.get(line).map(|e| e.row.clone());
+                        let row = self.lay_out(line, &hidden, &colors, revealed, width, &cache.grids, (made_of, was.as_deref()), theme, window);
                         if let Some(at) = probe.filter(|at| at.elapsed().as_micros() > 2000) {
                             // What the line is made of, never its words.
                             let (han, other) = (text.chars().filter(|c| ('\u{4e00}'..='\u{9fff}').contains(c)).count(), text.chars().filter(|c| !c.is_ascii() && !('\u{2e80}'..='\u{ffef}').contains(c)).count());
@@ -916,7 +1012,7 @@ impl<'a> Reader<'a> {
     }
 
     fn font(&self, family: &SharedString, weight: FontWeight, italic: bool) -> Font {
-        let fallbacks = if *family == self.look.mono_family { self.look.mono_fallbacks.clone() } else { self.look.text_fallbacks.clone() };
+        let fallbacks = if *family == self.look.mono_family || self.look.inline_family.as_ref() == Some(family) { self.look.mono_fallbacks.clone() } else { self.look.text_fallbacks.clone() };
         Font { family: family.clone(), features: FontFeatures::default(), fallbacks, weight, style: if italic { FontStyle::Italic } else { FontStyle::Normal } }
     }
 
@@ -949,10 +1045,21 @@ impl<'a> Reader<'a> {
                 cache.code_colors.insert(b.first, kept);
                 continue;
             }
-            let hl = cache.highlighters.entry(b.lang.clone()).or_insert_with(|| SyntaxHighlighter::new(&b.lang));
-            let rope = ropey::Rope::from_str(&code);
-            hl.update(None, &rope, None);
-            let styled = hl.styles(&(0..code.len()), theme.highlight_theme.as_ref());
+            // The highlighter is a third party's: a block it panics on is
+            // left in one ink, and what the panic left of it is made again.
+            let highlighters = &mut cache.highlighters;
+            let syntax = theme.highlight_theme.clone();
+            let read = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                let hl = highlighters.entry(b.lang.clone()).or_insert_with(|| SyntaxHighlighter::new(&b.lang));
+                let rope = ropey::Rope::from_str(&code);
+                hl.update(None, &rope, None);
+                hl.styles(&(0..code.len()), syntax.as_ref())
+            }));
+            let Ok(styled) = read else {
+                cache.highlighters.remove(&b.lang);
+                cache.code_colors.insert(b.first, (key, vec![Vec::new(); lines.len()]));
+                continue;
+            };
             // The block's bytes to each line's own.
             let mut per_line: Vec<Vec<(Range<usize>, Hsla)>> = vec![Vec::new(); lines.len()];
             let mut starts = Vec::with_capacity(lines.len());
@@ -989,7 +1096,7 @@ impl<'a> Reader<'a> {
         let muted = theme.muted_foreground;
         let ink = theme.foreground;
         let link = theme.link;
-        let base = St { weight: base_weight, italic: false, strike: info.task_done, mono: mono_line, color: if muted_line || info.task_done { muted } else { ink }, chip: None, underline: None, wavy: None, raise: 0 };
+        let base = St { weight: base_weight, italic: false, strike: info.task_done, mono: mono_line, inline: false, color: if muted_line || info.task_done { muted } else { ink }, chip: None, underline: None, wavy: None, raise: 0 };
         let mut styles = vec![base; text.len()];
         let paint = |styles: &mut Vec<St>, r: Range<usize>, f: &dyn Fn(&mut St)| {
             for s in styles.iter_mut().take(r.end.min(text.len())).skip(r.start.min(text.len())) {
@@ -1030,7 +1137,8 @@ impl<'a> Reader<'a> {
                 st.italic = false;
             };
             match &s.kind {
-                SpanKind::Strong => paint(&mut styles, inner.clone(), &|st| st.weight = FontWeight::BOLD),
+                // Semibold, as Emaki's view sets strong words.
+                SpanKind::Strong => paint(&mut styles, inner.clone(), &|st| st.weight = FontWeight::SEMIBOLD),
                 SpanKind::Em => paint(&mut styles, inner.clone(), &|st| st.italic = true),
                 SpanKind::Strike => paint(&mut styles, inner.clone(), &|st| {
                     st.strike = true;
@@ -1092,6 +1200,12 @@ impl<'a> Reader<'a> {
             let color = if issue.kind == Kind::Spelling { theme.danger } else { theme.info };
             paint(&mut styles, local(&issue.range), &|st| st.wavy = Some(color));
         }
+        // Code among words, in a line that is not code, is in the cut.
+        if !mono_line {
+            for st in styles.iter_mut().filter(|st| st.mono) {
+                st.inline = true;
+            }
+        }
         (styles, links)
     }
 
@@ -1121,11 +1235,27 @@ impl<'a> Reader<'a> {
         let text = self.doc.line(line);
         let mut paras = Vec::new();
         let mut top = 0.;
+        let pads = self.code_pads(line, hidden);
         for r in self.para_ranges(line, range, hidden) {
             let mut out: Vec<Range<usize>> = hidden.to_vec();
             out.push(0..r.start);
             out.push(r.end..text.len());
-            let swaps = raised_chars(text, r.clone(), styles, &out);
+            // A hidden backtick stands as the room around code's plate,
+            // and is no longer hidden.
+            let pads: Vec<&usize> = pads.iter().filter(|at| r.contains(at)).collect();
+            for at in &pads {
+                out = out.into_iter().flat_map(|h| if h.contains(at) { vec![h.start..**at, **at + 1..h.end] } else { vec![h] }).filter(|h| h.start < h.end).collect();
+            }
+            let mut swaps = raised_chars(text, r.clone(), styles, &out);
+            // Code that begins or ends the paragraph stands at its edge, as
+            // a letter would: its backtick there is the plate's padding
+            // alone, with no margin outside it. A line a wrap begins is
+            // gpui's line wrapper's, which leaves the margin at the end of
+            // the line before.
+            let edge = |at: usize| covered(&out, 0..at) || covered(&out, at + 1..text.len());
+            swaps.extend(pads.iter().map(|&&at| (at..at + 1, if edge(at) { PAD.to_string() } else { PADS.to_string() })));
+            swaps.sort_by_key(|(r, _)| r.start);
+            swaps.dedup_by(|b, a| b.0.start < a.0.end);
             let shown = Shown::with(text, &out, &swaps);
             let mut runs: Vec<TextRun> = Vec::new();
             let mut chips: Vec<(Range<usize>, Hsla)> = Vec::new();
@@ -1134,10 +1264,16 @@ impl<'a> Reader<'a> {
                 while at < s + len {
                     let st = styles[at];
                     let mut end = at + 1;
-                    while end < s + len && (styles[end] == st) {
+                    // A run ends only where a character does: a style carried
+                    // over an edit may change inside one.
+                    while end < s + len && (styles.get(end) == Some(&st) || !text.is_char_boundary(end)) {
                         end += 1;
                     }
-                    let family = if st.mono { &self.look.mono_family } else { &self.look.text_family };
+                    let family = match (st.inline, &self.look.inline_family) {
+                        (true, Some(cut)) => cut,
+                        _ if st.mono => &self.look.mono_family,
+                        _ => &self.look.text_family,
+                    };
                     let underline = match (st.wavy, st.underline) {
                         (Some(c), _) => Some(UnderlineStyle { thickness: px(1.), color: Some(c), wavy: true }),
                         (None, Some(c)) => Some(UnderlineStyle { thickness: px(1.), color: Some(c), wavy: false }),
@@ -1185,13 +1321,40 @@ impl<'a> Reader<'a> {
             top += para.rows() as f32 * line_h;
             paras.push(para);
         }
-        Flow { paras, line_h, caret_h: Rhythm::caret(font_px, line_h), height: top, width: wrap, align }
+        // A plate reaches past its code by one narrow space, the inner of
+        // the two each end has (`code_pads`).
+        let font = self.font(&self.look.text_family, FontWeight::NORMAL, false);
+        let pad = window.text_system().advance(window.text_system().resolve_font(&font), px(font_px), CODE_PAD).map_or(2., |s| f32::from(s.width));
+        Flow { paras, line_h, pad, caret_h: Rhythm::caret(font_px, line_h), height: top, width: wrap, align }
+    }
+
+    /// Where on a line code among words has room around its plate, as Emaki's conversation gives it: by the line's bytes, each backtick of a code span that is hidden, drawn as two narrow no-break spaces in its place, the plate's padding and its margin. A table's cells have it too, and are measured with it (`row_asks`).
+    fn code_pads(&self, line: usize, hidden: &[Range<usize>]) -> Vec<usize> {
+        let text = self.doc.line(line);
+        let start = self.analysis.line_starts[line];
+        let local = |r: &Range<usize>| r.start.saturating_sub(start).min(text.len())..r.end.saturating_sub(start).min(text.len());
+        let hid = |r: &Range<usize>| !r.is_empty() && hidden.iter().any(|h| h.start <= r.start && r.end <= h.end);
+        let mut pads = Vec::new();
+        for &ix in &self.analysis.line_spans[line] {
+            let s = &self.analysis.spans[ix];
+            if s.kind != SpanKind::Code {
+                continue;
+            }
+            for mark in [local(&s.open), local(&s.close)] {
+                if hid(&mark) {
+                    pads.push(mark.start);
+                }
+            }
+        }
+        pads.sort();
+        pads.dedup();
+        pads
     }
 
     /// One line laid out: its words with the hidden marks taken out, in
     /// runs of the faces and inks its spans ask for, and its widgets.
     #[allow(clippy::too_many_arguments)]
-    fn lay_out(&self, line: usize, hidden: &[Range<usize>], colors: &[(Range<usize>, Hsla)], revealed: bool, width: f32, grids: &HashMap<usize, (u64, Rc<Grid>)>, theme: &gpui_component::Theme, window: &mut Window) -> Row {
+    fn lay_out(&self, line: usize, hidden: &[Range<usize>], colors: &[(Range<usize>, Hsla)], revealed: bool, width: f32, grids: &HashMap<usize, (u64, Rc<Grid>)>, was: (u64, Option<&Row>), theme: &gpui_component::Theme, window: &mut Window) -> Row {
         let info = &self.analysis.lines[line];
         let rhythm = self.rhythm;
         let px_text = self.look.text_px;
@@ -1201,7 +1364,19 @@ impl<'a> Reader<'a> {
         if let LineKind::TableFirst(t) | LineKind::TableRow(t) = &info.kind {
             let table = &self.analysis.tables[*t];
             let (Some(row), Some((_, grid))) = (table.row_of(line), grids.get(&table.first)) else { return Row::Hidden };
-            return self.table_row(table, row, grid.clone(), hidden, width, theme, window);
+            return self.table_row(table, row, grid.clone(), hidden, was, theme, window);
+        }
+        // A blank line as Emaki's view sets blocks apart, one height
+        // whether the selection is on it or not, so a drag over it moves
+        // nothing. The others of a run of them are lines of their own, as
+        // tall as a line of words (`blank_room`).
+        if info.kind == LineKind::Blank {
+            if !self.blank_room(line) {
+                return Row::Pad { lang: None, h: rhythm.line, blank: true };
+            }
+            let after_heading = line > 0 && matches!(self.analysis.lines[line - 1].kind, LineKind::Heading(_));
+            let (heading, other) = rhythm::BLANK;
+            return Row::Pad { lang: None, h: (px_text * if after_heading { heading } else { other }).round(), blank: true };
         }
         // A picture on a line of its own, in markdown or in HTML, stands as
         // a picture whether the caret is on its line or not.
@@ -1223,10 +1398,10 @@ impl<'a> Reader<'a> {
                         let line = window.text_system().shape_line(SharedString::from(mark.name.clone()), px(crate::editor::MARK_PX), &[run], None);
                         (line, mark.icon, gpui::rgb(mark.rgb).into())
                     });
-                    return Row::Pad { lang, h: rhythm.code_line };
+                    return Row::Pad { lang, h: rhythm.code_line, blank: false };
                 }
-                LineKind::FenceClose => return Row::Pad { lang: None, h: rhythm.code_line },
-                LineKind::SetextUnderline => return Row::Pad { lang: None, h: rhythm.line },
+                LineKind::FenceClose => return Row::Pad { lang: None, h: rhythm.code_line, blank: false },
+                LineKind::SetextUnderline => return Row::Pad { lang: None, h: rhythm.line, blank: false },
                 LineKind::Rule => return Row::Rule { inset: self.inset_of(info), line_h: rhythm.line },
                 _ => {}
             }
@@ -1256,12 +1431,12 @@ impl<'a> Reader<'a> {
         };
         let len = self.doc.line(line).len();
         let flow = self.flow(line, 0..len, &styles, &links, hidden, font_px, line_h, wrap, align, theme.foreground, window);
-        let widgets = self.widgets(line, inset, top_pad, line_h, theme, window);
+        let widgets = self.widgets(line, top_pad, line_h, theme, window);
         Row::Text(TextRow { flow, inset, top_pad, widgets })
     }
 
     /// The widgets beside a line's words.
-    fn widgets(&self, line: usize, inset: f32, top_pad: f32, line_h: f32, theme: &gpui_component::Theme, window: &mut Window) -> Vec<Widget> {
+    fn widgets(&self, line: usize, top_pad: f32, line_h: f32, theme: &gpui_component::Theme, window: &mut Window) -> Vec<Widget> {
         let info = &self.analysis.lines[line];
         let text = self.doc.line(line);
         let px_text = self.look.text_px;
@@ -1269,9 +1444,15 @@ impl<'a> Reader<'a> {
         let mut widgets = Vec::new();
         if let Some(m) = &info.list {
             let depth = m.depth as f32;
+            // By the item's words, not by code a fence on its line sets in.
+            let inset = self.column_of(info);
             let x_mark = inset - LIST_INDENT * 0.5;
             match m.kind {
-                ListKind::Bullet => widgets.push(Widget::Bullet { x: x_mark, y: top_pad + line_h / 2., r: (px_text * 0.17).max(2.5) }),
+                // A hairline in the quiet ink, shorter below the first level.
+                ListKind::Bullet => {
+                    let long = if m.depth == 0 { BULLET_LONG.0 } else { BULLET_LONG.1 };
+                    widgets.push(Widget::Bullet { x: inset - BULLET_IN * px_text, y: top_pad + line_h * BULLET_Y, w: long * px_text });
+                }
                 ListKind::Ordered(_) => {
                     let number = text[m.marker.start..m.marker.end].trim_end().to_string();
                     let run = TextRun { len: number.len(), font: self.font(&self.look.text_family, FontWeight::NORMAL, false), color: muted, background_color: None, underline: None, strikethrough: None };
@@ -1304,15 +1485,19 @@ impl<'a> Reader<'a> {
         QUOTE_INDENT * info.quote_depth as f32
     }
 
-    /// Code and its fences stand in from the plate's edge.
-    fn inset_of(&self, info: &markdown::LineInfo) -> f32 {
-        let on_plate = matches!(info.kind, LineKind::Code | LineKind::FenceOpen(_) | LineKind::FenceClose);
+    /// Where the words of a line's block begin: in by its quotes and its list levels. A code block's plate starts here, so one in a list item stands under the item's words.
+    pub fn column_of(&self, info: &markdown::LineInfo) -> f32 {
         let base = self.base_inset(info);
         match &info.list {
             Some(m) => base + LIST_INDENT * (m.depth as f32 + 1.),
-            None if info.list_depth > 0 => base + LIST_INDENT * info.list_depth as f32,
-            None => base + if on_plate { PLATE_X } else { 0. },
+            None => base + LIST_INDENT * info.list_depth as f32,
         }
+    }
+
+    /// Code and its fences stand in from the plate's edge.
+    fn inset_of(&self, info: &markdown::LineInfo) -> f32 {
+        let on_plate = matches!(info.kind, LineKind::Code | LineKind::FenceOpen(_) | LineKind::FenceClose);
+        self.column_of(info) + if on_plate { PLATE_X } else { 0. }
     }
 
     // -- tables -------------------------------------------------------------
@@ -1323,11 +1508,13 @@ impl<'a> Reader<'a> {
     /// longest line asks; past that each keeps its longest word and the
     /// room left is shared by what the rest ask, as a browser sets a
     /// table, so a word is broken only where the room gives out.
-    fn make_grids(&self, grids: &mut HashMap<usize, (u64, Rc<Grid>)>, width: f32, theme: &gpui_component::Theme, window: &mut Window) {
+    fn make_grids(&self, grids: &mut HashMap<usize, (u64, Rc<Grid>)>, asks: &mut Asks, width: f32, theme: &gpui_component::Theme, window: &mut Window) {
         grids.retain(|first, _| self.analysis.tables.iter().any(|t| t.first == *first));
         for t in &self.analysis.tables {
             let mut h = DefaultHasher::new();
             width.to_bits().hash(&mut h);
+            // Its room: a table moved into a quote or a list is narrower.
+            self.inset_of(&self.analysis.lines[t.first]).to_bits().hash(&mut h);
             self.look.text_family.hash(&mut h);
             self.look.text_px.to_bits().hash(&mut h);
             t.rows.hash(&mut h);
@@ -1340,53 +1527,107 @@ impl<'a> Reader<'a> {
                 continue;
             }
             let room = (width - self.inset_of(&self.analysis.lines[t.first])).max(80.);
-            let (set, fit, asks) = self.columns_of(t, room, theme, window);
+            let (set, fit, wants) = self.columns_of(t, room, asks, theme, window);
             let cols = match held {
                 Some((_, c)) if c.len() == t.columns() => c.clone(),
                 _ => set,
             };
+            // The same columns in the same room, as after most letters typed
+            // in a cell: the grid stands, and with it every row laid out on
+            // it but the one typed in.
+            if let Some(old) = grids.get(&t.first).map(|(_, g)| g.clone()).filter(|g| g.cols == cols && g.room == room && g.fit == fit && g.asks == wants) {
+                grids.insert(t.first, (key, old));
+                continue;
+            }
             let mut xs = Vec::with_capacity(cols.len());
             let mut x = 0.;
             for c in &cols {
                 xs.push(x);
                 x += c;
             }
-            grids.insert(t.first, (key, Rc::new(Grid { cols, xs, width: x, fit, room, asks, shift: std::cell::Cell::new(0.) })));
+            let serial = GRID_SERIAL.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+            grids.insert(t.first, (key, Rc::new(Grid { cols, xs, width: x, fit, room, asks: wants, shift: std::cell::Cell::new(0.), serial })));
         }
+        // What is kept of rows that are gone (each letter typed in a row
+        // leaves the row as it was) is let go once it outgrows the rows
+        // there are.
+        let rows: usize = self.analysis.tables.iter().map(|t| t.cells.len()).sum();
+        if asks.len() > rows * 2 + 256 {
+            let at_rest = Reader { sel: None, ..*self };
+            let live: std::collections::HashSet<u64> = self.analysis.tables.iter().flat_map(|t| (0..t.cells.len()).map(|ri| at_rest.asks_key(t, ri, &at_rest.hidden_on(t.line_of(ri))))).collect();
+            asks.retain(|key, _| live.contains(key));
+        }
+    }
+
+    /// The key of what a table's row asks at rest (`row_asks`): its line and
+    /// what is read of it, in the line's own bytes, as a row's key is.
+    fn asks_key(&self, t: &Table, ri: usize, hidden: &[Range<usize>]) -> u64 {
+        let line = t.line_of(ri);
+        let text = self.doc.line(line);
+        let start = self.analysis.line_starts[line];
+        let local = |r: &Range<usize>| r.start.saturating_sub(start).min(text.len())..r.end.saturating_sub(start).min(text.len());
+        let mut h = DefaultHasher::new();
+        text.hash(&mut h);
+        (ri == 0, t.columns(), self.rhythm.cell_px.to_bits()).hash(&mut h);
+        t.cells.get(ri).hash(&mut h);
+        hidden.hash(&mut h);
+        for &ix in &self.analysis.line_spans[line] {
+            let s = &self.analysis.spans[ix];
+            for r in [&s.range, &s.open, &s.close] {
+                local(r).hash(&mut h);
+            }
+        }
+        h.finish()
+    }
+
+    /// What each cell of a table's row asks, set as it is drawn on one line
+    /// however long: code in its own face with its plate's room, a run of
+    /// Chinese in its own. Measured in the words' face, a column of file
+    /// names came out narrower than its names, and each broke before its
+    /// end. Kept by the row's key, so a letter typed in a table measures its
+    /// own row and a new width measures none.
+    fn row_asks(&self, t: &Table, ri: usize, asks: &mut Asks, theme: &gpui_component::Theme, window: &mut Window) -> Rc<Vec<(f32, f32)>> {
+        let line = t.line_of(ri);
+        let hidden = self.hidden_on(line);
+        let key = self.asks_key(t, ri, &hidden);
+        if let Some(kept) = asks.get(&key) {
+            return kept.clone();
+        }
+        // The head's words are set as the others are, as Emaki's view sets
+        // them; its shade tells it.
+        let weight = FontWeight::NORMAL;
+        let (styles, links) = self.styled(line, weight, false, false, &[], theme);
+        let n = t.columns();
+        let mut row = vec![(0f32, 0f32); n];
+        for (ci, spot) in t.cells[ri].iter().enumerate().take(n) {
+            let flow = self.flow(line, spot.clone(), &styles, &links, &hidden, self.rhythm.cell_px, self.rhythm.cell_line, UNWRAPPED, TextAlign::Left, theme.foreground, window);
+            for para in &flow.paras {
+                if para.shown.text.is_empty() {
+                    continue;
+                }
+                let laid = &para.line.unwrapped_layout;
+                row[ci].0 = row[ci].0.max(f32::from(laid.width));
+                for word in unbroken(&para.shown.text) {
+                    row[ci].1 = row[ci].1.max(f32::from(laid.x_for_index(word.end) - laid.x_for_index(word.start)));
+                }
+            }
+        }
+        let row = Rc::new(row);
+        asks.insert(key, row.clone());
+        row
     }
 
     /// The columns' widths, and each column as wide as its words ask (the
     /// two the same where the person set none). A width set is its share
     /// of the room, so a table set narrower stays so.
-    fn columns_of(&self, t: &Table, room: f32, theme: &gpui_component::Theme, window: &mut Window) -> (Vec<f32>, Vec<f32>, f32) {
+    fn columns_of(&self, t: &Table, room: f32, asks: &mut Asks, theme: &gpui_component::Theme, window: &mut Window) -> (Vec<f32>, Vec<f32>, f32) {
         let n = t.columns();
         let at_rest = Reader { sel: None, ..*self };
-        let px_cell = self.rhythm.cell_px;
         let (mut most, mut least) = (vec![0f32; n], vec![0f32; n]);
-        let measure = |text: &str, head: bool, window: &mut Window| -> f32 {
-            let font = self.font(&self.look.text_family, if head { FontWeight::SEMIBOLD } else { FontWeight::NORMAL }, false);
-            let run = TextRun { len: text.len(), font, color: theme.foreground, background_color: None, underline: None, strikethrough: None };
-            let runs = crate::fonts::split_cjk(text, vec![run], &self.look.cjk_family, &self.look.cjk_fallbacks);
-            f32::from(window.text_system().shape_line(SharedString::from(text.to_string()), px(px_cell), &runs, None).width())
-        };
-        for (ri, spots) in t.cells.iter().enumerate() {
-            let line = t.line_of(ri);
-            let hidden = at_rest.hidden_on(line);
-            let text = self.doc.line(line);
-            for (ci, spot) in spots.iter().enumerate().take(n) {
-                for para in at_rest.para_ranges(line, spot.clone(), &hidden) {
-                    let mut out = hidden.clone();
-                    out.push(0..para.start);
-                    out.push(para.end..text.len());
-                    let shown = Shown::new(text, &out);
-                    if shown.text.is_empty() {
-                        continue;
-                    }
-                    most[ci] = most[ci].max(measure(&shown.text, ri == 0, window));
-                    if let Some(word) = longest_word(&shown.text) {
-                        least[ci] = least[ci].max(measure(word, ri == 0, window));
-                    }
-                }
+        for ri in 0..t.cells.len() {
+            for (ci, (line, word)) in at_rest.row_asks(t, ri, asks, theme, window).iter().enumerate().take(n) {
+                most[ci] = most[ci].max(*line);
+                least[ci] = least[ci].max(*word);
             }
         }
         let pad = CELL_X * 2. + 1.;
@@ -1428,15 +1669,31 @@ impl<'a> Reader<'a> {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn table_row(&self, t: &Table, row: usize, grid: Rc<Grid>, hidden: &[Range<usize>], _width: f32, theme: &gpui_component::Theme, window: &mut Window) -> Row {
+    /// A table's row on its grid. `was` is the key of what the row is made
+    /// from but its grid, and the row that stood on its line: where that is
+    /// this row on another grid (a column widened by a letter typed, or
+    /// dragged), a cell whose column is as wide as it was is kept as it is,
+    /// and only the others are set again.
+    fn table_row(&self, t: &Table, row: usize, grid: Rc<Grid>, hidden: &[Range<usize>], was: (u64, Option<&Row>), theme: &gpui_component::Theme, window: &mut Window) -> Row {
         let line = t.line_of(row);
         let rhythm = self.rhythm;
-        let weight = if row == 0 { FontWeight::SEMIBOLD } else { FontWeight::NORMAL };
-        let (styles, links) = self.styled(line, weight, false, false, &[], theme);
+        let weight = FontWeight::NORMAL;
+        let (made_of, was) = was;
+        let was = match was {
+            Some(Row::Table(r)) if r.made_of == made_of && made_of != 0 => Some(r),
+            _ => None,
+        };
+        let mut styled = None;
         let spots: Vec<Range<usize>> = t.cells.get(row).cloned().unwrap_or_default();
         let mut cells = Vec::with_capacity(grid.cols.len());
         let mut tallest = rhythm.cell_line;
         for (ci, col) in grid.cols.iter().enumerate() {
+            if let Some(kept) = was.filter(|r| r.grid.cols.get(ci) == Some(col)).and_then(|r| r.cells.get(ci)) {
+                tallest = tallest.max(kept.height);
+                cells.push(kept.clone());
+                continue;
+            }
+            let (styles, links) = styled.get_or_insert_with(|| self.styled(line, weight, false, false, &[], theme));
             let range = spots.get(ci).cloned().unwrap_or_else(|| {
                 let end = self.doc.line(line).len();
                 end..end
@@ -1447,12 +1704,12 @@ impl<'a> Reader<'a> {
                 _ => TextAlign::Left,
             };
             let wrap = (col - CELL_X * 2.).max(10.);
-            let flow = self.flow(line, range, &styles, &links, hidden, rhythm.cell_px, rhythm.cell_line, wrap, align, theme.foreground, window);
+            let flow = self.flow(line, range, styles, links, hidden, rhythm.cell_px, rhythm.cell_line, wrap, align, theme.foreground, window);
             tallest = tallest.max(flow.height);
-            cells.push(flow);
+            cells.push(Rc::new(flow));
         }
         let inset = self.inset_of(&self.analysis.lines[line]);
-        Row::Table(TableRow { grid, head: row == 0, cells, spots, height: tallest + rhythm.cell_y * 2., inset, cell_y: rhythm.cell_y })
+        Row::Table(TableRow { grid, head: row == 0, cells, spots, height: tallest + rhythm.cell_y * 2., inset, cell_y: rhythm.cell_y, made_of })
     }
 
     // -- a block of HTML and a picture ---------------------------------------
@@ -1463,18 +1720,18 @@ impl<'a> Reader<'a> {
         let source: Vec<&str> = (block.first..=block.last).map(|l| self.doc.line(l)).collect();
         let reads = html::to_markdown(&source.join("\n"));
         if reads.markdown.is_empty() {
-            return Row::Pad { lang: None, h: self.rhythm.line };
+            return Row::Pad { lang: None, h: self.rhythm.line, blank: false };
         }
         let doc = Doc::from_text(&reads.markdown);
         let analysis = markdown::analyze(&reads.markdown);
         let inner = Reader { doc: &doc, analysis: &analysis, sel: None, mode: Mode::Reading, issues: &[], quiet: None, hold: None, across: reads.across, nested: true, ..*self };
-        let mut grids = HashMap::new();
-        inner.make_grids(&mut grids, width, theme, window);
+        let (mut grids, mut asks) = (HashMap::new(), Asks::new());
+        inner.make_grids(&mut grids, &mut asks, width, theme, window);
         let mut rows = Vec::with_capacity(doc.line_count());
         let mut y = 0.;
         for line in 0..doc.line_count() {
             let hidden = inner.hidden_on(line);
-            let row = inner.lay_out(line, &hidden, &[], false, width, &grids, theme, window);
+            let row = inner.lay_out(line, &hidden, &[], false, width, &grids, (0, None), theme, window);
             let h = row.height();
             rows.push((y, row));
             y += h;
@@ -1685,33 +1942,47 @@ pub(crate) fn shared(most: &[f32], least: &[f32], room: f32) -> Vec<f32> {
     least.iter().zip(most).map(|(l, m)| (l + (m - l) * k).floor()).collect()
 }
 
-/// The longest run that cannot break: a word; a wide character breaks
-/// anywhere, so it is its own.
-pub(crate) fn longest_word(text: &str) -> Option<&str> {
+/// Whether blank line `line` is its run's room (`Reader::blank_room`),
+/// with the caret on line `caret`.
+fn blank_room(analysis: &Analysis, line: usize, caret: Option<usize>) -> bool {
+    let blank = |l: usize| analysis.lines.get(l).is_some_and(|i| matches!(i.kind, LineKind::Blank));
+    let (mut first, mut last) = (line, line);
+    while first > 0 && blank(first - 1) {
+        first -= 1;
+    }
+    while blank(last + 1) {
+        last += 1;
+    }
+    if first == last {
+        return true;
+    }
+    line == if caret == Some(last) { first } else { last }
+}
+
+/// The runs that cannot break, by their bytes: a word, with the no-break
+/// spaces beside it (the room around code's plate, `CODE_PAD`); a wide
+/// character breaks anywhere, so it is its own.
+pub(crate) fn unbroken(text: &str) -> Vec<Range<usize>> {
     let wide = |c: char| (c as u32) >= 0x2E80;
-    let mut best: Option<&str> = None;
+    let space = |c: char| c.is_whitespace() && !matches!(c, '\u{A0}' | '\u{2007}' | '\u{202F}');
+    let mut runs = Vec::new();
     let mut start = None;
-    let mut consider = |a: usize, b: usize| {
-        if best.is_none_or(|w| w.len() < b - a) {
-            best = text.get(a..b);
-        }
-    };
     for (i, c) in text.char_indices() {
-        if c.is_whitespace() || wide(c) {
+        if space(c) || wide(c) {
             if let Some(s) = start.take() {
-                consider(s, i);
+                runs.push(s..i);
             }
             if wide(c) {
-                consider(i, i + c.len_utf8());
+                runs.push(i..i + c.len_utf8());
             }
         } else if start.is_none() {
             start = Some(i);
         }
     }
     if let Some(s) = start {
-        consider(s, text.len());
+        runs.push(s..text.len());
     }
-    best
+    runs
 }
 
 /// The colors of a code line, from its block's reading.
@@ -1747,7 +2018,7 @@ impl HashKey for LineKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{longest_word, shared, Rhythm};
+    use super::{blank_room, shared, unbroken, Rhythm};
     use crate::editor::Look;
 
     #[test]
@@ -1762,11 +2033,26 @@ mod tests {
     }
 
     #[test]
-    fn the_longest_word_is_what_cannot_break() {
-        assert_eq!(longest_word("Pharmacy Medicines"), Some("Medicines"));
-        assert_eq!(longest_word("酮康唑"), Some("酮"));
-        assert_eq!(longest_word("OTC 口腔"), Some("OTC"));
-        assert_eq!(longest_word("   "), None);
+    fn one_blank_line_of_a_run_is_the_room() {
+        // Lines 1 to 3 are one run, 5 a run of one.
+        let analysis = crate::markdown::analyze("a\n\n\n\nb\n\nc");
+        let room = |caret: Option<usize>| -> Vec<usize> { (0..analysis.lines.len()).filter(|&l| analysis.lines[l].kind == crate::markdown::LineKind::Blank && blank_room(&analysis, l, caret)).collect() };
+        assert_eq!(room(None), vec![3, 5]);
+        assert_eq!(room(Some(2)), vec![3, 5]);
+        // The caret on the run's last: the room is its first.
+        assert_eq!(room(Some(3)), vec![1, 5]);
+        assert_eq!(room(Some(5)), vec![3, 5]);
+    }
+
+    #[test]
+    fn a_word_is_what_cannot_break() {
+        let words = |text: &'static str| unbroken(text).into_iter().map(|r| &text[r]).collect::<Vec<_>>();
+        assert_eq!(words("Pharmacy Medicines"), vec!["Pharmacy", "Medicines"]);
+        assert_eq!(words("酮康唑"), vec!["酮", "康", "唑"]);
+        assert_eq!(words("OTC 口腔"), vec!["OTC", "口", "腔"]);
+        assert!(words("   ").is_empty());
+        // Code's room is part of its word: the two break together or not at all.
+        assert_eq!(words("see \u{202F}\u{202F}a.pdf\u{202F}\u{202F} now"), vec!["see", "\u{202F}\u{202F}a.pdf\u{202F}\u{202F}", "now"]);
     }
 
     #[test]

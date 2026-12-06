@@ -330,6 +330,10 @@ pub fn write(note: &Note, look: &Look, o: &PdfConfig) -> Result<String, String> 
     let heading_sizes: String = rhythm::HEADINGS.iter().enumerate().map(|(i, h)| format!("h{} {{ font-size: {}em; }}\n", i + 1, h.scale)).collect();
     let title_scale = rhythm::TITLE;
     let underline = if o.color { "none" } else { "underline" };
+    // A bullet as the editor draws it: a hairline in the quiet ink 0.95em
+    // before the item's words, 0.55em long at the first level and 0.35em
+    // in a list within a list, at 0.54 of the first line's height.
+    let bullet_y = 0.54 * line;
 
     let style = format!(
         r#"
@@ -356,7 +360,11 @@ ul.tasks {{ list-style: none; padding-left: 0.3em; }}
 li.task > ul, li.task > ol {{ margin-left: 1.3em; }}
 li.task input {{ margin: 0 0.4em 0 0; accent-color: {accent}; vertical-align: -0.1em; }}
 li.task.done > .line {{ color: {muted}; text-decoration: line-through; }}
-li.plain {{ list-style: disc; margin-left: 1.3em; }}
+li.plain {{ margin-left: 1.3em; }}
+ul:not(.tasks) > li, li.plain {{ list-style: none; position: relative; }}
+ul:not(.tasks) > li::before, li.plain::before {{ content: ""; position: absolute; left: -0.95em; top: calc({bullet_y:.3}em - 0.5px); width: 0.55em; border-top: 1px solid {muted}; }}
+li ul:not(.tasks) > li::before, li li.plain::before {{ width: 0.35em; }}
+nav.contents li::before {{ content: none; }}
 table {{ border-collapse: collapse; margin: 1.2em 0; }}
 th, td {{ border: 0.5pt solid {border}; padding: 0.5em 0.6em; vertical-align: top; }}
 th {{ background: {plate}; font-weight: 600; text-align: left; }}

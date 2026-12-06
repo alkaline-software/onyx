@@ -3,23 +3,34 @@
 //! is set one way wherever it shows.
 //!
 //! A line's height goes by what kind of line it is and never by what
-//! stands in it. Space belongs to the block it stands around, never to
-//! its neighbor, so a word typed on a blank line moves nothing.
+//! stands in it. A blank line is the one exception, by the blank lines
+//! beside it (`BLANK`): one of a run is the short room between blocks,
+//! and the caret's line is always a whole one, so a word typed on a blank
+//! line moves nothing.
+//!
+//! The measures are Emaki's, as its file pane sets a markdown file as it
+//! reads: headings a little larger on the body's line with no room over
+//! them, a blank line as the room between blocks, a table's words at the
+//! body's size.
 
 /// The body's line, as a share of the words' size.
 pub const LINE: f32 = 1.6;
 /// Code's line, as a share of code's size.
 pub const CODE_LINE: f32 = 1.5;
 /// A table's words, as a share of the body's size, and their line.
-pub const CELL: f32 = 0.875;
-pub const CELL_LINE: f32 = 1.5;
+pub const CELL: f32 = 1.0;
+pub const CELL_LINE: f32 = 1.4;
+/// A blank line between blocks, as a share of the words' size: after a
+/// heading, and after anything else. The others of a run of them are
+/// whole lines.
+pub const BLANK: (f32, f32) = (0.3, 0.6);
 /// The caret, as a share of the size of the words it stands in: the
 /// words' own height, without the room between lines. It goes by the size
 /// alone, so it is one height on a blank line, in Latin and in Chinese.
 pub const CARET: f32 = 1.2;
 /// The note's name, as a share of the words' size, and its line: a step
 /// over the top heading, so the name leads a note that opens with one.
-pub const TITLE: f32 = 1.5;
+pub const TITLE: f32 = 1.9;
 pub const TITLE_LINE: f32 = 1.25;
 
 /// A heading's measures.
@@ -33,17 +44,17 @@ pub struct Heading {
     pub above: f32,
 }
 
-/// The six levels, in Craft's steps down to the words' size (its title,
-/// subtitle, heading and strong text: 24, 22, 20 and 18 over 17), so a
-/// heading leads its section without shouting over it; the last two are
-/// the words' size, apart by weight.
+/// The six levels as Emaki's reading view sets them, on the body's line
+/// and with no room of their own over them: the blank line before a
+/// heading is the room (`BLANK`). The last two are the words' size,
+/// apart by weight.
 pub const HEADINGS: [Heading; 6] = [
-    Heading { scale: 1.412, line: 1.25, above: 0.5 },
-    Heading { scale: 1.294, line: 1.25, above: 0.5 },
-    Heading { scale: 1.176, line: 1.3, above: 0.4 },
-    Heading { scale: 1.059, line: 1.35, above: 0.3 },
-    Heading { scale: 1.0, line: 1.4, above: 0.2 },
-    Heading { scale: 1.0, line: 1.5, above: 0.2 },
+    Heading { scale: 1.7, line: 1.6, above: 0. },
+    Heading { scale: 1.5, line: 1.6, above: 0. },
+    Heading { scale: 1.25, line: 1.6, above: 0. },
+    Heading { scale: 1.125, line: 1.6, above: 0. },
+    Heading { scale: 1.0, line: 1.6, above: 0. },
+    Heading { scale: 1.0, line: 1.6, above: 0. },
 ];
 
 /// The fewest dashes a column of a table narrower than the room is

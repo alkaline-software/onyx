@@ -11,7 +11,18 @@
 #set footnote.entry(separator: line(length: 24%, stroke: 0.5pt + border), gap: 0.5em)
 #show footnote.entry: set text(0.86 * base)
 
-#set list(marker: ([•], [◦]), indent: 0.3em, body-indent: 0.55em, spacing: leading + 0.1em)
+// A bullet as the editor draws it: a hairline in the quiet ink that
+// begins 0.95em before the item's words, 0.55em long at the first level
+// and 0.35em in a list within a list, at 0.54 of the first line's height.
+// With that height the baselines' pitch (`leading` over the cap height)
+// and the words centered in it, as the canvas sets them, the hairline
+// stands `rise` over the baseline in Inter. A list in a list says so
+// (`bullet(true)`, from `pdf.rs`), as the canvas counts a numbered list's
+// level too.
+#let rise = 0.36em - 0.04 * (leading + 0.73em)
+#let hair(nested) = box(height: rise, line(length: if nested { 0.35em } else { 0.55em }, stroke: 0.5pt + muted))
+#let bullet(nested) = box(width: 0.55em, hair(nested))
+#set list(marker: bullet(false), indent: 0.3em, body-indent: 0.4em, spacing: leading + 0.1em)
 #set enum(indent: 0.3em, body-indent: 0.55em, spacing: leading + 0.1em)
 
 #show link: set text(fill: link-ink)
@@ -97,7 +108,10 @@
   if done { text(muted, strike(line)) } else { line }
   rest
 })
-#let plain(body) = row(box(width: 0.84em, align(center, [•])), body)
+// A bullet among tasks, its hairline 0.95em before its words as in a
+// list, running past the box's edge into the gutter; the hidden letter
+// gives its line the words' height, so the two share a baseline.
+#let plain(nested, body) = row(box(width: 0.84em, h(0.39em) + box(width: 0.45em, hair(nested)) + hide(box(width: 0pt, [x]))), body)
 #let tasks(tight, ..items) = list(tight: tight, marker: [], indent: 0.3em, body-indent: 0pt, ..items.pos())
 
 #set page(numbering: if numbered { "1" }, footer: if numbered { context if counter(page).final().first() > 1 { align(center, text(0.8 * base, muted, counter(page).display())) } })

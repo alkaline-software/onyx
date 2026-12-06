@@ -657,11 +657,14 @@ impl<'a> Walk<'a> {
             }
             Frame::List { start, items, tasks, loose } => {
                 let tight = !loose;
-                let items: Vec<String> = items.into_iter().map(|i| if tasks && i.starts_with('[') { format!("plain({i})") } else { i }).collect();
+                // A list in a list, numbered or not, has the shorter hairline.
+                let nested = self.stack.iter().any(|(f, _)| matches!(f, Frame::List { .. }));
+                let items: Vec<String> = items.into_iter().map(|i| if tasks && i.starts_with('[') { format!("plain({nested}, {i})") } else { i }).collect();
                 let items = items.join(",\n");
                 match (tasks, start) {
                     (true, _) => format!("#tasks({tight},\n{items});\n\n"),
                     (false, Some(n)) => format!("#enum(start: {n}, tight: {tight},\n{items});\n\n"),
+                    (false, None) if nested => format!("#list(marker: bullet(true), tight: {tight},\n{items});\n\n"),
                     (false, None) => format!("#list(tight: {tight},\n{items});\n\n"),
                 }
             }

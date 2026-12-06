@@ -42,7 +42,7 @@ pub use writing::{MenuIssue, Words};
 
 actions!(
     editor,
-    [Enter, NewLine, Tab, Outdent, Backspace, Delete, DeleteWordBack, DeleteLineBack, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, WordLeft, WordRight, SelectWordLeft, SelectWordRight, LineStart, LineEnd, SelectLineStart, SelectLineEnd, DocStart, DocEnd, SelectDocStart, SelectDocEnd, PageUp, PageDown, Bold, Italic, ToggleTask, MakeHeading, MakeStrike, MakeCode, MakeLink, MakeBullets, MakeNumbers, MakeQuote, MakeIndent, SelectWord, SelectEverything]
+    [Enter, NewLine, Tab, Outdent, Backspace, Delete, DeleteWordBack, DeleteLineBack, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, WordLeft, WordRight, SelectWordLeft, SelectWordRight, LineStart, LineEnd, SelectLineStart, SelectLineEnd, DocStart, DocEnd, SelectDocStart, SelectDocEnd, PageUp, PageDown, Bold, Italic, ToggleTask, MakeHeading, MakeStrike, MakeCode, MakeUnderline, MakeLink, MakeBullets, MakeNumbers, MakeQuote, MakeIndent, SelectWord, SelectEverything]
 );
 
 /// The key context of a note being written in.
@@ -92,6 +92,10 @@ pub fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         crate::sys::key("pagedown", PageDown, c, cx),
         crate::sys::key("secondary-b", Bold, c, cx),
         crate::sys::key("secondary-i", Italic, c, cx),
+        // As Emaki and Slack have them.
+        crate::sys::key("secondary-u", MakeUnderline, c, cx),
+        crate::sys::key("secondary-shift-x", MakeStrike, c, cx),
+        crate::sys::key("secondary-shift-c", MakeCode, c, cx),
         crate::sys::key("secondary-enter", ToggleTask, c, cx),
         crate::sys::key("secondary-a", input::SelectAll, c, cx),
         crate::sys::key("secondary-c", input::Copy, c, cx),
@@ -267,6 +271,10 @@ fn link_href(href: &str) -> String {
 pub struct Look {
     pub text_family: SharedString,
     pub mono_family: SharedString,
+    /// Code's face among words, where it is not `mono_family`: a smaller,
+    /// lighter cut of it (`fonts::cut_mono`), so code stands no larger or
+    /// heavier than the words around it.
+    pub inline_family: Option<SharedString>,
     pub text_px: f32,
     /// Code's size: a block, a span, a table, a note as written.
     pub mono_px: f32,
@@ -281,7 +289,7 @@ pub struct Look {
 
 impl Default for Look {
     fn default() -> Self {
-        Self { text_family: "Source Serif 4".into(), mono_family: "JetBrains Mono".into(), text_px: 16., mono_px: 14., text_fallbacks: None, mono_fallbacks: None, cjk_family: "Noto Serif SC".into(), cjk_fallbacks: None }
+        Self { text_family: "Source Serif 4".into(), mono_family: "JetBrains Mono".into(), inline_family: None, text_px: 16., mono_px: 14., text_fallbacks: None, mono_fallbacks: None, cjk_family: "Noto Serif SC".into(), cjk_fallbacks: None }
     }
 }
 
@@ -461,11 +469,25 @@ pub struct Editor {
     card_bars: HashMap<(String, usize), Entity<crate::embed::Embed>>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Debug)]
 enum Grain {
     Char,
     Word,
     Line,
+}
+
+impl Grain {
+    /// What a press selects by the count the system gives it. A Mac's
+    /// count can be 0 (Apple's own samples take `clickCount <= 1` as a
+    /// single click), and 0 is a single press: taken for a third, it
+    /// selected the whole paragraph under one click.
+    fn of_clicks(clicks: usize) -> Grain {
+        match clicks {
+            0 | 1 => Grain::Char,
+            2 => Grain::Word,
+            _ => Grain::Line,
+        }
+    }
 }
 
 impl EventEmitter<EditorEvent> for Editor {}
@@ -816,6 +838,48 @@ impl Editor {
 
     /// A table wider than its room moved along by `dx`, a finger's or the
     /// wheel's. True when it moved.
+    /// Whether `x`, from the element's left, is in what shows of the table
+    /// `line` is a row of. True on any other line.
+    fn table_shows(&self, line: usize, x: f32, cache: &crate::layout::Cache) -> bool {
+        match cache.entries.get(line).map(|e| &*e.row) {
+            Some(Row::Table(t)) => x >= t.inset - 1. && x <= t.inset + t.grid.shown() + 1.,
+            _ => true,
+        }
+    }
+
+    /// A table wider than its room is moved along so the caret's cell
+    /// shows whole, or the caret itself in a cell wider than the room, as
+    /// the page brings the caret's line into sight. Whether it moved.
+    fn slide_to_caret(&self) -> bool {
+        let head = self.sel.head;
+        let cache = self.cache.borrow();
+        let Some(Row::Table(t)) = cache.entries.get(head.line).map(|e| &*e.row) else { return false };
+        if !t.grid.wide() {
+            return false;
+        }
+        let c = t.column_of(head.col);
+        let (Some(flow), Some(at), Some(w)) = (t.cells.get(c), t.grid.xs.get(c), t.grid.cols.get(c)) else { return false };
+        let (now, room) = (t.grid.shift.get(), t.grid.shown());
+        let (from, to) = if *w <= room {
+            (*at, at + w)
+        } else {
+            let x = at + crate::layout::CELL_X + flow.caret(head.col).0;
+            let air = crate::layout::CELL_X.min(room / 4.);
+            (x - air, x + air)
+        };
+        let want = if from < now { from } else if to > now + room { to - room } else { now };
+        let want = want.clamp(0., t.grid.reach());
+        if (want - now).abs() < 0.01 {
+            return false;
+        }
+        t.grid.shift.set(want);
+        let first = cache.grids.iter().find(|(_, (_, g))| Rc::ptr_eq(g, &t.grid)).map(|(f, _)| *f);
+        if let Some(first) = first {
+            self.table_shift.borrow_mut().insert(first, want);
+        }
+        true
+    }
+
     pub fn shift_table(&mut self, first: usize, dx: f32, cx: &mut Context<Self>) -> bool {
         let cache = self.cache.borrow();
         let Some((_, grid)) = cache.grids.get(&first) else { return false };
@@ -998,6 +1062,10 @@ impl Editor {
     /// right, the caret shown, the view around told.
     fn after_edit(&mut self, cx: &mut Context<Self>) {
         stamp("after_edit");
+        // A word an input method was composing is not where it was once the
+        // text changed under it: kept, its place was read past a line's end
+        // at the next key, and the app quit (Emaki).
+        self.marked = None;
         let started = Instant::now();
         self.reanalyze();
         self.renumber();
@@ -1138,6 +1206,14 @@ impl Editor {
         }
         let at = self.sel.head;
         let text = self.doc.line(at.line).to_string();
+        // A line in a list item or a fenced block: the new line takes the
+        // indent the block takes, which is not drawn, so it stays in the
+        // block and its words start where the line's do.
+        if let Some(lead) = self.analysis.lines.get(at.line).filter(|i| i.list.is_none() && i.kind != LineKind::Blank && !i.lead.is_empty() && at.col >= i.lead.end).map(|i| i.lead.end) {
+            self.insert(&format!("\n{}", &text[..lead]), cx);
+            self.doc.end_step();
+            return;
+        }
         let (quote_depth, body_start) = quote_line(&text).unwrap_or((0, 0));
         let quote_prefix = "> ".repeat(quote_depth);
         if let Some(item) = list_line(&text[body_start..]) {
@@ -1266,11 +1342,21 @@ impl Editor {
             }
             return;
         }
+        // Where a line's words begin past the indent its list item or its
+        // fence takes, which is not drawn: the line joins the one before,
+        // as a line with no indent does, and no space no one sees goes.
+        if at.line > 0 && self.analysis.lines.get(at.line).is_some_and(|i| i.list.is_none() && !i.lead.is_empty() && i.lead.end == at.col) {
+            let prev = Pos::new(at.line - 1, self.doc.line(at.line - 1).len());
+            self.replace_range(prev, at, "", cx);
+            return;
+        }
         let text = self.doc.line(at.line);
-        // Right after a list marker with nothing typed yet: the marker goes.
+        // Right after a list marker with nothing typed yet, or where an
+        // item's words begin with the marker drawn in the margin: the
+        // marker goes, and not a character of it no one sees.
         if let Some(item) = list_line(text) {
             let marker_end = item.indent.len() + item.marker.len();
-            if at.col == marker_end && item.body.is_empty() {
+            if at.col == marker_end && (item.body.is_empty() || self.floor(at.line) == marker_end) {
                 self.replace_range(Pos::new(at.line, item.indent.len()), Pos::new(at.line, marker_end), "", cx);
                 self.doc.end_step();
                 return;
@@ -1561,11 +1647,12 @@ impl Editor {
         }
     }
 
-    /// ⌘B and ⌘I: a span of the kind around or under the caret is
-    /// unwrapped; a selection is wrapped; a caret on a word wraps the
-    /// word; a caret on nothing opens an empty pair to type into, and in
-    /// such a pair closes it again.
-    fn toggle_wrap(&mut self, marker: &str, kind: SpanKind, cx: &mut Context<Self>) {
+    /// ⌘B, ⌘I, ⌘U, ⇧⌘X and ⇧⌘C: a span of the kind around or under the
+    /// caret is unwrapped; a selection is wrapped; a caret on a word wraps
+    /// the word; a caret on nothing opens an empty pair to type into, and
+    /// in such a pair closes it again. `open` and `close` differ for a
+    /// tag (`<u>`, `</u>`).
+    fn toggle_wrap(&mut self, open: &str, close: &str, kind: SpanKind, cx: &mut Context<Self>) {
         if self.locked() {
             return;
         }
@@ -1603,9 +1690,9 @@ impl Editor {
                 return;
             }
             let before = self.sel;
-            self.doc.replace_many(vec![(ta, ta, marker.to_string()), (tb, tb, marker.to_string())], before, before);
-            let inner_a = Pos::new(ta.line, ta.col + marker.len());
-            let inner_b = if tb.line == ta.line { Pos::new(tb.line, tb.col + marker.len()) } else { tb };
+            self.doc.replace_many(vec![(ta, ta, open.to_string()), (tb, tb, close.to_string())], before, before);
+            let inner_a = Pos::new(ta.line, ta.col + open.len());
+            let inner_b = if tb.line == ta.line { Pos::new(tb.line, tb.col + open.len()) } else { tb };
             self.sel = Sel { anchor: inner_a, head: inner_b };
             self.after_edit(cx);
             return;
@@ -1614,31 +1701,31 @@ impl Editor {
         if word.start < word.end {
             let (wa, wb) = (Pos::new(a.line, word.start), Pos::new(a.line, word.end));
             let before = self.sel;
-            let caret = Pos::new(a.line, a.col + marker.len());
-            self.doc.replace_many(vec![(wa, wa, marker.to_string()), (wb, wb, marker.to_string())], before, Sel::caret(caret));
+            let caret = Pos::new(a.line, a.col + open.len());
+            self.doc.replace_many(vec![(wa, wa, open.to_string()), (wb, wb, close.to_string())], before, Sel::caret(caret));
             self.sel = Sel::caret(caret);
             self.after_edit(cx);
             return;
         }
         let line = self.doc.line(a.line);
-        if line[..a.col].ends_with(marker) && line[a.col..].starts_with(marker) {
-            let from = Pos::new(a.line, a.col - marker.len());
-            let to = Pos::new(a.line, a.col + marker.len());
+        if line[..a.col].ends_with(open) && line[a.col..].starts_with(close) {
+            let from = Pos::new(a.line, a.col - open.len());
+            let to = Pos::new(a.line, a.col + close.len());
             self.replace_range(from, to, "", cx);
             return;
         }
-        let caret = Pos::new(a.line, a.col + marker.len());
-        self.doc.replace(a, a, &format!("{marker}{marker}"), self.sel);
+        let caret = Pos::new(a.line, a.col + open.len());
+        self.doc.replace(a, a, &format!("{open}{close}"), self.sel);
         self.sel = Sel::caret(caret);
         self.after_edit(cx);
     }
 
     fn bold(&mut self, _: &Bold, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_wrap("**", SpanKind::Strong, cx);
+        self.toggle_wrap("**", "**", SpanKind::Strong, cx);
     }
 
     fn italic(&mut self, _: &Italic, _: &mut Window, cx: &mut Context<Self>) {
-        self.toggle_wrap("*", SpanKind::Em, cx);
+        self.toggle_wrap("*", "*", SpanKind::Em, cx);
     }
 
     /// What begins each line the selection touches is changed, as one
@@ -1897,25 +1984,37 @@ impl Editor {
     }
 
     fn word_left(&mut self, select: bool, cx: &mut Context<Self>) {
-        let p = self.leave_object(true).filter(|_| !select).unwrap_or_else(|| self.doc.word_left(self.sel.head));
+        // A list's marker is not a word, so from where an item's words
+        // begin it is the line before.
+        let p = self.leave_object(true).filter(|_| !select).unwrap_or_else(|| {
+            let at = self.sel.head;
+            let floor = self.floor(at.line);
+            if at.col <= floor {
+                self.doc.word_left(Pos::new(at.line, 0))
+            } else {
+                let q = self.doc.word_left(at);
+                if q.line == at.line && q.col < floor { Pos::new(at.line, floor) } else { q }
+            }
+        });
         self.preferred_x = None;
         self.move_to(p, select, cx);
     }
 
     fn word_right(&mut self, select: bool, cx: &mut Context<Self>) {
-        let p = self.leave_object(false).filter(|_| !select).unwrap_or_else(|| self.doc.word_right(self.sel.head));
+        let p = self.leave_object(false).filter(|_| !select).unwrap_or_else(|| self.past_marker(self.doc.word_right(self.past_marker(self.sel.head))));
         self.preferred_x = None;
         self.move_to(p, select, cx);
     }
 
     /// Home: the start of the words, before the line's marks; pressed
-    /// there, the line's very start.
+    /// there, the line's very start, unless that is inside a list's
+    /// marker, which never shows.
     fn line_start(&mut self, select: bool, cx: &mut Context<Self>) {
         let at = self.sel.head;
         let text = self.doc.line(at.line);
         let (_, qs) = quote_line(text).unwrap_or((0, 0));
-        let content = list_line(&text[qs..]).map_or(qs, |i| qs + i.indent.len() + i.marker.len());
-        let p = if at.col > content { content } else { 0 };
+        let content = list_line(&text[qs..]).map_or(qs, |i| qs + i.indent.len() + i.marker.len()).max(self.floor(at.line));
+        let p = if at.col > content || self.floor(at.line) > 0 { content } else { 0 };
         if let Some(cell) = self.cell_of(at) {
             let (from, _) = self.cell_span(cell);
             self.preferred_x = None;
@@ -2084,6 +2183,11 @@ impl Editor {
                 CaretAt::new(t.left() + t.grid.xs[c] + crate::layout::CELL_X + x, top + t.cell_y + y, t.cells[c].line_h, t.cells[c].caret_h)
             }
             Row::Rule { inset, line_h } => CaretAt::new(*inset, top, *line_h, Rhythm::caret(self.look.text_px, *line_h)),
+            // A short blank line's caret is a line's, over its middle.
+            Row::Pad { h, blank: true, .. } => {
+                let line = Rhythm::of(&self.look).line;
+                CaretAt::new(0., top + (*h - line) / 2., line, Rhythm::caret(self.look.text_px, line))
+            }
             Row::Pad { h, .. } => CaretAt::new(0., top, *h, Rhythm::caret(self.look.text_px, *h)),
             _ => {
                 let line = entry.height.max(Rhythm::of(&self.look).line);
@@ -2129,10 +2233,14 @@ impl Editor {
     /// The place in the text at a point of the page, from the element's
     /// top left: the row under `y`, the character nearest `x` in it.
     fn pos_at(&self, x: f32, y: f32, cache: &Cache) -> Option<Pos> {
-        if cache.entries.is_empty() {
+        if cache.entries.is_empty() || cache.tops.len() < cache.entries.len() {
             return None;
         }
         let line = self.line_at(y, cache);
+        // The layout may be a text's that has since lost lines.
+        if line >= self.doc.line_count() || line >= self.analysis.line_spans.len() {
+            return Some(self.doc.end());
+        }
         let entry = &cache.entries[line];
         let text_len = self.doc.line(line).len();
         let top = cache.tops[line];
@@ -2158,12 +2266,23 @@ impl Editor {
                 _ => Pos::new(line, text_len),
             },
             Row::Table(t) => {
+                // Beside the table, the column at that edge of what shows.
+                let x = t.within(x);
                 let c = t.column_at(x - t.left());
                 let flow = t.cells.get(c)?;
                 Pos::new(line, flow.col_at(x - t.left() - t.grid.xs[c] - crate::layout::CELL_X, y - top - t.cell_y).min(text_len))
             }
             _ => Pos::new(line, 0),
         })
+    }
+
+    /// Whether the caret or the selection is in the link at a point of the page: it is being written, so a press there puts the caret, and ⌘ and a press follow it.
+    fn writing_link(&self, x: f32, y: f32) -> bool {
+        let Some(p) = self.pos_at(x, y, &self.cache.borrow()) else { return false };
+        let at = self.doc.offset_of(p);
+        let (a, b) = self.sel.range();
+        let (ga, gb) = (self.doc.offset_of(a), self.doc.offset_of(b));
+        self.analysis.line_spans.get(p.line).is_some_and(|spans| spans.iter().map(|&ix| &self.analysis.spans[ix]).any(|s| matches!(s.kind, SpanKind::Link(_)) && s.range.start <= at && at <= s.range.end && ga <= s.range.end && gb >= s.range.start))
     }
 
     /// What a press lands on besides words: a task's box, a link.
@@ -2188,6 +2307,7 @@ impl Editor {
                 r.flow.link_at(x - r.inset, y - top - r.top_pad).map(Hit::Link)
             }
             Row::Table(t) => {
+                let x = t.within(x);
                 let c = t.column_at(x - t.left());
                 t.cells.get(c)?.link_at(x - t.left() - t.grid.xs[c] - crate::layout::CELL_X, y - top - t.cell_y).map(Hit::Link)
             }
@@ -2208,12 +2328,15 @@ impl Editor {
         if if_hidden && caret_bottom > vt && caret_top < vb - self.covered {
             return false;
         }
+        // No more margin than leaves the caret's line room between the two:
+        // in a short view with the keyboard up the margins met over it.
+        let margin = SCROLL_MARGIN.min(((vb - self.covered - vt - h) / 2.).max(0.));
         let offset = self.scroll.offset();
         let mut dy = 0.;
-        if caret_top < vt + SCROLL_MARGIN {
-            dy = vt + SCROLL_MARGIN - caret_top;
-        } else if caret_bottom > vb - SCROLL_MARGIN - self.covered {
-            dy = (vb - SCROLL_MARGIN - self.covered) - caret_bottom;
+        if caret_top < vt + margin {
+            dy = vt + margin - caret_top;
+        } else if caret_bottom > vb - margin - self.covered {
+            dy = (vb - margin - self.covered) - caret_bottom;
         }
         if dy.abs() > 0.5 {
             let max = f32::from(self.scroll.max_offset().y);
@@ -2396,8 +2519,9 @@ impl Render for Editor {
             .on_action(cx.listener(Self::bold))
             .on_action(cx.listener(Self::italic))
             .on_action(cx.listener(Self::toggle_task))
-            .on_action(cx.listener(|this, _: &MakeStrike, _, cx| this.toggle_wrap("~~", SpanKind::Strike, cx)))
-            .on_action(cx.listener(|this, _: &MakeCode, _, cx| this.toggle_wrap("`", SpanKind::Code, cx)))
+            .on_action(cx.listener(|this, _: &MakeStrike, _, cx| this.toggle_wrap("~~", "~~", SpanKind::Strike, cx)))
+            .on_action(cx.listener(|this, _: &MakeCode, _, cx| this.toggle_wrap("`", "`", SpanKind::Code, cx)))
+            .on_action(cx.listener(|this, _: &MakeUnderline, _, cx| this.toggle_wrap("<u>", "</u>", SpanKind::Underline, cx)))
             .on_action(cx.listener(|this, _: &MakeHeading, _, cx| this.cycle_heading(cx)))
             .on_action(cx.listener(|this, _: &MakeLink, _, cx| this.make_link(cx)))
             .on_action(cx.listener(|this, _: &MakeBullets, _, cx| this.toggle_list(false, cx)))
@@ -2463,7 +2587,9 @@ struct PaintInfo {
     find: Rc<Vec<(Pos, Pos)>>,
     pictures: Rc<RefCell<Pictures>>,
     /// The cell the caret is in, from the element's top left.
-    cell: Option<Bounds<Pixels>>,
+    /// The cell the caret is in, from the element's top left, and what
+    /// shows of its table, which it is drawn inside.
+    cell: Option<(Bounds<Pixels>, Bounds<Pixels>)>,
     controls: Option<Controls>,
     /// The bar and the handles of the picture the pointer is over.
     picture: Option<picture::PicPaint>,
@@ -2477,7 +2603,7 @@ struct PaintInfo {
 fn paint_flow(flow: &crate::layout::Flow, origin: Point<Pixels>, line: Option<usize>, past_end: bool, info: &PaintInfo, theme: &gpui_component::Theme, window: &mut Window, cx: &mut App) {
     let lh = flow.line_h;
     for (b, color) in flow.chips(origin) {
-        let b = Bounds::new(point(b.origin.x - px(2.), b.origin.y + px(lh * 0.08)), size(b.size.width + px(4.), px(lh * 0.84)));
+        let b = Bounds::new(point(b.origin.x - px(flow.pad), b.origin.y + px(lh * 0.08)), size(b.size.width + px(flow.pad * 2.), px(lh * 0.84)));
         window.paint_quad(quad(b, px(4.), color, px(0.), theme.transparent, BorderStyle::default()));
     }
     let mut marked_boxes = Vec::new();
@@ -2536,11 +2662,16 @@ pub(crate) const MARK_PX: f32 = 11.5;
 
 /// The ground and the outline of a table, the head's tint inside it. The
 /// lines between its cells are each row's.
-fn paint_plate(left: f32, top: f32, width: f32, height: f32, head: f32, theme: &gpui_component::Theme, window: &mut Window) {
+/// `line`: the frame's line too, unless that is drawn over the rows (a
+/// table wider than its room, whose rows move under its frame).
+#[allow(clippy::too_many_arguments)]
+fn paint_plate(left: f32, top: f32, width: f32, height: f32, head: f32, line: bool, theme: &gpui_component::Theme, window: &mut Window) {
     let r = px(TABLE_R);
     let corners = Corners { top_left: r, top_right: r, bottom_left: px(0.), bottom_right: px(0.) };
     window.paint_quad(quad(Bounds::new(point(px(left), px(top)), size(px(width), px(head))), corners, theme.muted.opacity(0.7), px(0.), theme.transparent, BorderStyle::default()));
-    window.paint_quad(quad(Bounds::new(point(px(left), px(top)), size(px(width), px(height))), r, clear_of(theme.border), px(1.), theme.border, BorderStyle::default()));
+    if line {
+        window.paint_quad(quad(Bounds::new(point(px(left), px(top)), size(px(width), px(height))), r, clear_of(theme.border), px(1.), theme.border, BorderStyle::default()));
+    }
 }
 
 /// A table's row with each column shifted along it by `shift`, the one a
@@ -2607,7 +2738,15 @@ fn paint_move_card(m: &cells::MovePaint, card: Bounds<Pixels>, carried: usize, c
 fn paint_row(row: &Row, ox: f32, oy: f32, height: f32, full_w: Pixels, line: Option<usize>, info: &PaintInfo, theme: &gpui_component::Theme, window: &mut Window, cx: &mut App) {
     match row {
         Row::Text(r) => paint_text(r, ox, oy, height, line, info, theme, window, cx),
-        Row::Pad { lang, .. } => {
+        Row::Pad { lang, blank, .. } => {
+            // A blank line in the selection, its end taken: a strip as wide
+            // as the one past a line of words, its whole height.
+            let (sa, sb) = info.sel.range();
+            if let (true, Some(line)) = (*blank, line) {
+                if sa != sb && sa.line <= line && line < sb.line {
+                    window.paint_quad(fill(Bounds::new(point(px(ox), px(oy)), size(px(6.), px(height))), theme.selection));
+                }
+            }
             if let Some((l, icon, color)) = lang {
                 // The mark sits in the plate's corner as far from its top as
                 // from its right, measured to what shows: the icon's top and
@@ -2640,6 +2779,11 @@ fn paint_row(row: &Row, ox: f32, oy: f32, height: f32, full_w: Pixels, line: Opt
                 }
                 for (c, flow) in t.cells.iter().enumerate() {
                     let x = left + t.grid.xs[c];
+                    // A column moved out of sight is not drawn: of a table
+                    // of thirty, most are.
+                    if t.grid.wide() && (x + t.grid.cols[c] < f32::from(room.left()) || x > f32::from(room.right())) {
+                        continue;
+                    }
                     if c > 0 {
                         window.paint_quad(fill(Bounds::new(point(px(x), px(oy)), size(px(1.), px(t.height))), theme.border));
                     }
@@ -2662,7 +2806,7 @@ fn paint_row(row: &Row, ox: f32, oy: f32, height: f32, full_w: Pixels, line: Opt
             }
             for &(first, last) in &n.plates.tables {
                 let (Some((top, Row::Table(head))), Some((last_top, last_row))) = (n.rows.get(first), n.rows.get(last)) else { continue };
-                paint_plate(ox + head.left(), oy + top, head.grid.width, last_top + last_row.height() - top, head.height, theme, window);
+                paint_plate(ox + head.left(), oy + top, head.grid.width, last_top + last_row.height() - top, head.height, true, theme, window);
             }
             for (top, inner) in &n.rows {
                 paint_row(inner, ox, oy + top, inner.height(), full_w, None, info, theme, window, cx);
@@ -2717,9 +2861,12 @@ fn paint_text(r: &TextRow, ox: f32, oy: f32, height: f32, line: Option<usize>, i
     let lh = px(r.flow.line_h);
     for w in &r.widgets {
         match w {
-            Widget::Bullet { x, y, r: radius } => {
-                let b = Bounds::new(point(px(ox + x - radius), px(oy + y - radius)), size(px(radius * 2.), px(radius * 2.)));
-                window.paint_quad(quad(b, px(*radius), theme.muted_foreground, px(0.), theme.transparent, BorderStyle::default()));
+            Widget::Bullet { x, y, w } => {
+                // On the device's pixels: between two, a hairline blurs
+                // into a gray band.
+                let scale = window.scale_factor();
+                let snap = |v: f32| (v * scale).round() / scale;
+                window.paint_quad(fill(Bounds::new(point(px(snap(ox + x)), px(snap(oy + y))), size(px(snap(*w)), px(1.))), theme.muted_foreground));
             }
             Widget::Number { line: shaped, x, y } => {
                 let _ = shaped.paint(point(px(ox + x), px(oy + y)), lh, TextAlign::Left, None, window, cx);
@@ -2741,13 +2888,15 @@ fn paint_text(r: &TextRow, ox: f32, oy: f32, height: f32, line: Option<usize>, i
 }
 
 /// A table's handles and the strips that add to it, over the page.
-fn paint_controls(c: &Controls, ox: f32, oy: f32, theme: &gpui_component::Theme, window: &mut Window, cx: &mut App) {
+#[allow(clippy::too_many_arguments)]
+fn paint_controls(c: &Controls, ox: f32, oy: f32, page: Hsla, theme: &gpui_component::Theme, window: &mut Window, cx: &mut App) {
     use cells::{Control, ADD, ADD_GAP, GRIP_LONG, GRIP_SHORT};
     let k = c.opacity;
     let b = &c.table;
     // A handle: its dots, two rows of three along its long side.
     let grip = |bounds: Bounds<Pixels>, upright: bool, on: bool, window: &mut Window| {
-        let ground = if on { theme.primary } else { theme.background };
+        // Idle, on the ground the note stands on.
+        let ground = if on { theme.primary } else { page };
         let ink = if on { theme.primary_foreground } else { theme.muted_foreground };
         window.paint_quad(quad(bounds, px(4.), ground.opacity(k), px(1.), (if on { theme.primary } else { theme.border }).opacity(k), BorderStyle::default()));
         let (cx0, cy0) = (bounds.origin.x + bounds.size.width / 2., bounds.origin.y + bounds.size.height / 2.);
@@ -2772,13 +2921,12 @@ fn paint_controls(c: &Controls, ox: f32, oy: f32, theme: &gpui_component::Theme,
     strip(Bounds::new(point(px(left), px(bottom + ADD_GAP)), size(px(right - left), px(ADD))), c.on == Some(Control::AddRow), window, cx);
     let row_mid = oy + (c.row.0 + c.row.1) / 2.;
     grip(Bounds::new(point(px(left - GRIP_SHORT / 2.), px(row_mid - GRIP_LONG / 2.)), size(px(GRIP_SHORT), px(GRIP_LONG))), true, matches!(c.on, Some(Control::RowGrip(_))), window);
-    if let (Some(x), Some(w)) = (b.grid.xs.get(c.col), b.grid.cols.get(c.col)) {
-        let mid = left + x + w / 2.;
+    if let Some(mid) = b.column_mid(c.col).map(|mid| ox + mid) {
         grip(Bounds::new(point(px(mid - GRIP_LONG / 2.), px(top - GRIP_SHORT / 2.)), size(px(GRIP_LONG), px(GRIP_SHORT))), false, matches!(c.on, Some(Control::ColumnGrip(_))), window);
     }
     if let Some(Control::Edge(col)) = c.on {
-        if let (Some(x), Some(w)) = (b.grid.xs.get(col), b.grid.cols.get(col)) {
-            window.paint_quad(fill(Bounds::new(point(px(left + x + w - 1.), px(top)), size(px(2.), px(bottom - top))), theme.primary));
+        if let Some(x) = b.edge(col) {
+            window.paint_quad(fill(Bounds::new(point(px(ox + x - 1.), px(top)), size(px(2.), px(bottom - top))), theme.primary));
         }
     }
 }
@@ -2861,7 +3009,9 @@ impl Element for EditorElement {
             e.read_pdfs(cx);
             // The scroller reads its offset before its child is laid out,
             // so a move made here shows at the next frame, which is asked for.
-            if e.want_scroll && e.scroll_to_caret(bounds, window) {
+            // The table first: it moves the caret the page then goes to.
+            let slid = e.want_scroll && e.slide_to_caret();
+            if (e.want_scroll && e.scroll_to_caret(bounds, window)) || slid {
                 cx.notify();
             }
         });
@@ -2927,7 +3077,9 @@ impl Element for EditorElement {
                         }));
                     }
                 }
-                window.with_content_mask(t.grid.wide().then_some(ContentMask { bounds: room }), |window| paint_plate(ox + t.left(), oy + top, t.grid.width, bottom - top, head.height, &theme, window));
+                // At what shows of it, so its corners are round there; the
+                // frame's line of a wide table is drawn over its rows, below.
+                paint_plate(ox + t.inset, oy + top, t.grid.shown(), bottom - top, head.height, !t.grid.wide(), &theme, window);
             }
         }
 
@@ -2970,7 +3122,7 @@ impl Element for EditorElement {
         // the note does at the page's top and foot.
         let ground = editor.read(cx).ground.unwrap_or(theme.background);
         for (room, shift, reach) in wide {
-            const FADE: f32 = 28.;
+            const FADE: f32 = 36.;
             let (left, right) = ((shift / FADE).min(1.), ((reach - shift) / FADE).min(1.));
             let edge = |x: Pixels, angle: f32, k: f32, window: &mut Window| {
                 let b = Bounds::new(point(x, room.origin.y + px(1.)), size(px(FADE), room.size.height - px(2.)));
@@ -2982,6 +3134,16 @@ impl Element for EditorElement {
             if right > 0. {
                 edge(room.right() - px(FADE), 270., right, window);
             }
+            // The fade is a box, as what moves under it is, and the frame's
+            // corners are round: so its four corners are painted in the
+            // ground outside the frame's curve (one quad's border, as wide
+            // as the corner is round, kept to the frame), and the frame's
+            // line is drawn over all of it.
+            let r = px(TABLE_R);
+            window.with_content_mask(Some(ContentMask { bounds: room }), |window| {
+                window.paint_quad(quad(room.dilate(r), r * 2., clear_of(ground), r, ground, BorderStyle::default()));
+            });
+            window.paint_quad(quad(room, r, clear_of(theme.border), px(1.), theme.border, BorderStyle::default()));
         }
         if let Some(m) = &info.table_move {
             if let (Some(card), Some(carried)) = (m.card, m.carried) {
@@ -2992,11 +3154,25 @@ impl Element for EditorElement {
             }
         }
         drop(cache);
-        if let Some(b) = info.cell {
-            window.paint_quad(quad(Bounds::new(point(px(ox) + b.origin.x, px(oy) + b.origin.y), b.size), px(3.), clear_of(theme.primary), px(1.5), theme.primary, BorderStyle::default()));
+        if let Some((b, frame)) = info.cell {
+            let at = |b: Bounds<Pixels>| Bounds::new(point(px(ox) + b.origin.x, px(oy) + b.origin.y), b.size);
+            let (b, frame) = (at(b), at(frame));
+            // A cell reaches a point past its row, onto the line of the row
+            // under it; the last row has none, and ends with the table.
+            let foot = frame.bottom() - px(1.);
+            let b = Bounds::from_corners(b.origin, point(b.right(), b.bottom().min(foot)));
+            // A corner of the cell that is a corner of its table is as round
+            // as the table's.
+            let near = |a: Pixels, b: Pixels| (a - b).abs() < px(0.5);
+            let (l, t, r, f) = (near(b.left(), frame.left()), near(b.top(), frame.top()), near(b.right(), frame.right()), near(b.bottom(), foot));
+            let round = |is: bool| if is { px(TABLE_R) } else { px(3.) };
+            let corners = Corners { top_left: round(l && t), top_right: round(r && t), bottom_left: round(l && f), bottom_right: round(r && f) };
+            window.with_content_mask(Some(ContentMask { bounds: frame }), |window| {
+                window.paint_quad(quad(b, corners, clear_of(theme.primary), px(1.5), theme.primary, BorderStyle::default()));
+            });
         }
         if let Some(c) = &info.controls {
-            window.with_content_mask(None, |window| paint_controls(c, ox, oy, &theme, window, cx));
+            window.with_content_mask(None, |window| paint_controls(c, ox, oy, ground, &theme, window, cx));
             if c.opacity < 1. {
                 window.request_animation_frame();
             }
@@ -3073,10 +3249,10 @@ impl Element for EditorElement {
                         e.toggle_task_on(line, cx);
                         e.doc.end_step();
                     }
-                    Some(Hit::Link(target)) if !reading && (ev.modifiers.secondary(cx) || ev.click_count == 1) => e.follow(target, cx),
+                    Some(Hit::Link(target)) if !reading && (ev.modifiers.secondary(cx) || (ev.click_count <= 1 && !e.writing_link(x, y))) => e.follow(target, cx),
                     hit => {
                         e.pressed_link = match hit {
-                            Some(Hit::Link(target)) if reading && (ev.modifiers.secondary(cx) || ev.click_count == 1) => Some(target),
+                            Some(Hit::Link(target)) if reading && (ev.modifiers.secondary(cx) || ev.click_count <= 1) => Some(target),
                             _ => None,
                         };
                         // Beside a picture is not on it: the line nearest.
@@ -3089,11 +3265,7 @@ impl Element for EditorElement {
                                 None => return,
                             },
                         };
-                        let grain = match ev.click_count {
-                            1 => Grain::Char,
-                            2 => Grain::Word,
-                            _ => Grain::Line,
-                        };
+                        let grain = Grain::of_clicks(ev.click_count);
                         let (a, b) = e.grain_range(p, grain);
                         if ev.modifiers.shift && grain == Grain::Char {
                             e.sel.head = e.held_to(e.sel.anchor, p);
@@ -3167,7 +3339,7 @@ impl Element for EditorElement {
                         (None, None) if e.pictures_change() && e.picture_at(x, y).is_some_and(|(_, l)| e.object_line(l)) => CursorStyle::Arrow,
                         (None, None) if e.under_words(y) => CursorStyle::IBeam,
                         (None, None) => match e.hit(x, y) {
-                            Some(Hit::Link(_)) if inside => CursorStyle::PointingHand,
+                            Some(Hit::Link(_)) if inside && (e.mode == Mode::Reading || ev.modifiers.secondary(cx) || !e.writing_link(x, y)) => CursorStyle::PointingHand,
                             Some(Hit::Task(_)) if inside && !e.read_only => CursorStyle::PointingHand,
                             _ => CursorStyle::IBeam,
                         },
@@ -3229,13 +3401,16 @@ impl Editor {
     fn paint_info(&mut self, _: Point<Pixels>, _: &mut Window, _: &mut Context<Self>) -> PaintInfo {
         let (sa, _) = self.sel.range();
         let cache = self.cache.borrow();
-        let caret = (self.sel.is_caret() && self.caret_shown()).then(|| self.caret_at(sa)).flatten().map(|c| Bounds::new(point(px(c.x), px(c.bar_y)), size(px(1.5), px(c.bar_h))));
+        // A caret in a table's column that is moved out of sight is not drawn.
+        let caret = (self.sel.is_caret() && self.caret_shown()).then(|| self.caret_at(sa)).flatten().filter(|c| self.table_shows(sa.line, c.x, &cache)).map(|c| Bounds::new(point(px(c.x), px(c.bar_y)), size(px(1.5), px(c.bar_h))));
         let cell = self.revealing().then(|| self.cell_of(self.sel.head)).flatten().and_then(|at| {
             let t = self.table(at.table)?;
             let b = cells::table_box(t, &cache)?;
             let line = t.line_of(at.row);
             let (x, w) = (*b.grid.xs.get(at.col)?, *b.grid.cols.get(at.col)?);
-            Some(Bounds::new(point(px(b.left + x), px(cache.tops[line])), size(px(w), px(cache.entries.get(line)?.height + 1.))))
+            // With what shows of the table, which it is drawn inside.
+            let frame = Bounds::new(point(px(b.left), px(b.top)), size(px(b.right - b.left), px(b.bottom - b.top + 1.)));
+            Some((Bounds::new(point(px(b.origin + x), px(cache.tops[line])), size(px(w), px(cache.entries.get(line)?.height + 1.))), frame))
         });
         let (mut control_on, mut hover_row) = (None, None);
         if let Some(h) = self.hover {
@@ -3256,7 +3431,7 @@ impl Editor {
         self.finish_info(sa, caret, cell, control_on, hover_row)
     }
 
-    fn finish_info(&mut self, _: Pos, caret: Option<Bounds<Pixels>>, cell: Option<Bounds<Pixels>>, on: Option<cells::Control>, hover_row: Option<(f32, f32)>) -> PaintInfo {
+    fn finish_info(&mut self, _: Pos, caret: Option<Bounds<Pixels>>, cell: Option<(Bounds<Pixels>, Bounds<Pixels>)>, on: Option<cells::Control>, hover_row: Option<(f32, f32)>) -> PaintInfo {
         let origin = point(self.origin.x, self.origin.y);
         let shift = |b: Bounds<Pixels>| Bounds::new(point(origin.x + b.origin.x, origin.y + b.origin.y), b.size);
         let cache = self.cache.borrow();
@@ -3271,7 +3446,7 @@ impl Editor {
             focus: self.focus.clone(),
             pointer: self.pointer,
             cache: self.cache.clone(),
-            blocks: self.analysis.code_blocks.iter().map(|b| (b.first, b.last, self.reader().base_inset(&self.analysis.lines[b.first]))).collect(),
+            blocks: self.analysis.code_blocks.iter().map(|b| (b.first, b.last, self.reader().column_of(&self.analysis.lines[b.first]))).collect(),
             tables: self.analysis.tables.iter().map(|t| (t.first, t.last)).collect(),
             sel: self.sel,
             marked: self.marked,
@@ -3441,7 +3616,11 @@ impl Editor {
         // before it, which may be a hidden mark. The word is what shows.
         let p = if grain == Grain::Word { self.past_hidden(p) } else { p };
         match grain {
-            Grain::Char => (p, p),
+            // Not inside a list's marker, which shows nothing to stand in.
+            Grain::Char => {
+                let p = self.past_marker(p);
+                (p, p)
+            }
             Grain::Word => {
                 let w = self.doc.word_at(p);
                 if w.start == w.end {
