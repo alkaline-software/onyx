@@ -6477,7 +6477,7 @@ impl Render for Shell {
         if let Some((picker, _)) = &self.folder_look {
             self.scrollers.name_over(&picker.read(cx).scroll);
         }
-        let menu = if self.menus.open.as_ref().is_some_and(ours) || self.menus.gone.as_ref().is_some_and(|(m, _)| ours(m)) { self.menus.render(pick, close, cx) } else { None };
+        let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, cx) } else { None };
         let sheet = self.render_link_sheet(cx).or_else(|| self.render_new_vault(cx)).or_else(|| self.render_export(window, cx));
         let search = self.search_open.then(|| self.render_search(window, cx));
         let viewer = self.render_viewer(window, cx);
@@ -6760,12 +6760,13 @@ impl Shell {
             cx.background_executor().timer(Duration::from_millis(wait)).await;
             let settings = this.update(cx, |s, _| s.settings).ok().flatten();
             let _ = cx.update(|window, cx| {
-                // `ONYX_SHOT_OF=menunote`: the menu bar note's window.
-                let of_note = std::env::var("ONYX_SHOT_OF").is_ok_and(|v| v == "menunote");
+                // `ONYX_SHOT_OF=menunote`: the menu bar note's window;
+                // `main`, the main one while the settings are open.
+                let of = std::env::var("ONYX_SHOT_OF").unwrap_or_default();
                 let shot = match settings {
-                    _ if of_note => crate::menubar::shoot(&path, cx),
-                    Some(h) => h.update(cx, |_, w, _| crate::sys::shoot_window(w, &path)).unwrap_or_else(|e| Err(e.to_string())),
-                    None => crate::sys::shoot_window(window, &path),
+                    _ if of == "menunote" => crate::menubar::shoot(&path, cx),
+                    Some(h) if of != "main" => h.update(cx, |_, w, _| crate::sys::shoot_window(w, &path)).unwrap_or_else(|e| Err(e.to_string())),
+                    _ => crate::sys::shoot_window(window, &path),
                 };
                 if let Err(e) = shot {
                     eprintln!("onyx: ONYX_SHOT: {e}");
@@ -6840,6 +6841,27 @@ impl Shell {
                         cx.spawn_in(window, async move |_, cx| {
                             cx.background_executor().timer(Duration::from_millis(wait)).await;
                             let _ = cx.update(|window, _| window.resize(size(px(n[0]), px(n[1]))));
+                        })
+                        .detach();
+                    }
+                }
+                s if s.starts_with("setpress=") => {
+                    // A left press and release in the settings window, in
+                    // its points, once it is open.
+                    let n: Vec<f32> = s["setpress=".len()..].split(',').filter_map(|n| n.parse().ok()).collect();
+                    if n.len() == 2 {
+                        let position = point(px(n[0]), px(n[1]));
+                        let wait = later;
+                        later += GO_STEP;
+                        cx.spawn_in(window, async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_millis(wait)).await;
+                            let Ok(Some(handle)) = this.update(cx, |s, _| s.settings) else { return };
+                            let _ = handle.update(cx, |_, window, cx| {
+                                let modifiers = Modifiers::default();
+                                window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                                window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx);
+                                window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx);
+                            });
                         })
                         .detach();
                     }

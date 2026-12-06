@@ -397,7 +397,7 @@ impl Shell {
             cx.notify();
         });
         let ours = |m: &crate::menu::Menu| menu_is_ours(m.what);
-        let menu = if self.menus.open.as_ref().is_some_and(ours) || self.menus.gone.as_ref().is_some_and(|(m, _)| ours(m)) { self.menus.render(pick, close, cx) } else { None };
+        let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, cx) } else { None };
         let font_list = self.render_font_list(window, cx);
         // While the list stands over the page, a wheel anywhere else moves
         // nothing: the page under it does not scroll (`scroll.rs`).

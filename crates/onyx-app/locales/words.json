@@ -2880,30 +2880,30 @@
     "es": "Texto visible"
   },
   "The assets could not be moved into .onyx: {why}": {
-    "zh-Hans": "<e8><b5><84><e6><ba><90><e6><9c><aa><e8><83><bd><e7><a7><bb><e5><85><a5> .onyx<ef><bc><9a>{why}",
-    "zh-Hant": "<e8><b3><87><e6><ba><90><e6><9c><aa><e8><83><bd><e7><a7><bb><e5><85><a5> .onyx<ef><bc><9a>{why}",
-    "ja": "<e3><82><a2><e3><82><bb><e3><83><83><e3><83><88><e3><82><92> .onyx <e3><81><ab><e7><a7><bb><e5><8b><95><e3><81><a7><e3><81><8d><e3><81><be><e3><81><9b><e3><82><93><e3><81><a7><e3><81><97><e3><81><9f>: {why}",
-    "ko": "<ec><97><90><ec><85><8b><ec><9d><84> .onyx<eb><a1><9c> <ec><98><ae><ea><b8><b0><ec><a7><80> <eb><aa><bb><ed><96><88><ec><8a><b5><eb><8b><88><eb><8b><a4>: {why}",
-    "fr": "Les ressources n<e2><80><99>ont pas pu <c3><aa>tre d<c3><a9>plac<c3><a9>es dans .onyx : {why}",
+    "zh-Hans": "资源未能移入 .onyx：{why}",
+    "zh-Hant": "資源未能移入 .onyx：{why}",
+    "ja": "アセットを .onyx に移動できませんでした: {why}",
+    "ko": "에셋을 .onyx로 옮기지 못했습니다: {why}",
+    "fr": "Les ressources n’ont pas pu être déplacées dans .onyx : {why}",
     "de": "Die Assets konnten nicht nach .onyx verschoben werden: {why}",
     "es": "No se pudieron mover los recursos a .onyx: {why}"
   },
   "Select": {
-    "zh-Hans": "<e9><80><89><e6><8b><a9>",
-    "zh-Hant": "<e9><81><b8><e5><8f><96>",
-    "ja": "<e9><81><b8><e6><8a><9e>",
-    "ko": "<ec><84><a0><ed><83><9d>",
-    "fr": "S<c3><a9>lectionner",
-    "de": "Ausw<c3><a4>hlen",
+    "zh-Hans": "选择",
+    "zh-Hant": "選取",
+    "ja": "選択",
+    "ko": "선택",
+    "fr": "Sélectionner",
+    "de": "Auswählen",
     "es": "Seleccionar"
   },
   "Close": {
-    "zh-Hans": "<e5><85><b3><e9><97><ad>",
-    "zh-Hant": "<e9><97><9c><e9><96><89>",
-    "ja": "<e9><96><89><e3><81><98><e3><82><8b>",
-    "ko": "<eb><8b><ab><ea><b8><b0>",
+    "zh-Hans": "关闭",
+    "zh-Hant": "關閉",
+    "ja": "閉じる",
+    "ko": "닫기",
     "fr": "Fermer",
-    "de": "Schlie<c3><9f>en",
+    "de": "Schließen",
     "es": "Cerrar"
   },
   "Strikethrough": {

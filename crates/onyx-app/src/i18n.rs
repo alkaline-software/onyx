@@ -224,6 +224,19 @@ mod tests {
         }
     }
 
+    /// A phrase holds its characters, never their bytes written as text
+    /// (`<e5><85><b3>`), which a script writing the table outside UTF-8
+    /// once left in it and the window showed as they were.
+    #[test]
+    fn no_phrase_holds_bytes_as_text() {
+        let escaped = |w: &str| w.as_bytes().windows(4).any(|b| b[0] == b'<' && b[3] == b'>' && b[1].is_ascii_hexdigit() && b[2].is_ascii_hexdigit());
+        for (en, all) in table() {
+            for (lang, w) in all {
+                assert!(!escaped(w), "{en:?} in {lang}: {w:?}");
+            }
+        }
+    }
+
     /// The phrases a source asks for: the literal first argument of each
     /// `t(`, `tf(` and `phrase(`, and both of `count(`'s.
     fn asked_in(src: &str, asked: &mut Vec<String>) {

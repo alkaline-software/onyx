@@ -179,6 +179,14 @@ impl Menus {
         }
     }
 
+    /// The menu `render` draws: the open one, else the one still going
+    /// out. A view that shares its menus with another window asks this
+    /// whose it is, never `open` and `gone` apart: a menu gone long ago is
+    /// kept, and asked apart it made the window draw the other's menu.
+    pub fn drawn(&self) -> Option<&Menu> {
+        self.open.as_ref().or_else(|| self.gone.as_ref().filter(|(_, at)| at.elapsed() < MENU_OUT).map(|(m, _)| m))
+    }
+
     /// What to draw over the view: the open menu, or the one going out.
     /// `pick` answers a choice with the menu's `what` and the choice's id.
     #[allow(clippy::type_complexity)]
