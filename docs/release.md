@@ -14,7 +14,7 @@ The names never change, so `releases/latest/download/<name>` links stay valid.
 
 Only the Mac is published, so the workflow's matrix has only its rows. Its steps for Windows and Linux stay, and a row for each runs them again; with those rows back, the release also carries `Onyx-windows-<arch>-setup.exe`, Velopack's `AlkalineSoftware.Onyx-<version>-win-<arch>-full.nupkg` and `releases.win-<arch>.json`, and `Onyx-linux-<arch>.AppImage` and `.deb`, for x64 and ARM each.
 
-An iPhone and an iPad get theirs through the App Store, apart from the tag's workflow: `scripts/release-ios.sh --upload` signs the device's build for the store and sends it to App Store Connect (An iPhone's and an iPad's release, below). The app's record there is named Onyx by Alkaline, since the store takes a name once and Onyx alone was taken; the name under the icon is the bundle's own, Onyx. One build has been sent (0.6.0, build 120) and is ready in TestFlight, and the store's page for it is written (`scripts/store-ios.R`); it has not been sent for review yet. `scripts/release-check.sh` type-checks the device's target with everything else.
+An iPhone and an iPad get theirs through the App Store, apart from the tag's workflow: `scripts/release-ios.sh --upload` signs the device's build for the store and sends it to App Store Connect (An iPhone's and an iPad's release, below). The app's record there is named Onyx by Alkaline, since the store takes a name once and Onyx alone was taken; the name under the icon is the bundle's own, Onyx. The newest build sent is 0.6.1, build 122; the store's page was written for 0.6.0 (`scripts/store-ios.R`) and is to be written again for 0.6.1, and nothing has been sent for review yet. `scripts/release-check.sh` type-checks the device's target with everything else.
 
 ## One-time setup on a Mac
 
@@ -209,6 +209,7 @@ Every failure met while cutting a release gets a line here once it is solved, wi
 - **The Windows job cannot find a type**: a line used on every platform leans on something gated for Unix; `release-check.sh` runs the type check that finds it.
 - **`hdiutil create` fails with "Resource busy"** on a runner: `release-mac.sh` tries five times; re-run only that job with `gh run rerun <run-id> --failed`.
 - **Finder "AppleEvent timed out (-1712)"**: allow the terminal to control Finder (Privacy & Security, Automation) and run again.
+- **`release-ios.sh` or `store-ios.R` says `ASC_KEY_ID` and `ASC_ISSUER_ID` are not set** while they are in `~/.zshrc`: an agent's shell does not read it, only an interactive one does. Run the script through one, `zsh -ic 'cd <repository> && scripts/release-ios.sh --no-build --upload'`.
 - **Notarization rejected**: `xcrun notarytool log <submission-id> --keychain-profile notarytool-profile`; look for a binary without the hardened runtime.
 - **The Mac images on the release are ad-hoc signed**: step 7 was skipped. `spctl -a -vv /Applications/Onyx.app` must say "Notarized Developer ID".
 - **Two Onyxs in Launchpad or Spotlight**: `mdfind "kMDItemFSName == 'Onyx.app'"`; keep only `/Applications/Onyx.app`.

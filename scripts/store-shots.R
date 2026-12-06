@@ -22,16 +22,16 @@ sims <- list(iphone = c("Onyx Shots Phone", "iPhone 17 Pro Max"), ipad = c("Onyx
 
 # Each picture: the device, its name, the appearance, the note, the steps,
 # and the settings' section when the settings are what it shows. On an
-# iPhone the drawer is out at a launch, and `sidebar` puts it away.
+# iPhone a launch shows the note, and the drawer comes out at a tap on its button (26,88).
 kyoto <- "Travel/Kyoto.md"
 shots <- list(
   list("iphone", "1-note", "light", kyoto, "sidebar"),
-  list("iphone", "2-drawer", "light", kyoto, "wait=800;tap=98,469;wait=500;tap=98,349;wait=500;tap=98,309;wait=600;tap=120,709;wait=1200;tap=26,88"),
+  list("iphone", "2-drawer", "light", kyoto, "wait=800;tap=26,88;wait=1200;tap=98,428;wait=500;tap=98,308;wait=500;tap=98,268;wait=600;tap=120,669;wait=1200;tap=26,88;wait=1200"),
   list("iphone", "3-dark", "dark", "Projects/Website.md", "sidebar;wait=800;pan=220,600,220,380"),
   list("iphone", "4-writing", "light", "Recipes/Sourdough.md", "sidebar;wait=800;tap=40,226"),
   list("iphone", "5-settings", "light", kyoto, "sidebar", "general"),
-  list("ipad", "1-note", "light", "Recipes/Sourdough.md", "wait=800;tap=83,337;wait=500;tap=83,247;wait=600;tap=100,337;wait=900;tap=100,457"),
-  list("ipad", "2-source", "dark", "Projects/Website.md", "source;wait=800;tap=83,247;wait=600;tap=100,337"),
+  list("ipad", "1-note", "light", "Recipes/Sourdough.md", "wait=800;tap=83,275;wait=500;tap=83,246;wait=600;tap=100,364;wait=900"),
+  list("ipad", "2-source", "dark", "Projects/Website.md", "source;wait=800;tap=83,216;wait=600;tap=100,305"),
   list("ipad", "3-settings", "light", kyoto, "wait=500", "general")
 )
 
