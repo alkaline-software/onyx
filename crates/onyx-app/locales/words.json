@@ -2887,5 +2887,32 @@
     "fr": "Couleur du coffre",
     "de": "Tresorfarbe",
     "es": "Color de la bóveda"
+  },
+  "Download {size}": {
+    "zh-Hans": "下载 {size}",
+    "zh-Hant": "下載 {size}",
+    "ja": "ダウンロード {size}",
+    "ko": "다운로드 {size}",
+    "fr": "Télécharger ({size})",
+    "de": "Laden ({size})",
+    "es": "Descargar ({size})"
+  },
+  "Download failed": {
+    "zh-Hans": "下载失败",
+    "zh-Hant": "下載失敗",
+    "ja": "ダウンロードできませんでした",
+    "ko": "다운로드 실패",
+    "fr": "Échec du téléchargement",
+    "de": "Laden fehlgeschlagen",
+    "es": "No se pudo descargar"
+  },
+  "Download All": {
+    "zh-Hans": "全部下载",
+    "zh-Hant": "全部下載",
+    "ja": "すべてダウンロード",
+    "ko": "모두 다운로드",
+    "fr": "Tout télécharger",
+    "de": "Alle laden",
+    "es": "Descargar todo"
   }
 }

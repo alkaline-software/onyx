@@ -16,7 +16,7 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **A picture is read at the size it is drawn,** by the system where it can (`sys::picture_at_most`: ImageIO on a Mac, which reads a JPEG or HEIC from its smaller scales of itself), and two at a time (`layout::DECODING`). A photo of 6000 × 6000 decoded whole is 145 MB, and the allocator keeps what it freed: a vault's assets read at once at launch held 2.1 GB for as long as the app ran. A thumbnail is made only while it can be seen (the Assets card open).
 - **A picture is never handed to gpui as a path.** gpui keeps every picture it decodes itself, and its copy on the GPU, until the app quits, and decodes every frame of a GIF before it draws one: a GIF of 360 frames held 4 GB. A picture drawn from a file goes through the cache of the view that shows it (`pictures::Kept`, `pictures::through`: a picture's tab, the viewer, the Assets card's SVGs), which lets it go when the view goes and plays a moving picture a frame at a time, after Emaki's; one Onyx decodes itself (a note's pictures, a card's, a PDF's pages) is an `ImageSource::Render`.
 - **A picture leaves the GPU with what showed it,** however that went: a note's editor, a frame and a card each let their pictures go as they are dropped (`on_release`), as a tab closed always did (`let_pictures_go`); a picture the note no longer shows goes after the next layout (`Pictures::met`), and a PDF's pages scrolled out of view but those it showed (`Embed::out_of_sight`). Dropped with the tab alone, a copy stayed in the window's atlas until the app quit.
-- **Nothing large is copied to read a little of it.** A carried font's family is read from its name table where the file lies (`fonts::table_in`), not from a copy of all its tables: the faces of Chinese carried are 8 to 26 MB each, every face is asked at launch, and the allocator kept 45 MB of the copies it freed for as long as the app ran.
+- **Nothing large is copied to read a little of it, or held whole to pass it on.** A carried font's family is read from its name table where the file lies (`fonts::table_in`), not from a copy of all its tables: the faces of Chinese are 8 to 26 MB each, every face is asked at launch, and the allocator kept 45 MB of the copies it freed for as long as the app ran. A face's pack comes to a file, its sum taken as it comes, and each face goes from it to its own file through a buffer (`faces::fetch`): held whole, Download All left the allocator keeping 97 MB.
 - **A file read for many asks is read once.** A PDF is parsed once while it is unchanged, the last few kept (`preview::open_pdf`); its pages are kept within a size (`KEEP_BYTES`), not a count; its text, a glyph and its place each, is read a page at a time where the pointer comes, and whole only for the find or Select All. The vault's files are listed for a picture's source at most every two seconds (`Pictures::files`).
 - **What the network could not give is not asked again at once.** A link card's page that could not be reached is kept as failed for an hour; one link is fetched once at a time; the cache's names are a hash that stays the same between builds, and files not written for two months go at launch (`link_card::prune`).
 - **A clock runs only while it has something to move, in a window someone can see.** The caret blinks only in the window in front (`Editor::active`), and stops when the menu bar note's window goes (`Editor::window_gone`). The terminal sleeps until a shell writes (`TermPanel::bell`) or its cursor's blink turns, never on a poll. The vault's watcher sleeps until a change comes (`watch_changes`).
@@ -38,6 +38,52 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 ## Log
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
+
+### The round after v0.6.2, measured on every system, 2026-12-07
+
+Covers `1f5b4f1` to the commit that adds this entry, with the entry under it: the faces fetched when asked and Download All, Typst left out of an iPhone's and an iPad's build, an iPad's measures a finger's at any width (`widgets::in_hand`, `widgets::compact`, the strip's and the rail's measures through `hand`), the settings' close button, a blank line alone a whole line under the caret (`layout::blank_room`), and the rail's pair of tabs. On the Mac, v0.6.2 as installed against a release build of this pass, each a probe copy with a scratch home on the sample vault (`ios/store/vault/Notebook`), idle from 10 seconds on, over 20 seconds, each state run twice. In the iPhone 17 Pro and iPad Pro 11-inch (iOS 27.2) simulators, release builds of `1f5b4f1` and of this pass, `ONYX_TRACE=1`, `docs/window.md` as a note scrolled with eight pans.
+
+| On the Mac | v0.6.2 | This pass |
+|---|---|---|
+| A vault open, nothing open | 0.40% of a core, 137 MB, 1 wakeup | 0.30 to 0.35% of a core, 137 MB, 0 to 2 |
+| A note open, the caret blinking | 1.15% of a core, 363 to 364 MB | 1.10 to 1.20% of a core, 362 to 363 MB |
+| Settings, Font | 0.40 to 0.45% of a core, 165 MB | 0.45% of a core, 165 MB |
+| Settings, Font, after Download All, 25 s on | (every face built in) | 264 to 266 MB, 96.5 MB of it freed and kept; then 166 to 167 MB |
+| A note set in Literata, WenKai and Maple Mono, idle; its launch's CPU to 10 s | 1.15 to 1.20% of a core, 363 to 364 MB; 0.70 s | 1.10% of a core, 358 to 359 MB; 0.64 s |
+
+| In the simulators, a frame of the long note scrolling, from the window's render to its thread free | `1f5b4f1` | This pass |
+|---|---|---|
+| iPhone 17 Pro | 2.6 ms, 3.6 at the 90th frame in a hundred, 9.1 at the 99th (439 frames) | 2.6 ms, 3.6 at the 90th, 5.2 at the 99th (445) |
+| iPad Pro 11-inch | 2.7 ms, 5.0 at the 90th (45 frames) | 2.7 ms, 4.3 at the 90th (57) |
+| The executable, release, for a simulator | 219.9 MB | 111.4 MB |
+
+The slowest frame of each run is its first, at launch. A simulator runs on the Mac's processor, so its frames say only that nothing grew.
+
+Found and fixed:
+- Download All held each pack whole in memory as it came, and read each face out of it whole before writing it: the allocator kept the 96.5 MB it freed (`Malloc Large (empty)` in `vmmap`) for as long as the app ran. A pack now comes to a file beside the faces' folder, its sum taken as it comes, and each face is copied from it to its own file through a buffer (`faces::fetch`); the file goes once the folder is in place.
+
+Looked at and left as they are:
+- A tile asks whether its face is here of a short list in memory under a read lock (`fonts::ready`), and Download All asks it of the sixteen faces as the Font page is drawn; a fetch redraws the page every 120 ms while one runs, and stops with it. A failed try is tried again twice, off the window's thread.
+- A face fetched is mapped from its file and read in place, as a built-in one is from the executable; at launch the faces that are here are mapped, a `stat` a pack and a listing of each folder that is.
+- `hand` is a multiplication on a thread's flag, now read on an iPad too; the strip's and the rail's measures are asked of it where constants were read.
+- At launch a face the settings name that is not here is fetched as Settings' tile fetches it (`Shell::fetch_chosen`): three lookups in the list of packs when every face is here, nothing fetched and no clock.
+- The menu bar note's watch on other apps' presses (`sys/status_item.rs`) is there only while the note is open, and costs a message at each press in another app; closed, nothing watches.
+- The blank line's rule reads the lines beside it, as it did; its answer is in the row's key, so a caret moving onto a blank line lays out that line alone. The rail's plate slides on the sidebar's own clock (`side_moved`).
+
+Left for later:
+- Idle CPU and memory on a device, an iPhone's and an iPad's (no iPad is at hand).
+
+### Faces fetched when asked, and no Typst on an iPhone, 2026-12-07
+
+Covers `1f5b4f1` (v0.6.2's store pictures) to the commit that adds this entry. Apple's email after build 130's upload: 100.4 MB sent, 227.7 MB once processed for the store, past the 200 MB a phone's network may download, since the executable is encrypted and no longer compresses, and it held every face built in. The faces a new install does not use are now fetched when their tile asks (`docs/design.md`, the faces; `onyx_core::faces`), and an iPhone's and an iPad's build leaves out Typst and the PDF's, Word's and the web page's writers, whose sheet is not offered there (`docs/platform.md`).
+
+| | v0.6.2 | This pass |
+|---|---|---|
+| The iPhone's executable, release | not kept; 227.7 MB processed, by Apple's email | 110.7 MB |
+| The Mac's executable, release | 220.6 MB | 146.4 MB |
+| The Mac, a note open, idle from 12 s, `footprint` | 247 to 249 MB (363 in a first run) | 249 to 250 MB |
+
+The memory is the same: a face built in is mapped from the executable and paged in where it is drawn, and a fetched one is mapped from its file the same way (`fonts::add_fetched`), never read into the heap. What a frame does: a tile asks whether its face is here of a list in memory (`fonts::ready`), never the disk; a fetch redraws the page every 120 ms while it runs and stops with it. A pack was held whole in memory while it was checked and unpacked; measured in the entry above, the allocator kept what that freed, and it no longer is.
 
 ### Fixes before the release, 2026-12-07
 

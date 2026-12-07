@@ -301,6 +301,25 @@ impl Look {
     pub fn words(&self) -> Font {
         Font { family: self.text_family.clone(), features: FontFeatures::default(), fallbacks: self.text_fallbacks.clone(), weight: FontWeight::NORMAL, style: FontStyle::Normal }
     }
+
+    /// Words set as a note's are, in `ink`: the English face, and each
+    /// stretch of Chinese, Japanese or Korean in the CJK face chosen
+    /// (`fonts::split_cjk`), as the editor cuts a line. Named only as a
+    /// fallback behind the English face, the CJK face was never found:
+    /// the system looks a fallback up among its own faces, not the app's,
+    /// so a page's greeting took the system's Chinese whatever was chosen,
+    /// and on an iPad Hiragino's, with 仓库 from yet another face.
+    pub fn styled(&self, text: impl Into<SharedString>, ink: Hsla) -> StyledText {
+        self.styled_at(text, ink, FontWeight::NORMAL)
+    }
+
+    /// `styled` at a weight: a locked note's name, bold.
+    pub fn styled_at(&self, text: impl Into<SharedString>, ink: Hsla, weight: FontWeight) -> StyledText {
+        let text: SharedString = text.into();
+        let run = TextRun { len: text.len(), font: Font { weight, ..self.words() }, color: ink, background_color: None, underline: None, strikethrough: None };
+        let runs = crate::fonts::split_cjk(&text, vec![run], &self.cjk_family, &self.cjk_fallbacks);
+        StyledText::new(text).with_runs(runs)
+    }
 }
 
 /// A table's corners, as a code plate's.

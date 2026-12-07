@@ -33,6 +33,11 @@ use crate::menu::Entry;
 use crate::shell::{Escape, OpenSettings, Outcome, Shell};
 use crate::widgets::{choice_pill, hand, page_in, small_pill, swallow_click, tip, wordmark, Press};
 
+/// A pack's size as its tile's tip says it.
+fn size_of_pack(bytes: u64) -> String {
+    if bytes >= 1_000_000 { format!("{:.1} MB", bytes as f64 / 1e6) } else { format!("{} KB", bytes.div_ceil(1000)) }
+}
+
 /// A row of the list of the system's faces.
 const FONT_ROW_H: f32 = 30.;
 /// A CJK tile's sample: a face's name in its own writing, four characters
@@ -101,6 +106,11 @@ thread_local! {
     /// page lets it (`control_w`). Set as the page is built
     /// (`render_settings`), for the rows' makers, which know no window.
     static NARROW: std::cell::Cell<Option<Pixels>> = const { std::cell::Cell::new(None) };
+    /// Whether the sheet is narrower than the settings' own size, as an
+    /// iPad's upright is with a finger's measures: the faces' tiles stand
+    /// two to a row there, as in a compact window, the Custom tiles under them, where five to a
+    /// row cut their names.
+    static TIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// How wide the widest controls at a row's right are now.
@@ -280,6 +290,7 @@ fn line_of(title: SharedString, detail: Option<AnyElement>, control: AnyElement)
 }
 
 /// A row of a card on a sheet, where many stand in little room.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 pub(crate) fn compact_line(title: SharedString, control: AnyElement) -> AnyElement {
     h_flex().min_h(px(hand(40.))).px(px(14.)).py(px(5.)).gap(px(12.)).items_center().child(div().flex_1().min_w_0().text_size(px(hand(13.))).child(title)).child(div().flex_shrink_0().child(control)).into_any_element()
 }
@@ -334,7 +345,7 @@ impl Shell {
                     // ended on a straight line over a bare band.
                     d.absolute().top_0().left_0().right_0().bottom(-crate::widgets::reach().1)
                 } else {
-                    let (w, h) = (SETTINGS_W.min(room.width - px(32.)), SETTINGS_H.min(room.height - px(32.)));
+                    let (w, h) = (px(hand(SETTINGS_W.as_f32())).min(room.width - px(32.)), px(hand(SETTINGS_H.as_f32())).min(room.height - px(32.)));
                     // The page rounds its own corners: a clip is a rectangle.
                     d.w(w).h(h).rounded(px(16.)).border_1().border_color(theme.border).shadow(crate::widgets::float_shadow(&theme))
                 }
@@ -354,6 +365,7 @@ impl Shell {
         let page_x = if narrow { px(16.) } else { PAGE_X };
         // A compact window's controls are as wide as the card's inside.
         NARROW.set(narrow.then(|| self.room_size().width - page_x * 2. - px(30.)));
+        TIGHT.set(self.settings_in && self.room_size().width - px(32.) < px(hand(SETTINGS_W.as_f32())));
         let rows = match section {
             "font" => self.fonts_rows(cx),
             "about" => self.about_rows(cx),
@@ -362,19 +374,25 @@ impl Shell {
             _ => self.general_rows(cx),
         };
         NARROW.set(None);
+        TIGHT.set(false);
         let title = SECTIONS.iter().find(|(k, _, _)| *k == section).map(|(_, name, _)| t(name)).unwrap_or(t("General"));
-        // On a sheet there are no traffic lights to close by: a button
-        // where they would be, and the card rounds its own corners.
+        // On a sheet there are no traffic lights to close by: a button at
+        // the title's right, as far from the sheet's top as from its
+        // right, the title's row as tall as the button and that room on
+        // each side, and the card rounds its own corners.
         let here = self.settings_in;
+        // On glass (`glass.rs`) it is a round button of the system's own
+        // material, a finger's size, as a sheet's is there.
+        let close_size = px(if crate::glass::on() { 44. } else { hand(28.) });
+        let close_inset = px(12.);
+        let top_h = if here { close_size + close_inset * 2. } else { TOP_H };
         let mut close_button = here.then(|| {
             let wash = theme.foreground.opacity(0.08);
-            // On glass (`glass.rs`) it is a round button of the system's
-            // own material, a finger's size, as a sheet's is there.
             let glass = crate::glass::on();
             div()
                 .id("settings-close")
                 .relative()
-                .size(px(if glass { 44. } else { hand(28.) }))
+                .size(close_size)
                 .flex_shrink_0()
                 .rounded_full()
                 .flex()
@@ -394,6 +412,8 @@ impl Shell {
         let round = px(if here && !narrow { 15. } else { 0. });
         // At General's title's right, the window's language.
         let language = (section == "general").then(|| self.language_pill(cx));
+        // At Font's, every face not here yet fetched at once.
+        let fetch_all = if section == "font" { self.fetch_all_pill(cx) } else { None };
         let pick = Rc::new(|this: &mut Self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>| this.settings_pick(what, id, window, cx));
         let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
             this.menus.close(cx);
@@ -457,18 +477,21 @@ impl Shell {
                     .items_stretch()
                     // A new language is faded into, rail and page alike.
                     .with_animation(ElementId::NamedInteger("settings-lang".into(), self.lang_serial as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
-                    .when(!narrow, |d| d.child(self.settings_rail(round, cx)))
+                    .when(!narrow, |d| d.child(self.settings_rail(round, top_h, cx)))
                     .child(
                         v_flex()
                             .flex_1()
                             .min_w_0()
                             .min_h_0()
                             .child(
-                                drag_region(h_flex().h(TOP_H).flex_shrink_0().w_full().pl(page_x).pr(page_x + crate::csd::room(window, cx).1).gap(px(10.)).items_center())
+                                drag_region(h_flex().h(top_h).flex_shrink_0().w_full().pl(page_x).pr(if here { close_inset } else { page_x + crate::csd::room(window, cx).1 }).gap(px(10.)).items_center())
                                     .child(page_in(format!("title-{section}"), div().text_size(px(hand(15.))).font_weight(FontWeight::SEMIBOLD).child(title)))
                                     .child(div().flex_1())
                                     .children(language)
-                                    .when(narrow, |d| d.children(close_button.take())),
+                                    .children(fetch_all)
+                                    // The sheet's close at the title's right, in a finger's reach
+                                    // and clear of the sections.
+                                    .children(close_button.take()),
                             )
                             .when(narrow, |d| d.child(self.settings_tabs(cx)))
                             // One pane: the settings have no gesture to route.
@@ -483,7 +506,6 @@ impl Shell {
                     ),
             )
             // Where the traffic lights are on a Mac.
-            .children(close_button.map(|c| div().absolute().top((TOP_H - px(28.)) / 2.).left(px(14.)).child(c)))
             .children(menu)
             .children(font_list)
             .children(crate::csd::chrome(window, TOP_H / 2. - px(12.), |window, _| window.remove_window(), cx))
@@ -544,11 +566,15 @@ impl Shell {
             .into_any_element()
     }
 
-    fn settings_rail(&self, round: Pixels, cx: &mut Context<Self>) -> AnyElement {
+    /// The sections at the settings' left: under the traffic lights in a
+    /// window of their own, and on a sheet the first level with the
+    /// title's row (`top_h`), the sections and the page's title on a line.
+    fn settings_rail(&self, round: Pixels, top_h: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let current = self.settings_section;
         let waiting = self.update.found.is_some();
-        drag_region(v_flex().w(RAIL_W).h_full().flex_shrink_0().pt(TOP_H).px(px(10.)).gap(px(2.)).rounded_l(round).bg(if theme.mode.is_dark() { theme.sidebar } else { theme.muted.opacity(0.5) }).border_r_1().border_color(theme.border))
+        let top = if self.settings_in { (top_h - px(hand(30.))) / 2. } else { TOP_H };
+        drag_region(v_flex().w(RAIL_W).h_full().flex_shrink_0().pt(top).px(px(10.)).gap(px(2.)).rounded_l(round).bg(if theme.mode.is_dark() { theme.sidebar } else { theme.muted.opacity(0.5) }).border_r_1().border_color(theme.border))
             .children(sections().map(|(key, label, icon)| {
                 let active = *key == current;
                 let key: &'static str = key;
@@ -844,10 +870,33 @@ impl Shell {
         let tile_ground = if theme.mode.is_dark() { theme.muted } else { theme.popover };
         // In a compact window the tiles stand two to a row, each wide
         // enough for its face's name, and a Custom tile a row of its own.
-        let narrow = NARROW.get().is_some();
-        let tile = |id: SharedString, active: bool, family: SharedString, sample: SharedString, sample_px: f32, name: SharedString| {
+        let narrow = NARROW.get().is_some() || TIGHT.get();
+        // A face not fetched yet draws its sample in the window's face, quiet,
+        // with a mark at its top right corner: the arrow to fetch it, or the alert
+        // when the last try failed; while it comes, a line along the
+        // tile's foot fills. A press fetches it and then chooses it.
+        let window_face = theme.font_family.clone();
+        let tile = |id: SharedString, key: &'static str, active: bool, family: SharedString, sample: SharedString, sample_px: f32, name: SharedString| {
+            let ready = crate::fonts::ready(key);
+            let failed = self.font_failed.contains(key);
+            let pack = onyx_core::faces::pack(key);
+            let came = self.font_fetching.get(key).zip(pack).map(|(done, p)| (done.load(std::sync::atomic::Ordering::Relaxed) as f32 / p.bytes.max(1) as f32).clamp(0., 1.));
+            let quiet = theme.muted_foreground;
+            let words: Option<SharedString> = (!ready).then(|| match (came, failed) {
+                (Some(part), _) => tf("Downloading… {percent}%", &[("percent", &((part * 100.).round() as u32))]).into(),
+                (None, true) => t("Download failed").into(),
+                (None, false) => tf("Download {size}", &[("size", &pack.map_or_else(String::new, |p| size_of_pack(p.bytes)))]).into(),
+            });
+            let mark = (!ready).then(|| {
+                let (icon, ink) = if failed && came.is_none() { ("icons/triangle-alert.svg", theme.danger) } else { ("icons/download.svg", quiet) };
+                div().absolute().top(px(7.)).right(px(8.)).child(Icon::default().path(icon).with_size(px(hand(12.))).text_color(ink))
+            });
+            let bar = came.map(|part| {
+                div().absolute().left(px(10.)).right(px(10.)).bottom(px(3.)).h(px(2.)).rounded_full().bg(theme.border).child(div().h_full().w(relative(part)).rounded_full().bg(theme.primary))
+            });
             v_flex()
                 .id(id)
+                .relative()
                 .flex_1()
                 .when(narrow, |d| d.flex_basis(relative(0.4)))
                 .min_w_0()
@@ -862,14 +911,18 @@ impl Shell {
                 .border_color(if active { theme.primary } else { theme.border })
                 .when(active, |d| d.bg(theme.primary.opacity(0.08)))
                 .when(!active, |d| d.hover(|s| s.border_color(theme.muted_foreground)))
+                .children(crate::widgets::press_light(10.))
                 // One line, at a size that fits the narrowest tile.
-                .child(div().whitespace_nowrap().overflow_hidden().text_size(px(hand(sample_px))).line_height(px(hand(24.))).font_family(family).child(sample))
-                .child(div().truncate().text_size(px(hand(11.5))).text_color(if active { theme.foreground } else { theme.muted_foreground }).child(name))
+                .child(div().whitespace_nowrap().overflow_hidden().text_size(px(hand(sample_px))).line_height(px(hand(24.))).font_family(if ready { family } else { window_face.clone() }).when(!ready, |d| d.text_color(quiet)).child(sample))
+                .child(div().truncate().text_size(px(hand(11.5))).text_color(if active { theme.foreground } else { quiet }).child(name))
+                .children(mark)
+                .children(bar)
+                .when_some(words, |d, words| d.managed_tooltip(move |window, cx| tip(words.clone(), window, cx)))
         };
         let english = |faces: &'static [crate::fonts::Face], cx: &mut Context<Self>| {
             h_flex().gap(px(TILE_GAP)).when(narrow, |d| d.flex_wrap()).children(faces.iter().map(|face| {
                 let key = face.key;
-                tile(format!("face-{key}").into(), e.text_face == key, face.family.into(), "Ag".into(), 20., face.name.into()).on_click(cx.listener(move |this, _, _, cx| this.set_text_face(key, cx)))
+                tile(format!("face-{key}").into(), key, e.text_face == key, face.family.into(), "Ag".into(), 20., face.name.into()).on_click(cx.listener(move |this, _, _, cx| this.press_face(Slot::English, key, cx)))
             }))
         };
         let kind = |name: SharedString| div().text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(name);
@@ -899,7 +952,7 @@ impl Shell {
                     Some(native) => (native.into(), face.name.into()),
                     None => ("汉字".into(), t("Auto").into()),
                 };
-                tile(format!("face-{key}").into(), e.cjk_face == key, family, sample, CJK_SAMPLE_PX, name).on_click(cx.listener(move |this, _, _, cx| this.set_cjk_face(key, cx)))
+                tile(format!("face-{key}").into(), key, e.cjk_face == key, family, sample, CJK_SAMPLE_PX, name).on_click(cx.listener(move |this, _, _, cx| this.press_face(Slot::Cjk, key, cx)))
             }))
             .child(if narrow { div().w_full().flex().child(self.custom_tile(Slot::Cjk, e.cjk_face == CUSTOM, false, cx)).into_any_element() } else { self.custom_tile(Slot::Cjk, e.cjk_face == CUSTOM, false, cx) })
             .into_any_element();
@@ -909,7 +962,7 @@ impl Shell {
             .when(narrow, |d| d.flex_wrap())
             .children(crate::fonts::MONOS.iter().map(|face| {
                 let key = face.key;
-                tile(format!("face-{key}").into(), e.mono_face == key, face.family.into(), "fn(0) -> 1".into(), MONO_SAMPLE_PX, face.name.into()).on_click(cx.listener(move |this, _, _, cx| this.set_mono_face(key, cx)))
+                tile(format!("face-{key}").into(), key, e.mono_face == key, face.family.into(), "fn(0) -> 1".into(), MONO_SAMPLE_PX, face.name.into()).on_click(cx.listener(move |this, _, _, cx| this.press_face(Slot::Mono, key, cx)))
             }))
             .child(if narrow { div().w_full().flex().child(self.custom_tile(Slot::Mono, e.mono_face == CUSTOM, false, cx)).into_any_element() } else { self.custom_tile(Slot::Mono, e.mono_face == CUSTOM, false, cx) })
             .into_any_element();
@@ -1414,6 +1467,7 @@ impl Shell {
     }
 
     /// A size with a press down and a press up, for a sheet.
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub(crate) fn stepper_with(&self, key: &'static str, value: f32, down: f32, up: f32, w: Pixels, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
         self.stepper_of(key, value, true, down, up, w, set, cx)
     }
@@ -1464,6 +1518,146 @@ impl Shell {
     pub(crate) fn probe_cjk_face(&mut self, key: String, cx: &mut Context<Self>) {
         self.cfg.editor.cjk_face = key;
         self.save_editor(cx);
+    }
+
+    /// A face's tile pressed: chosen when it is here, else fetched, and
+    /// chosen once it has come.
+    fn press_face(&mut self, slot: crate::fonts::Slot, key: &'static str, cx: &mut Context<Self>) {
+        if crate::fonts::ready(key) {
+            self.set_face(slot, key, cx);
+        } else {
+            self.fetch_face(slot, key, true, cx);
+        }
+    }
+
+    fn set_face(&mut self, slot: crate::fonts::Slot, key: &'static str, cx: &mut Context<Self>) {
+        match slot {
+            crate::fonts::Slot::English => self.set_text_face(key, cx),
+            crate::fonts::Slot::Cjk => self.set_cjk_face(key, cx),
+            crate::fonts::Slot::Mono => self.set_mono_face(key, cx),
+        }
+    }
+
+    fn face_of(&self, slot: crate::fonts::Slot) -> String {
+        let e = &self.cfg.editor;
+        match slot {
+            crate::fonts::Slot::English => e.text_face.clone(),
+            crate::fonts::Slot::Cjk => e.cjk_face.clone(),
+            crate::fonts::Slot::Mono => e.mono_face.clone(),
+        }
+    }
+
+    /// Every face on the page that is not here, as Font's title's pill
+    /// lists them, with the row each is in.
+    fn faces_missing() -> Vec<(crate::fonts::Slot, &'static str)> {
+        use crate::fonts::{Slot, CJK, MONOS, SANS, SERIFS};
+        let rows = [(Slot::English, SERIFS), (Slot::English, SANS), (Slot::Cjk, CJK), (Slot::Mono, MONOS)];
+        rows.iter().flat_map(|(slot, faces)| faces.iter().map(move |f| (*slot, f.key))).filter(|(_, key)| !crate::fonts::ready(key)).collect()
+    }
+
+    /// Download All, at Font's title's right while a face is not here: a
+    /// press fetches them all, each tile showing its own coming, and
+    /// chooses none. Quiet while they come; gone once all are here, its
+    /// place in the title's row held by nothing else.
+    fn fetch_all_pill(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let missing = Self::faces_missing();
+        if missing.is_empty() {
+            return None;
+        }
+        let theme = cx.theme().clone();
+        let busy = missing.iter().all(|(_, key)| self.font_fetching.contains_key(key));
+        let bytes: u64 = missing.iter().filter_map(|(_, key)| onyx_core::faces::pack(key)).map(|p| p.bytes).sum();
+        let words: SharedString = tf("Download {size}", &[("size", &size_of_pack(bytes))]).into();
+        Some(
+            h_flex()
+                .id("fetch-all")
+                .h(control_h())
+                .px(px(12.))
+                .gap(px(7.))
+                .items_center()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.foreground.opacity(0.16))
+                .text_size(px(hand(12.5)))
+                .when(busy, |d| d.opacity(0.45))
+                .when(!busy, |d| d.cursor_pointer().hover(|s| s.bg(theme.foreground.opacity(0.06))))
+                .children(crate::widgets::press_light(999.))
+                // A press on it is not a drag of the window's top.
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .when(!busy, |d| d.managed_tooltip(move |window, cx| tip(words.clone(), window, cx)))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    for (slot, key) in Self::faces_missing() {
+                        this.fetch_face(slot, key, false, cx);
+                    }
+                }))
+                .child(Icon::default().path("icons/download.svg").with_size(px(hand(14.))))
+                .child(t("Download All"))
+                .into_any_element(),
+        )
+    }
+
+    /// The faces the settings name that are not on the disk, fetched at
+    /// start: one chosen in a version that carried it, or whose files were
+    /// cleared, comes back without a press. Its tile shows the download
+    /// meanwhile, and the note is set in its row's first face until it is here.
+    pub(crate) fn fetch_chosen(&mut self, cx: &mut Context<Self>) {
+        for slot in [crate::fonts::Slot::English, crate::fonts::Slot::Cjk, crate::fonts::Slot::Mono] {
+            if let Some(pack) = onyx_core::faces::pack(&self.face_of(slot)).filter(|p| !crate::fonts::ready(p.key)) {
+                self.fetch_face(slot, pack.key, false, cx);
+            }
+        }
+    }
+
+    /// A face's pack fetched off the window's thread (`onyx_core::faces`),
+    /// its tile drawn again as the bytes come. Once it is here it is read
+    /// in, and, when `choose`, chosen, unless another face was chosen in
+    /// its row meanwhile; the editors are set again either way, since a
+    /// face chosen before it came was standing in for it.
+    pub(crate) fn fetch_face(&mut self, slot: crate::fonts::Slot, key: &'static str, choose: bool, cx: &mut Context<Self>) {
+        let Some(pack) = onyx_core::faces::pack(key) else { return };
+        if self.font_fetching.contains_key(key) {
+            return;
+        }
+        self.font_failed.remove(key);
+        let came = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        self.font_fetching.insert(key, came.clone());
+        let before = self.face_of(slot);
+        cx.notify();
+        let fetch = cx.background_spawn(async move { onyx_core::faces::fetch(pack, &|n, _| came.store(n, std::sync::atomic::Ordering::Relaxed)) });
+        let ticking = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let ticks = ticking.clone();
+        cx.spawn(async move |this, cx| {
+            while ticks.load(std::sync::atomic::Ordering::Relaxed) {
+                cx.background_executor().timer(Duration::from_millis(120)).await;
+                if this.update(cx, |_, cx| cx.notify()).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        cx.spawn(async move |this, cx| {
+            let got = fetch.await;
+            ticking.store(false, std::sync::atomic::Ordering::Relaxed);
+            if got.is_ok() {
+                cx.update(|cx| crate::fonts::add_fetched(key, cx));
+            }
+            let _ = this.update(cx, |this, cx| {
+                this.font_fetching.remove(key);
+                match got {
+                    Ok(()) if choose && (this.face_of(slot) == before || this.face_of(slot) == key) => this.set_face(slot, key, cx),
+                    Ok(()) => {
+                        this.push_look(cx);
+                        cx.notify();
+                    }
+                    Err(e) => {
+                        eprintln!("onyx: {key} was not fetched: {e}");
+                        this.font_failed.insert(key);
+                        cx.notify();
+                    }
+                }
+            });
+        })
+        .detach();
     }
 
     /// A carried face chosen; the Custom tile keeps its own for later.

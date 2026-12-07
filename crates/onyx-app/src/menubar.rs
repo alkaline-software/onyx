@@ -15,7 +15,8 @@
 //! main window stays where it was under the other apps, and it floats at
 //! the level an input method's candidates show over
 //! (`sys::float_note_window`). It goes when another window or app takes
-//! the keyboard, unless it is pinned; the item, the shortcut (`main.rs`)
+//! the keyboard, or a press lands in another app (the menu bar among
+//! them, `pressed_away`), unless it is pinned; the item, the shortcut (`main.rs`)
 //! and its ✕ also close it. The editor outlives the window: the caret, the
 //! scroll and the history are where they were when it opens again.
 //!
@@ -490,6 +491,20 @@ impl MenuNote {
     }
 
     /// The window goes, after its motion out. Its note is written first.
+    /// Another app took the keyboard, or a press landed in another app
+    /// (`sys::ItemPick::Away`): the note is written and goes, unless it
+    /// is pinned.
+    pub(crate) fn pressed_away(&mut self, cx: &mut Context<Self>) {
+        if !self.is_open() || self.going.is_some() {
+            return;
+        }
+        self.save(cx);
+        if !self.pinned {
+            self.shut = Some(Instant::now());
+            self.close(cx);
+        }
+    }
+
     pub(crate) fn close(&mut self, cx: &mut Context<Self>) {
         if self.window.is_none() || self.going.is_some() {
             return;
@@ -1715,7 +1730,7 @@ impl MenuNote {
                     .items_center()
                     .gap(px(10.))
                     .child(Shell::home_figure(&self.home_fig, &theme, cx.entity_id()))
-                    .child(div().text_size(px(26.)).font(self.look.words()).child(crate::shell::greeting(&self.user_name))),
+                    .child(div().text_size(px(26.)).child(self.look.styled(crate::shell::greeting(&self.user_name), theme.foreground))),
             )
             .child(
                 // As wide as the widest of them, in any language.
@@ -1821,7 +1836,7 @@ impl MenuNote {
                         .pt(px(20.))
                         .pb(px(32.))
                         .gap(px(22.))
-                        .child(v_flex().items_center().gap(px(10.)).child(Shell::shelf_figure(&self.home_fig, cx.entity_id())).child(div().text_size(px(26.)).font(self.look.words()).child(words)))
+                        .child(v_flex().items_center().gap(px(10.)).child(Shell::shelf_figure(&self.home_fig, cx.entity_id())).child(div().text_size(px(26.)).child(self.look.styled(words, cx.theme().foreground))))
                         .child(tile_rows(2).children(tiles)),
                 ),
             )
@@ -2844,13 +2859,7 @@ pub(crate) fn probe(step: &str, cx: &mut App) {
             note.update(cx, |n, cx| n.finish_naming(cx));
         }
         ":onyx" => note.update(cx, |n, cx| n.open_in_onyx(cx)),
-        ":shut" => note.update(cx, |n, cx| {
-            n.save(cx);
-            if !n.pinned {
-                n.shut = Some(Instant::now());
-                n.close(cx);
-            }
-        }),
+        ":shut" => note.update(cx, |n, cx| n.pressed_away(cx)),
         r if r.starts_with(":hold=") => note.update(cx, |n, cx| n.open_tab(PathBuf::from(&r[":hold=".len()..]), cx)),
         ":close" => note.update(cx, |n, cx| n.close_shown(cx)),
         ":reopen" => note.update(cx, |n, cx| n.reopen_tab(cx)),

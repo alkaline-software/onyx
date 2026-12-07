@@ -378,8 +378,10 @@ impl Shell {
     fn render_side_tools(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let root = self.vault_root().map(Path::to_path_buf);
         let (lit, wash, muted) = (theme.foreground, theme.foreground.opacity(0.1), theme.muted_foreground);
-        let tool = |id: &'static str, icon: &'static str| {
-            div()
+        // Each on the system's glass where there is glass; a tool that
+        // acts on nothing now (`quiet`) stands pale.
+        let tool = |id: &'static str, icon: &'static str, quiet: bool| {
+            let d = div()
                 .id(id)
                 .size(px(44.))
                 .flex_shrink_0()
@@ -393,7 +395,8 @@ impl Shell {
                 .children(crate::widgets::press_light(999.))
                 .active(move |s| s.bg(wash).text_color(lit))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .child(Icon::default().path(icon).with_size(px(22.)))
+                .when(quiet && !crate::glass::on(), |d| d.opacity(0.35));
+            crate::widgets::glass_button(d, id, icon, 22., if quiet { muted.opacity(0.35) } else { muted }, None, theme.mode.is_dark())
         };
         let notes = self.side_view == SideView::Notes;
         h_flex()
@@ -402,7 +405,7 @@ impl Shell {
             .mb(px(6.))
             .justify_around()
             .items_center()
-            .child(tool("side-tool-note", "icons/file-plus.svg").on_click(cx.listener({
+            .child(tool("side-tool-note", "icons/file-plus.svg", false).on_click(cx.listener({
                 let root = root.clone();
                 move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -411,7 +414,7 @@ impl Shell {
                     }
                 }
             })))
-            .child(tool("side-tool-folder", "icons/folder-plus.svg").on_click(cx.listener({
+            .child(tool("side-tool-folder", "icons/folder-plus.svg", false).on_click(cx.listener({
                 let root = root.clone();
                 move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -421,13 +424,13 @@ impl Shell {
                 }
             })))
             // The assets' list has no folders to fold.
-            .child(tool("side-tool-collapse", "icons/copy-minus.svg").when(!notes, |d| d.opacity(0.35)).on_click(cx.listener(move |this, _, window, cx| {
+            .child(tool("side-tool-collapse", "icons/copy-minus.svg", !notes).on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 if notes {
                     this.collapse_all(window, cx);
                 }
             })))
-            .child(tool("side-tool-search", "icons/search.svg").on_click(cx.listener(|this, _, window, cx| {
+            .child(tool("side-tool-search", "icons/search.svg", false).on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.open_search(window, cx)
             })))
@@ -503,7 +506,7 @@ impl Shell {
         let tools = if self.side_view == SideView::Notes {
             h_flex()
                 .flex_shrink_0()
-                .gap(px(2.))
+                .gap(px(if crate::glass::on() { 6. } else { 2. }))
                 .child(collapse.on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
                     this.collapse_all(window, cx);
@@ -523,7 +526,7 @@ impl Shell {
                     }
                 })))
         } else {
-            h_flex().flex_shrink_0().gap(px(2.)).children(NOTES_ICONS.iter().map(|icon| still_tool(icon, theme)))
+            h_flex().flex_shrink_0().gap(px(if crate::glass::on() { 6. } else { 2. })).children(NOTES_ICONS.iter().zip(["side-collapse", "side-new-note", "side-new-folder"]).map(|(icon, key)| still_tool(key, icon, theme)))
         };
         let line = band_line(&root, theme, cx);
         let field = self.naming_at(&root, super::NameAt::Band, hand(12.5), cx);
@@ -1250,16 +1253,15 @@ const NOTES_ICONS: [&str; 3] = ["icons/copy-minus.svg", "icons/file-plus.svg", "
 
 /// A row tool that cannot be pressed now: its icon pale in its place,
 /// and nothing under the pointer.
-pub(crate) fn still_tool(icon: &'static str, theme: &gpui_component::Theme) -> Div {
-    div()
-        .size(px(if crate::widgets::in_hand() { 32. } else { 22. }))
-        .flex_shrink_0()
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_color(theme.muted_foreground)
-        .opacity(0.35)
-        .child(Icon::default().path(icon).with_size(px(hand(14.))))
+pub(crate) fn still_tool(key: &'static str, icon: &'static str, theme: &gpui_component::Theme) -> Stateful<Div> {
+    let d = div().id(key).size(px(if crate::widgets::in_hand() { 32. } else { 22. })).flex_shrink_0().flex().items_center().justify_center().text_color(theme.muted_foreground);
+    // On glass the plate stays and its icon is pale; the plate, the
+    // system's, would not take an element's opacity.
+    if crate::glass::on() {
+        crate::widgets::glass_button(d, key, icon, hand(14.), theme.muted_foreground.opacity(0.35), None, theme.mode.is_dark())
+    } else {
+        d.opacity(0.35).child(Icon::default().path(icon).with_size(px(hand(14.))))
+    }
 }
 
 /// The Notes tab's own tools, the same in both trees: Collapse All
@@ -1267,6 +1269,14 @@ pub(crate) fn still_tool(icon: &'static str, theme: &gpui_component::Theme) -> D
 /// give its press. New Note and New Folder stand in the columns a
 /// folder's own do under the pointer.
 pub(crate) fn notes_tools(prefix: &str, theme: &gpui_component::Theme) -> [Stateful<Div>; 3] {
+    // The sidebar's stand at its card's head, on glass where there is glass.
+    if prefix == "side" {
+        return [
+            head_tool("side-collapse", NOTES_ICONS[0], t("Collapse All Folders").into(), theme),
+            head_tool("side-new-note", NOTES_ICONS[1], t("New Note").into(), theme),
+            head_tool("side-new-folder", NOTES_ICONS[2], t("New Folder").into(), theme),
+        ];
+    }
     [
         row_tool(SharedString::from(format!("{prefix}-collapse")), NOTES_ICONS[0], t("Collapse All Folders").into(), theme),
         row_tool(SharedString::from(format!("{prefix}-new-note")), NOTES_ICONS[1], t("New Note").into(), theme),
@@ -1317,6 +1327,18 @@ fn vault_tint(root: &Path, cx: &mut App) -> Option<Hsla> {
 /// A small square button on a row of the tree: an icon in the muted ink,
 /// lit under the pointer, its words with it.
 pub(crate) fn row_tool(id: impl Into<ElementId>, icon: &'static str, words: SharedString, theme: &gpui_component::Theme) -> Stateful<Div> {
+    tool_base(id, words, theme).child(Icon::default().path(icon).with_size(px(hand(14.))))
+}
+
+/// A `row_tool` that stays where it is, at a card's head: on an iPhone's
+/// and an iPad's glass, its plate named `key` (`widgets::glass_button`).
+/// A tool on a row that scrolls stays gpui's, which the system's glass,
+/// unclipped by gpui's scroll, cannot follow.
+pub(crate) fn head_tool(key: &'static str, icon: &'static str, words: SharedString, theme: &gpui_component::Theme) -> Stateful<Div> {
+    crate::widgets::glass_button(tool_base(key, words, theme), key, icon, hand(14.), theme.muted_foreground, None, theme.mode.is_dark())
+}
+
+fn tool_base(id: impl Into<ElementId>, words: SharedString, theme: &gpui_component::Theme) -> Stateful<Div> {
     let (lit, wash, muted) = (theme.foreground, theme.foreground.opacity(0.1), theme.muted_foreground);
     // A little smaller than the icon buttons on a head, the icon theirs;
     // in a compact window as large as its row lets a finger have.
@@ -1335,5 +1357,4 @@ pub(crate) fn row_tool(id: impl Into<ElementId>, icon: &'static str, words: Shar
         .children(crate::widgets::press_light(6.))
         .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(Icon::default().path(icon).with_size(px(hand(14.))))
 }

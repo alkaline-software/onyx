@@ -94,70 +94,91 @@ pub const CJK: &[Face] = &[
     Face { key: "wenkai", name: "LXGW WenKai", family: "LXGW WenKai" },
 ];
 
+/// The faces carried in the app: those a new install sets a note in
+/// (Source Serif, its Chinese behind it in Noto Serif SC, and JetBrains
+/// Mono), the wordmark's Belleza, and IBM Plex Sans, which is gpui's own
+/// last face (`.ZedSans`): on an iPhone and an iPad gpui reads none of the
+/// system's faces by their names (Optima, Helvetica), and with no face of
+/// its fallbacks there it panics at the first word it sets. Every other face on Settings, Font
+/// is fetched when its tile is pressed (`onyx_core::faces`) and read from
+/// its file from then on (`add_fetched`).
 const FACES: &[&[u8]] = &[
     include_bytes!("../assets/fonts/NotoSerifSC-Regular.otf"),
     include_bytes!("../assets/fonts/NotoSerifSC-Bold.otf"),
-    include_bytes!("../assets/fonts/NotoSansSC-Regular.otf"),
-    include_bytes!("../assets/fonts/NotoSansSC-Bold.otf"),
-    include_bytes!("../assets/fonts/LXGWWenKai-Regular.ttf"),
-    include_bytes!("../assets/fonts/LXGWWenKai-Medium.ttf"),
     include_bytes!("../assets/fonts/Belleza-Regular.ttf"),
-    include_bytes!("../assets/fonts/Geist-Bold.ttf"),
-    include_bytes!("../assets/fonts/Geist-Italic.ttf"),
-    include_bytes!("../assets/fonts/Geist-Regular.ttf"),
-    include_bytes!("../assets/fonts/Geist-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-Bold.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-Italic.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-Medium.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/GeistMono-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexMono-Bold.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexMono-Italic.ttf"),
-    include_bytes!("../assets/fonts/IBMPlexMono-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Bold.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Italic.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-Regular.ttf"),
     include_bytes!("../assets/fonts/IBMPlexSans-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Inter-Bold.ttf"),
-    include_bytes!("../assets/fonts/Inter-Italic.ttf"),
-    include_bytes!("../assets/fonts/Inter-Regular.ttf"),
-    include_bytes!("../assets/fonts/Inter-SemiBold.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Medium.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-Regular.ttf"),
     include_bytes!("../assets/fonts/JetBrainsMono-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Literata-Bold.ttf"),
-    include_bytes!("../assets/fonts/Literata-Italic.ttf"),
-    include_bytes!("../assets/fonts/Literata-Regular.ttf"),
-    include_bytes!("../assets/fonts/Literata-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Lora-Bold.ttf"),
-    include_bytes!("../assets/fonts/Lora-Italic.ttf"),
-    include_bytes!("../assets/fonts/Lora-Regular.ttf"),
-    include_bytes!("../assets/fonts/Lora-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/MapleMono-Bold.ttf"),
-    include_bytes!("../assets/fonts/MapleMono-Italic.ttf"),
-    include_bytes!("../assets/fonts/MapleMono-Medium.ttf"),
-    include_bytes!("../assets/fonts/MapleMono-Regular.ttf"),
-    include_bytes!("../assets/fonts/MapleMono-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Bold.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Italic.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-Regular.ttf"),
-    include_bytes!("../assets/fonts/Newsreader-SemiBold.ttf"),
-    include_bytes!("../assets/fonts/SourceSans3-Bold.ttf"),
-    include_bytes!("../assets/fonts/SourceSans3-Italic.ttf"),
-    include_bytes!("../assets/fonts/SourceSans3-Regular.ttf"),
-    include_bytes!("../assets/fonts/SourceSans3-SemiBold.ttf"),
     include_bytes!("../assets/fonts/SourceSerif4-Bold.ttf"),
     include_bytes!("../assets/fonts/SourceSerif4-Italic.ttf"),
     include_bytes!("../assets/fonts/SourceSerif4-Regular.ttf"),
     include_bytes!("../assets/fonts/SourceSerif4-SemiBold.ttf"),
 ];
 
+/// The fetched faces read in, by key: any thread may ask (`ready`).
+static FETCHED: std::sync::RwLock<Vec<&'static str>> = std::sync::RwLock::new(Vec::new());
+
+fn fetched(key: &str) -> bool {
+    FETCHED.read().unwrap_or_else(|e| e.into_inner()).contains(&key)
+}
+
+/// Whether a face can be set: one carried or the system's, or a fetched
+/// one whose files are read in. A face chosen and not yet fetched sets
+/// its row's first face meanwhile (`text_family`, `mono_family`,
+/// `cjk_family`), so its tile is lit and the note set as a new install's.
+pub fn ready(key: &str) -> bool {
+    onyx_core::faces::pack(key).is_none_or(|p| fetched(p.key))
+}
+
+/// A fetched face's files read in: each mapped for as long as the app
+/// runs, as the carried ones are in the binary, and handed to the text
+/// system and to the PDF's. Does nothing for a face already read in.
+pub fn add_fetched(key: &str, cx: &mut App) {
+    let Some(pack) = onyx_core::faces::pack(key) else { return };
+    if fetched(pack.key) {
+        return;
+    }
+    let faces: Vec<&'static [u8]> = onyx_core::faces::files(pack.key).iter().filter_map(|path| map(path)).collect();
+    if faces.is_empty() {
+        return;
+    }
+    #[cfg(not(target_os = "ios"))]
+    onyx_core::pdf::carry(&faces);
+    if let Err(e) = cx.text_system().add_fonts(faces.into_iter().map(Cow::Borrowed).collect()) {
+        eprintln!("onyx: {key} did not load: {e}");
+        return;
+    }
+    FETCHED.write().unwrap_or_else(|e| e.into_inner()).push(pack.key);
+}
+
+/// A face's file mapped and never let go: the text system reads it in
+/// place, as it reads a carried face, and the system pages in what is
+/// drawn. Nothing writes over a fetched face's file (`faces::fetch`).
+fn map(path: &std::path::Path) -> Option<&'static [u8]> {
+    let file = std::fs::File::open(path).ok()?;
+    // SAFETY: the file is Onyx's own and is never written or truncated
+    // once it is in its folder; a pack fetched again is a new folder.
+    let mapped = unsafe { memmap2::Mmap::map(&file) }.ok()?;
+    Some(&Box::leak(Box::new(mapped))[..])
+}
+
 /// The family a Chinese face is known by, for a tile: `auto` shows the
 /// one a serif or a sans serif note would get.
 pub fn cjk_family(key: &str, serif: bool) -> SharedString {
     match CJK.iter().find(|f| f.key == key) {
-        Some(f) if !f.family.is_empty() => f.family.into(),
-        _ => if serif { CJK[1].family } else { CJK[2].family }.into(),
+        Some(f) if !f.family.is_empty() && ready(f.key) => f.family.into(),
+        _ if serif => CJK[1].family.into(),
+        // Behind a sans serif, Noto Sans SC once fetched, the system's
+        // sans serif Chinese till then; on an iPhone and an iPad the
+        // carried serif, since gpui there cannot set a face of the
+        // system's asked for by name (`FACES`).
+        _ if ready(CJK[2].key) => CJK[2].family.into(),
+        _ if cfg!(target_os = "ios") => CJK[1].family.into(),
+        _ => system_fallbacks(false)[0].into(),
     }
 }
 
@@ -199,6 +220,7 @@ fn system_fallbacks(serif: bool) -> &'static [&'static str] {
     }
 }
 
+#[cfg(not(target_os = "ios"))]
 /// How a note is set as a PDF, from the settings: the export sheet's
 /// faces where it names one, else the note's, each with its Chinese face
 /// behind it as the editor has it, and the accent's light shades.
@@ -221,12 +243,17 @@ pub fn pdf_look(cfg: &onyx_core::config::Config) -> onyx_core::pdf::Look {
     }
 }
 
-/// Load the carried faces. Called once at start.
+/// Load the carried faces, and the fetched ones that are here. Called
+/// once at start.
 pub fn install(cx: &mut App) {
+    #[cfg(not(target_os = "ios"))]
     onyx_core::pdf::carry(FACES);
     let faces = FACES.iter().map(|b| Cow::Borrowed(*b)).collect();
     if let Err(e) = cx.text_system().add_fonts(faces) {
         eprintln!("onyx: the carried faces did not load: {e}");
+    }
+    for key in onyx_core::faces::here() {
+        add_fetched(key, cx);
     }
 }
 
@@ -238,7 +265,7 @@ pub fn text_family(key: &str, custom: &str) -> SharedString {
         return custom.trim().to_string().into();
     }
     let faces = || SERIFS.iter().chain(SANS);
-    faces().find(|f| f.key == key).map_or(SERIFS[0].family, |f| f.family).into()
+    faces().find(|f| f.key == key && ready(f.key)).map_or(SERIFS[0].family, |f| f.family).into()
 }
 
 /// The family code is set in, the same way; an unknown key is JetBrains Mono.
@@ -246,7 +273,7 @@ pub fn mono_family(key: &str, custom: &str) -> SharedString {
     if key == CUSTOM && !custom.trim().is_empty() {
         return custom.trim().to_string().into();
     }
-    MONOS.iter().find(|f| f.key == key).unwrap_or(&MONOS[0]).family.into()
+    MONOS.iter().find(|f| f.key == key && ready(f.key)).unwrap_or(&MONOS[0]).family.into()
 }
 
 /// The family a note's Chinese, Japanese and Korean are set in: the
@@ -347,13 +374,14 @@ fn stretch(run: &gpui::TextRun, len: usize, cjk: bool, family: &SharedString, be
 /// between (`widgets::wordmark`). Asked of the text system once: listing
 /// every installed face takes about a tenth of a second on a Mac with
 /// many fonts, and asked at every frame it made every interaction wait
-/// that long.
+/// that long. On an iPhone and an iPad the system has Optima but gpui
+/// cannot set it (`FACES`), and the name came out in gpui's last face.
 pub fn wordmark_family(cx: &App) -> SharedString {
     static FAMILY: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
     FAMILY
         .get_or_init(|| {
             let names = cx.text_system().all_font_names();
-            if names.iter().any(|n| n == "Optima") { "Optima".into() } else { "Belleza".into() }
+            if cfg!(not(target_os = "ios")) && names.iter().any(|n| n == "Optima") { "Optima".into() } else { "Belleza".into() }
         })
         .clone()
 }

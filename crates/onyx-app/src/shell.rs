@@ -23,7 +23,7 @@ use gpui::*;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
-use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _};
+use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::config::Config;
 use onyx_core::{update, vault};
@@ -94,11 +94,16 @@ pub const FRAME: Pixels = px(4.);
 /// curves run side by side. Off a Mac the window's corner is small.
 pub const CARD_R: Pixels = px(if cfg!(any(target_os = "macos", target_os = "ios")) { 12. } else { 4. });
 /// The card's top strip, where the traffic lights and the strip's buttons
-/// stand on one line.
-pub const TITLEBAR_H: Pixels = px(48.);
+/// stand on one line; a finger's on an iPhone and an iPad, as the other
+/// measures of the strip are (`widgets::hand`).
+pub fn titlebar_h() -> Pixels {
+    px(crate::widgets::hand(48.))
+}
 /// The room the traffic lights take at the window's left.
 const TRAFFIC_W: Pixels = px(85.);
-const STRIP_BTN: Pixels = px(26.);
+fn strip_btn() -> Pixels {
+    px(crate::widgets::hand(26.))
+}
 pub const SIDEBAR_W: Pixels = px(268.);
 /// The sidebar is dragged between these, emaki's. The least still has
 /// room for the window's buttons and the name beside them.
@@ -115,31 +120,55 @@ const SIDEBAR_GRIP: Pixels = px(8.);
 /// the traffic lights stacked at its head on a Mac, then the sidebar's
 /// and the search's buttons, then its entries, each a square on one
 /// pitch, and the app's icon and the person's picture at its foot.
-pub const RAIL_W: Pixels = px(56.);
-const RAIL_ENTRY: Pixels = px(36.);
-const RAIL_GAP: Pixels = px(4.);
-/// The first rail button's top: under the lights' column on a Mac.
-const RAIL_TOP: Pixels = px(if cfg!(target_os = "macos") { 92. } else { 52. });
+pub fn rail_w() -> Pixels {
+    px(crate::widgets::hand(56.))
+}
+fn rail_entry() -> Pixels {
+    px(crate::widgets::hand(36.))
+}
+fn rail_gap() -> Pixels {
+    px(crate::widgets::hand(4.))
+}
+/// The first rail button's top: under the lights' column on a Mac;
+/// elsewhere, with no lights to clear, on the tabs' row, its middle level
+/// with theirs.
+fn rail_top() -> Pixels {
+    if cfg!(target_os = "macos") {
+        px(crate::widgets::hand(92.))
+    } else {
+        px(1.) + FRAME / 2. + titlebar_h() / 2. - rail_entry() / 2.
+    }
+}
 /// Where the notes card flies out from the rail.
-const FLY_TOP: Pixels = px(52.);
+fn fly_top() -> Pixels {
+    px(crate::widgets::hand(52.))
+}
 /// How many lines of a note the search shows under it.
 const SEARCH_LINES: usize = 3;
 /// The path's row under the tabs, and how far its path keeps from the
 /// card's sides.
-const PATH_BAR_H: Pixels = px(30.);
+fn path_bar_h() -> Pixels {
+    px(crate::widgets::hand(30.))
+}
 const PATH_BAR_PAD: f32 = 6.;
 /// How far the tabs' row keeps its squares from the card's sides: what
 /// they keep from its top and foot, so the room round them is even.
-const STRIP_END: Pixels = px((48. - 4. - 28.) / 2.);
+fn strip_end() -> Pixels {
+    px(crate::widgets::hand((48. - 4. - 28.) / 2.))
+}
 /// A script's presses and keys land this many milliseconds apart.
 const GO_STEP: u64 = 400;
 /// A button at an end of the tabs' row, as Emaki's panel buttons are.
-const TOGGLE_W: Pixels = px(28.);
+fn toggle_w() -> Pixels {
+    px(crate::widgets::hand(28.))
+}
 /// The least the source pane and the note beside it are drawn.
 const SOURCE_LEAST: f32 = 320.;
 const NOTE_LEAST: f32 = 420.;
 /// Between each end of the tabs' row and the row.
-const STRIP_END_GAP: Pixels = px(6.);
+fn strip_end_gap() -> Pixels {
+    px(crate::widgets::hand(6.))
+}
 
 /// The ends of the tabs' row.
 /// A line under the strip: its words, when it came, the file it names
@@ -453,6 +482,7 @@ pub struct Shell {
     /// A picture over the window, and the keyboard while it is.
     pub(crate) viewer: Option<crate::viewer::Viewer>,
     pub(crate) viewer_focus: FocusHandle,
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub(crate) export_focus: FocusHandle,
     /// When the window's bounds were last written.
     bounds_saved: Option<Instant>,
@@ -485,6 +515,10 @@ pub struct Shell {
     /// while the list is open.
     pub(crate) font_rows: RefCell<Option<(crate::fonts::Slot, String, usize, Rc<Vec<String>>)>>,
     pub(crate) font_tiles: Rc<RefCell<HashMap<crate::fonts::Slot, Bounds<Pixels>>>>,
+    /// The faces being fetched, each with its bytes so far, and those
+    /// whose last fetch failed (`settings::fetch_face`).
+    pub(crate) font_fetching: HashMap<&'static str, std::sync::Arc<std::sync::atomic::AtomicU64>>,
+    pub(crate) font_failed: HashSet<&'static str>,
     pub(crate) font_scroll: ScrollHandle,
     pub(crate) font_list_box: Rc<Cell<Bounds<Pixels>>>,
     /// Where each control that drops a menu was last drawn (`widgets::anchor`).
@@ -914,6 +948,8 @@ impl Shell {
             font_families_reading: false,
             font_rows: RefCell::new(None),
             font_tiles: Rc::default(),
+            font_fetching: HashMap::default(),
+            font_failed: HashSet::default(),
             font_scroll: ScrollHandle::new(),
             font_list_box: Rc::default(),
             anchors: Rc::default(),
@@ -965,6 +1001,7 @@ impl Shell {
             shell.check_updates_later(cx);
         }
         shell.read_at_login(cx);
+        shell.fetch_chosen(cx);
         shell
     }
 
@@ -2089,6 +2126,7 @@ impl Shell {
 
     /// What was asked for is done: a quiet line, and a press on it shows
     /// the file.
+    #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub(crate) fn say_done(&mut self, words: String, file: PathBuf, cx: &mut Context<Self>) {
         self.notice_of(Notice { words, at: Instant::now(), done: Some(file), icon: None }, cx);
     }
@@ -3383,7 +3421,7 @@ impl Shell {
             }))
             .child(img("icon/icon-128.png").size(px(31.)).flex_shrink_0())
             .child(crate::widgets::wordmark("Onyx", 23.5, theme.primary, cx));
-        let header = Self::drag_region(h_flex().h(TITLEBAR_H).flex_shrink_0().pt(px(2.) + FRAME).pr(px(16.)).justify_end().items_center().child(brand), cx);
+        let header = Self::drag_region(h_flex().h(titlebar_h()).flex_shrink_0().pt(px(2.) + FRAME).pr(px(16.)).justify_end().items_center().child(brand), cx);
         let name = self.user_name.clone();
         let family = crate::fonts::wordmark_family(cx);
         let footer = h_flex()
@@ -3410,7 +3448,7 @@ impl Shell {
                 v_flex().flex_1().min_w_0().child(
                     div()
                         .relative()
-                        .text_size(px(if self.compact { 19. } else { 16. }))
+                        .text_size(px(if crate::widgets::in_hand() { 19. } else { 16. }))
                         .text_color(theme.foreground)
                         .font_family(family)
                         .child(div().truncate().child(name.clone()))
@@ -3418,28 +3456,36 @@ impl Shell {
                 ),
             )
             .child(
-                div()
-                    .id("settings-gear")
-                    .relative()
-                    .size(px(if self.compact { 36. } else { 26. }))
-                    .flex_shrink_0()
-                    .rounded(px(hand(6.)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .cursor_pointer()
-                    .hover(move |s| s.bg(accent))
-                    .children(crate::widgets::press_light(hand(6.)))
-                    .managed_tooltip(|window, cx| tip(t("Settings (⌘,)"), window, cx))
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(cx.listener(|this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.open_settings(None, window, cx);
-                    }))
-                    .child(Icon::new(IconName::Settings).with_size(px(hand(16.))).text_color(theme.muted_foreground))
-                    // A newer version waiting: seen with the settings shut,
-                    // as About's dot in the rail is with them open.
-                    .children(crate::widgets::waiting_dot(waiting, gear_dot, theme.primary)),
+                crate::widgets::glass_button(
+                    div()
+                        .id("settings-gear")
+                        .relative()
+                        .size(px(if crate::widgets::in_hand() { 36. } else { 26. }))
+                        .flex_shrink_0()
+                        .rounded(px(hand(6.)))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .cursor_pointer()
+                        .text_color(theme.muted_foreground)
+                        .hover(move |s| s.bg(accent))
+                        .children(crate::widgets::press_light(hand(6.)))
+                        .managed_tooltip(|window, cx| tip(t("Settings (⌘,)"), window, cx))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            swallow_click(window, cx);
+                            this.open_settings(None, window, cx);
+                        })),
+                    "settings-gear",
+                    "icons/settings.svg",
+                    hand(16.),
+                    theme.muted_foreground,
+                    None,
+                    theme.mode.is_dark(),
+                )
+                // A newer version waiting: seen with the settings shut,
+                // as About's dot in the rail is with them open.
+                .children(crate::widgets::waiting_dot(waiting, gear_dot, theme.primary)),
             );
         v_flex()
             .w(self.sidebar_width())
@@ -3647,16 +3693,15 @@ impl Shell {
         }
         let theme = self.frame_theme(cx);
         let accent = theme.foreground.opacity(0.1);
-        let mid = RAIL_W / 2.;
-        let top = RAIL_TOP + (RAIL_ENTRY + RAIL_GAP) * 2. + px(12.);
-        let fly = self.rail_fly.is_some_and(|(_, open)| open);
-        let at = move |i: f32| top + (RAIL_ENTRY + RAIL_GAP) * i;
+        let mid = rail_w() / 2.;
+        let top = rail_top() + (rail_entry() + rail_gap()) * 2. + px(12.);
+        let at = move |i: f32| top + (rail_entry() + rail_gap()) * i;
         let entry = |id: ElementId, glyph: AnyElement, words: SharedString, active: bool| {
             div()
                 .id(id)
                 .absolute()
-                .left(mid - RAIL_ENTRY / 2.)
-                .size(RAIL_ENTRY)
+                .left(mid - rail_entry() / 2.)
+                .size(rail_entry())
                 .rounded(px(9.))
                 .flex()
                 .items_center()
@@ -3673,29 +3718,77 @@ impl Shell {
         };
         let glyph = |path: &'static str, lit: bool| Icon::default().path(path).with_size(px(18.)).text_color(if lit { theme.foreground } else { theme.muted_foreground }).into_any_element();
         let rule = |y: Pixels| div().absolute().left(mid - px(12.)).top(y).w(px(24.)).h(px(1.)).bg(accent);
-        let mut rail = Self::drag_region(div(), cx).absolute().top_0().left_0().h_full().w(RAIL_W).opacity(shown).child(rule(top - px(7.)));
-        // The foot: the vault's mark in a vault, then the icon and the picture.
-        let foot = px(104.);
+        let mut rail = Self::drag_region(div(), cx).absolute().top_0().left_0().h_full().w(rail_w()).opacity(shown).child(rule(top - px(7.)));
+        // The foot: the vault's mark in a vault, a rule, then the icon and
+        // the picture. The mark is as large as the icon's art (26 of its
+        // frame's 32), the rule halfway between the two.
+        let foot = px(112.);
         if let Some(root) = self.vault_root().map(Path::to_path_buf) {
-            let plus = div().size(px(24.)).rounded_full().bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path("icons/plus.svg").with_size(px(14.)).text_color(theme.primary_foreground)).into_any_element();
-            let notes_on = fly && self.side_view == SideView::Notes;
-            let assets_on = fly && self.side_view == SideView::Assets;
+            // New Note on its disc, the disc no larger than the icons under
+            // it, as Emaki's Open a Project: filled, a disc of an icon's own
+            // size reads as larger than one.
+            let plus = div().size(px(hand(20.))).rounded_full().bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path("icons/plus.svg").with_size(px(hand(12.))).text_color(theme.primary_foreground)).into_any_element();
             let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
             let name = self.vault.as_ref().map(|v| v.tree.name.clone()).unwrap_or_default();
-            let mark = library::vault_badge(&root, &name, 22., &theme, cx).into_any_element();
+            let mark = library::vault_badge(&root, &name, 26., &theme, cx).into_any_element();
+            // Notes and Assets as the sidebar's pair of tabs has them, one
+            // over the other on a quiet track, as Emaki's rail pairs its
+            // pages: the plate under the one the sidebar shows, sliding to
+            // the other as it turns; a press brings its card out beside the
+            // rail, and a press on the one whose card is out puts it away.
+            let (seg, pad, gap) = (hand(30.), 2., 2.);
+            let (pair_w, pair_h) = (seg + pad * 2., seg * 2. + gap + pad * 2.);
+            let at_of = move |v: SideView| if v == SideView::Notes { 0. } else { seg + gap };
+            let to = at_of(self.side_view);
+            let plate = div().absolute().left_0().w(px(seg)).h(px(seg)).rounded(px(9.)).bg(accent);
+            let plate: AnyElement = match self.side_moved.filter(|(_, at)| at.elapsed() < crate::widgets::FOLD_ANIM) {
+                Some((from, _)) => {
+                    let from = at_of(from);
+                    plate.with_animation(ElementId::Name(format!("rail-plate-{}", self.side_view.key()).into()), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.top(px(from + (to - from) * t))).into_any_element()
+                }
+                None => plate.top(px(to)).into_any_element(),
+            };
+            let segment = |view: SideView, cx: &mut Context<Self>| {
+                let (id, icon, words) = if view == SideView::Notes { ("rail-notes", "icons/file-text.svg", t("Notes")) } else { ("rail-assets", "icons/image.svg", t("Assets")) };
+                let open = view == self.side_view;
+                let (ink, lit) = (theme.foreground, theme.muted_foreground);
+                let hover = accent.opacity(0.6);
+                div()
+                    .id(id)
+                    .relative()
+                    .size(px(seg))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(9.))
+                    .cursor_pointer()
+                    .text_color(if open { ink } else { lit })
+                    .when(!open, |d| d.hover(move |s| s.bg(hover).text_color(ink)))
+                    .children(crate::widgets::press_light(9.))
+                    .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(words, window, cx))
+                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.rail_fly_to(view, window, cx);
+                    }))
+                    .child(Icon::default().path(icon).with_size(px(hand(18.))))
+            };
+            let track_bg = if theme.mode.is_dark() { theme.foreground.opacity(0.035) } else { theme.foreground.opacity(0.05) };
+            let pair = div()
+                .absolute()
+                .left(mid - px(pair_w) / 2.)
+                .top(at(1.) + (rail_entry() * 2. + rail_gap() - px(pair_h)) / 2.)
+                .rounded(px(11.))
+                .bg(track_bg)
+                .p(px(pad))
+                .child(v_flex().relative().gap(px(gap)).child(plate).child(segment(SideView::Notes, cx)).child(segment(SideView::Assets, cx)));
             rail = rail
                 .child(entry("rail-new".into(), plus, t("New Note (⌘N)").into(), false).top(at(0.)).on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
                     this.new_note(&NewNote, window, cx);
                 })))
-                .child(entry("rail-notes".into(), glyph("icons/folder.svg", notes_on), t("Notes").into(), notes_on).top(at(1.)).on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.rail_fly_to(SideView::Notes, window, cx);
-                })))
-                .child(entry("rail-assets".into(), glyph("icons/image.svg", assets_on), t("Assets").into(), assets_on).top(at(2.)).on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.rail_fly_to(SideView::Assets, window, cx);
-                })))
+                .child(pair)
+                .child(div().absolute().left(mid - px(12.)).bottom(px(104.)).w(px(24.)).h(px(1.)).bg(accent))
                 // The list rises beside the rail, its foot level with the mark's.
                 .child(entry("rail-vault".into(), mark, name.into(), listed).bottom(foot).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -3705,13 +3798,13 @@ impl Shell {
                         return;
                     }
                     let y = this.safe.top + this.room.height - foot;
-                    this.show_vaults_at(point(this.safe.left + RAIL_W + px(6.), y), Some(px(240.)), true, cx);
+                    this.show_vaults_at(point(this.safe.left + rail_w() + px(6.), y), Some(px(240.)), true, cx);
                 })));
         } else if let Some(dir) = self.container() {
             // As many vaults as the rail has room for above its foot, the
             // last place given to the whole list when they do not all fit.
             let room = self.room.height - top - px(150.);
-            let fit = ((f32::from(room) / f32::from(RAIL_ENTRY + RAIL_GAP)).floor() as usize).max(2) - 1;
+            let fit = ((f32::from(room) / f32::from(rail_entry() + rail_gap())).floor() as usize).max(2) - 1;
             let vaults = library::vault_list(Some(&dir));
             let more = vaults.len() > fit;
             let take = if more { fit - 1 } else { vaults.len() };
@@ -3735,10 +3828,10 @@ impl Shell {
                 i += 1.;
             }
             if more {
-                let y = at(i) + RAIL_ENTRY;
+                let y = at(i) + rail_entry();
                 rail = rail.child(entry("rail-vaults".into(), glyph("icons/ellipsis.svg", false), t("Vaults").into(), false).top(at(i)).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
-                    this.show_vaults_at(point(this.safe.left + RAIL_W + px(6.), this.safe.top + y), Some(px(240.)), true, cx);
+                    this.show_vaults_at(point(this.safe.left + rail_w() + px(6.), this.safe.top + y), Some(px(240.)), true, cx);
                 })));
                 i += 1.;
             }
@@ -3752,7 +3845,30 @@ impl Shell {
                 this.choose_container(window, cx);
             })));
         }
-        rail = rail.child(img("icon/icon-128.png").absolute().left(mid - px(16.)).bottom(px(60.)).size(px(32.))).child(
+        // The app's icon goes Home, as the sidebar's wordmark does.
+        let (plate, pressed) = (theme.foreground.opacity(0.07), theme.foreground.opacity(0.12));
+        let home = div()
+            .id("rail-home")
+            .absolute()
+            .left(mid - px(20.))
+            .bottom(px(56.))
+            .size(px(40.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(9.))
+            .cursor_pointer()
+            .hover(move |s| s.bg(plate))
+            .active(move |s| s.bg(pressed))
+            .children(crate::widgets::press_light(9.))
+            .managed_tooltip_at(gpui_component::Placement::Right, |window, cx| tip(t("Home (⌘⇧H)"), window, cx))
+            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press_taken = true))
+            .on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.home_toggle(window, cx);
+            }))
+            .child(img("icon/icon-128.png").size(px(32.)));
+        rail = rail.child(home).child(
             self.avatar(28., &theme)
                 .id("rail-avatar")
                 .absolute()
@@ -3833,9 +3949,10 @@ impl Shell {
                 .child(
                     div()
                         .id("rail-fly")
+                        .children(crate::glass::cover("fly"))
                         .absolute()
-                        .left(RAIL_W + px(4.) - px(12.) * (1. - shown))
-                        .top(FLY_TOP)
+                        .left(rail_w() + px(4.) - px(12.) * (1. - shown))
+                        .top(fly_top())
                         .bottom(FRAME * 2.)
                         .w(self.sidebar_w)
                         .rounded(px(12.))
@@ -4279,7 +4396,7 @@ impl Shell {
         let hand = crate::widgets::hand;
         let button = |id: &'static str, icon: &'static str, label: SharedString| {
             let hover = theme.foreground.opacity(0.07);
-            div()
+            let d = div()
                 .id(id)
                 .size(px(if in_hand { 34. } else { 22. }))
                 .flex_shrink_0()
@@ -4288,10 +4405,11 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
+                .text_color(theme.muted_foreground)
                 .hover(move |s| s.bg(hover))
                 .children(crate::widgets::press_light(5.))
-                .managed_tooltip(move |window, cx| tip(label.clone(), window, cx))
-                .child(Icon::default().path(icon).with_size(px(hand(14.))).text_color(theme.muted_foreground))
+                .managed_tooltip(move |window, cx| tip(label.clone(), window, cx));
+            crate::widgets::glass_button(d, id, icon, hand(14.), theme.muted_foreground, None, theme.mode.is_dark())
         };
         h_flex()
             .w_full()
@@ -4350,10 +4468,12 @@ impl Shell {
         let theme = if compact { cx.theme().clone() } else { self.frame_theme(cx) };
         // Beside the drawer the page is darkened and the button, the way
         // back, is not: it stands on a plate of the page's ground.
-        let glass = compact && crate::glass::on();
+        // On glass on an iPhone and an iPad whatever the window's width, as
+        // the system's own single buttons are.
+        let glass = crate::glass::on();
         let plate = (compact && k > 0. && !glass).then(|| theme.background.opacity(k));
-        let size = if compact { self.toggle_w() } else { STRIP_BTN + (RAIL_ENTRY - STRIP_BTN) * (1. - k) };
-        let icon_size = if compact { px(20.) } else { px(16.) + px(2.) * (1. - k) };
+        let size = if compact { self.toggle_w() } else { strip_btn() + (rail_entry() - strip_btn()) * (1. - k) };
+        let icon_size = if compact { px(20.) } else { px(crate::widgets::hand(16.) + crate::widgets::hand(2.) * (1. - k)) };
         let beside = k < 0.5 && !compact;
         let button = |id: &'static str, icon: &'static str, label: SharedString| {
             let hover = theme.foreground.opacity(0.07);
@@ -4368,13 +4488,17 @@ impl Shell {
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press_taken = true))
                 .when(!glass, |d| d.hover(move |s| s.bg(hover)))
-                .when(glass, |d| d.rounded_full().children(crate::glass::plate(if id == "strip-close" { "close" } else { "menu" }, 999.)))
+                .when(glass, |d| d.rounded_full().children(crate::glass::plate_as(match id {
+                    "strip-close" => "close",
+                    "strip-search" => "strip-search",
+                    _ => "menu",
+                }, 999., Some(theme.mode.is_dark()))))
                 .children(crate::widgets::press_light(999.))
                 .map(|d| if beside { d.managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(label.clone(), window, cx)) } else { d.managed_tooltip(move |window, cx| tip(label.clone(), window, cx)) })
                 .child(if glass { crate::glass::icon(icon, f32::from(icon_size), theme.foreground.opacity(0.86)) } else { Icon::default().path(icon).with_size(icon_size).text_color(theme.muted_foreground).into_any_element() })
         };
-        let row_y = px(1.) + FRAME / 2. + (TITLEBAR_H - STRIP_BTN) / 2.;
-        let rail_x = RAIL_W / 2. - RAIL_ENTRY / 2.;
+        let row_y = px(1.) + FRAME / 2. + (titlebar_h() - strip_btn()) / 2.;
+        let rail_x = rail_w() / 2. - rail_entry() / 2.;
         let strip_left = if cfg!(target_os = "macos") { TRAFFIC_W + px(2.) } else { px(10.) };
         // In a compact window the two go to the ends of the tabs' row as
         // the note's page comes: the sidebar's at its left, where the way
@@ -4389,10 +4513,12 @@ impl Shell {
         let hand_y = (HAND_TITLE_H - size) / 2.;
         let at = |i: f32| {
             if compact {
-                return (self.card_x + STRIP_END + size * i, hand_y);
+                return (self.card_x + strip_end() + size * i, hand_y);
             }
-            let (x, y) = (strip_left + STRIP_BTN * i, row_y);
-            let (rx, ry) = (rail_x, RAIL_TOP + (RAIL_ENTRY + RAIL_GAP) * i);
+            // Round plates of glass stand apart, as the system's do.
+            let pitch = strip_btn() + if glass { px(6.) } else { px(0.) };
+            let (x, y) = (strip_left + pitch * i, row_y);
+            let (rx, ry) = (rail_x, rail_top() + (rail_entry() + rail_gap()) * i);
             (rx + (x - rx) * k, ry + (y - ry) * k)
         };
         let ((sx, sy), (qx, qy)) = (at(0.), at(1.));
@@ -4407,7 +4533,7 @@ impl Shell {
             let close_at = self.close_at.clone();
             self.scrollers.fixed(close_at.clone());
             crate::glass::show("close", 1. - k);
-            let x = self.card_x + px(self.card_w) - STRIP_END - size;
+            let x = self.card_x + px(self.card_w) - strip_end() - size;
             button("strip-close", "icons/close.svg", t("Close Tab").into())
                 .absolute()
                 .left(x)
@@ -4825,11 +4951,11 @@ impl Shell {
         Some(div().absolute().left_0().right_0().bottom(self.foot()).h(px(KEYS_BAR_H + 2. * KEYS_BAR_GAP + 16.)).child(fade).child(div().absolute().left(px(KEYS_BAR_GAP + 2.)).right(px(KEYS_BAR_GAP + 2.)).bottom(px(KEYS_BAR_GAP)).child(bar)).into_any_element())
     }
 
-    /// The room a button at an end of the tabs' row has: `TOGGLE_W`, and
+    /// The room a button at an end of the tabs' row has: `toggle_w()`, and
     /// in a compact window a finger's, where the sidebar's button and the
     /// search's stand there.
     fn toggle_w(&self) -> Pixels {
-        if self.compact { px(44.) } else { TOGGLE_W }
+        if self.compact { px(44.) } else { toggle_w() }
     }
 
     /// The bar under the strip, after emaki's path line: at the left the
@@ -4861,7 +4987,7 @@ impl Shell {
             .id("path-chip")
             .max_w_full()
             .min_w_0()
-            .h(px(if self.compact { 32. } else { 22. }))
+            .h(px(if crate::widgets::in_hand() { 32. } else { 22. }))
             .px(px(8.))
             .gap(px(6.))
             .items_center()
@@ -4872,7 +4998,7 @@ impl Shell {
             .font_family(self.look.mono_family.clone())
             // Eleven points is small print on an iPhone, where the path
             // is the title row's middle.
-            .text_size(px(if self.compact { 14. } else { 11. }))
+            .text_size(px(if crate::widgets::in_hand() { 14. } else { 11. }))
             .managed_tooltip(|window, cx| tip(t(crate::sys::REVEAL_LABEL), window, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_mouse_down(MouseButton::Right, cx.listener({
@@ -4886,12 +5012,12 @@ impl Shell {
                 swallow_click(window, cx);
                 crate::sys::reveal(&target);
             }))
-            .child(Icon::default().path(icon).with_size(px(if self.compact { 14. } else { 12. })).text_color(theme.muted_foreground).flex_shrink_0())
+            .child(Icon::default().path(icon).with_size(px(if crate::widgets::in_hand() { 14. } else { 12. })).text_color(theme.muted_foreground).flex_shrink_0())
             .child(h_flex().min_w_0().child(div().min_w_0().truncate().text_color(theme.muted_foreground).child(parents)).child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).text_color(theme.foreground).child(name)));
         Some(
             h_flex()
                 .w_full()
-                .h(PATH_BAR_H)
+                .h(path_bar_h())
                 .flex_shrink_0()
                 // No ground and no line of its own: it stands on the
                 // page's tint, which begins under the tabs' row.
@@ -4901,7 +5027,7 @@ impl Shell {
                 .relative()
                 .child(chip)
                 // In a compact window More is at the title row's right end (`render_strip_ends`).
-                .when(self.shown.as_deref().is_some_and(vault::is_note) && !self.compact, |d| d.child(h_flex().absolute().right(STRIP_END + room).top_0().bottom_0().items_center().child(self.render_more(&theme, cx))))
+                .when(self.shown.as_deref().is_some_and(vault::is_note) && !self.compact, |d| d.child(h_flex().absolute().right(strip_end() + room).top_0().bottom_0().items_center().child(self.render_more(&theme, cx))))
                 // An asset: the system's app for it, where the note has its
                 // paper; a picture or a PDF has its frame's bar and menu.
                 .when(self.shown.as_deref().is_some_and(|p| !vault::is_note(p)) && !self.shown_framed() && cfg!(not(target_os = "ios")), |d| {
@@ -4958,7 +5084,7 @@ impl Shell {
     /// sidebar opens on a right click (`entry_menu`), Export… with the rest,
     /// opened at the button. It stands in the strip's column of buttons,
     /// square and placed as the terminal's over it (`toggle_button`,
-    /// `STRIP_END`), so the two line up; lit while its menu is open. A
+    /// `strip_end()`), so the two line up; lit while its menu is open. A
     /// compact window has no path row: its More is on the bar at the
     /// page's foot (`render_foot_bar`).
     fn render_more(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Stateful<Div> {
@@ -4966,11 +5092,11 @@ impl Shell {
         // Lit while its own menu is open: the one it drops, under it at
         // its right, not the same menu opened from the file's row or tab.
         let open = self.menus.open.as_ref().is_some_and(|m| m.what == "entry" && matches!(m.corner, Anchor::TopRight)) && self.pressed.is_some() && self.pressed == self.shown;
-        div()
+        let button = div()
             .id("path-more")
             .relative()
             .child(crate::widgets::anchor(&self.anchors, "path-more"))
-            .size(TOGGLE_W)
+            .size(toggle_w())
             .flex()
             .items_center()
             .justify_center()
@@ -5001,8 +5127,8 @@ impl Shell {
                         m.corner = Anchor::TopRight;
                     }
                 }
-            }))
-            .child(Icon::default().path("icons/file-dots.svg").with_size(px(15.)))
+            }));
+        crate::widgets::glass_button(button, "path-more", "icons/file-dots.svg", crate::widgets::hand(15.), if open { lit } else { theme.muted_foreground }, open.then(|| theme.foreground.opacity(0.08)), theme.mode.is_dark())
     }
 
     /// The ends of the tabs' row, after Emaki's panel buttons: at the
@@ -5056,10 +5182,10 @@ impl Shell {
         let wash = theme.muted;
         let label: SharedString = label.into();
         let accent = theme.primary;
-        h_flex()
+        let button = h_flex()
             .id(id)
             .relative()
-            .size(TOGGLE_W)
+            .size(toggle_w())
             .flex_shrink_0()
             .items_center()
             .justify_center()
@@ -5073,16 +5199,18 @@ impl Shell {
             .on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 click(this, window, cx);
-            }))
-            .child(Icon::default().path(icon).with_size(px(15.)))
-            .children((on || was).then(|| {
+            }));
+        // On glass, on is a wash of the accent under the icon, where the
+        // line under it would be under the glass.
+        crate::widgets::glass_button(button, id, icon, crate::widgets::hand(15.), if on { lit } else { theme.muted_foreground }, on.then(|| accent.opacity(0.22)), theme.mode.is_dark())
+            .when(!crate::glass::on(), |d| d.children((on || was).then(|| {
                 let (a, b) = (if was { 1. } else { 0. }, if on { 1. } else { 0. });
                 let w = 14.;
-                div().absolute().bottom(px(1.)).left(TOGGLE_W / 2.).h(px(2.)).rounded(px(1.)).bg(accent).with_animation(ElementId::Name(format!("{id}-mark-{serial}").into()), Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()), move |d, t| {
+                div().absolute().bottom(px(1.)).left(toggle_w() / 2.).h(px(2.)).rounded(px(1.)).bg(accent).with_animation(ElementId::Name(format!("{id}-mark-{serial}").into()), Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()), move |d, t| {
                     let now = w * (a + (b - a) * t);
                     d.w(px(now)).ml(px(-now / 2.))
                 })
-            }))
+            })))
             .into_any_element()
     }
 
@@ -5600,8 +5728,8 @@ impl Shell {
     /// compact window they are smaller, to stay on a line, and where a
     /// long language still takes two, each line is centered and they
     /// stand close.
-    pub(crate) fn page_words(&self, words: impl Into<SharedString>) -> Div {
-        let words = div().max_w_full().text_center().font(self.look.words()).child(words.into());
+    pub(crate) fn page_words(&self, words: impl Into<SharedString>, cx: &App) -> Div {
+        let words = div().max_w_full().text_center().child(self.look.styled(words, cx.theme().foreground));
         if self.compact { words.text_size(px(26.)).line_height(relative(1.3)) } else { words.text_size(px(34.)) }
     }
 
@@ -5612,11 +5740,10 @@ impl Shell {
     /// pill with its key at the right.
     fn render_no_note(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        // In a compact window each is at a finger's size.
-        let compact = self.compact;
+        // On an iPhone and an iPad each is at a finger's size.
         let choice = |id: &'static str, icon: &'static str, label: &str, keys: &str, theme: &gpui_component::Theme| {
             let pill = choice_pill(id, icon, label.to_string(), Press::Quiet, false, theme);
-            let pill = if compact { pill.min_w(px(280.)).h(px(44.)).px(px(18.)).gap(px(10.)).text_size(px(15.)) } else { pill.min_w(px(240.)).h(px(34.)).px(px(14.)).gap(px(8.)).text_size(px(13.)) };
+            let pill = if crate::widgets::in_hand() { pill.min_w(px(280.)).h(px(44.)).px(px(18.)).gap(px(10.)).text_size(px(15.)) } else { pill.min_w(px(240.)).h(px(34.)).px(px(14.)).gap(px(8.)).text_size(px(13.)) };
             // An iPhone has no keys to name.
             pill.child(div().flex_1()).when(!crate::sys::one_file(), |d| d.child(kbd_hint(keys, theme)))
         };
@@ -5626,7 +5753,7 @@ impl Shell {
             .justify_center()
             .pb(px(48.))
             .gap(px(26.))
-            .child(v_flex().max_w_full().px(px(24.)).items_center().gap(px(12.)).child(Self::home_figure(&self.home_fig, &theme, cx.entity_id())).child(self.page_words(greeting(&self.user_name))))
+            .child(v_flex().max_w_full().px(px(24.)).items_center().gap(px(12.)).child(Self::home_figure(&self.home_fig, &theme, cx.entity_id())).child(self.page_words(greeting(&self.user_name), cx)))
             .child(
                 v_flex()
                     .gap(px(8.))
@@ -5784,7 +5911,7 @@ impl Shell {
         // Where the words cannot change neither can the name; the two
         // draw alike, so a change of mode moves nothing.
         let title_el = if editor.read(cx).locked() {
-            div().font(title_font).text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).text_color(theme.foreground).child(title).into_any_element()
+            div().text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).child(self.look.styled_at(title, theme.foreground, FontWeight::BOLD)).into_any_element()
         } else {
             div()
                 .id("note-title")
@@ -6400,12 +6527,12 @@ impl Render for Shell {
         // The sidebar's room in the row, and the lights' place: in gpui's
         // row on the sidebar's title row, a column at the rail's head.
         let side_w = (self.sidebar_width() * t_side).round();
-        crate::sys::fold_lights(window, t_side, f32::from(RAIL_W / 2.));
+        crate::sys::fold_lights(window, t_side, f32::from(rail_w() / 2.));
         let side_shown = ((t_side - 0.375) / 0.625).clamp(0., 1.);
         // The tabs, their widths set for this draw; a frame more while
         // any of them moves.
         let items: Vec<TabItem> = self.tabs.iter().map(|t| TabItem { path: t.path.clone(), title: Self::tab_title(&t.path) }).collect();
-        let card_x = if compact { side_w } else { side_w.max(RAIL_W) };
+        let card_x = if compact { side_w } else { side_w.max(rail_w()) };
         self.card_x = card_x;
         // A compact window's card is the window's width whatever the
         // sidebar's page covers of it: it slides, and is never squeezed.
@@ -6424,7 +6551,7 @@ impl Render for Shell {
         let margin = self.sheet_margin();
         let ease = |t: f32| margin - (margin - PANE_GAP.min(margin)) * t;
         self.page_pad = (if note { ease(self.source_t()) } else { margin }, if self.terminal.is_some() { ease(self.term_t()) } else { margin });
-        let strip_inner = self.card_w - f32::from(STRIP_END * 2. + crate::csd::room(window, cx).1 + (self.toggle_w() + STRIP_END_GAP) * 2.);
+        let strip_inner = self.card_w - f32::from(strip_end() * 2. + crate::csd::room(window, cx).1 + (self.toggle_w() + strip_end_gap()) * 2.);
         self.tabs_row.sync(strip_inner - crate::tabs::STRIP_GAP * 2., &items, self.shown.as_deref(), window, cx);
         if self.tabs_row.moving() {
             window.request_animation_frame();
@@ -6465,7 +6592,7 @@ impl Render for Shell {
             .h_full()
             .text_color(theme.foreground)
             .overflow_hidden()
-            .child(Self::drag_region(h_flex().h(if compact { HAND_TITLE_H + reach_top } else { TITLEBAR_H - FRAME }).pt(reach_top).flex_shrink_0().pl(STRIP_END).pr(STRIP_END + crate::csd::room(window, cx).1).items_center().gap(STRIP_END_GAP).when(!compact, |d| d.rounded_t(CARD_R)).bg(theme.background), cx).child(modes).child(center).child(widths))
+            .child(Self::drag_region(h_flex().h(if compact { HAND_TITLE_H + reach_top } else { titlebar_h() - FRAME }).pt(reach_top).flex_shrink_0().pl(strip_end()).pr(strip_end() + crate::csd::room(window, cx).1).items_center().gap(strip_end_gap()).when(!compact, |d| d.rounded_t(CARD_R)).bg(theme.background), cx).child(modes).child(center).child(widths))
             .child(
                 v_flex()
                     .flex_1()
@@ -6555,7 +6682,7 @@ impl Render for Shell {
         let page = if compact {
             div().relative().w(self.room.width).flex_shrink_0().h_full().on_back_gesture(cx.listener(Self::side_pull_begins)).child(card).children(foot_bar).children(keys_bar).children(find_off).children(safari_find).children(dim)
         } else {
-            div().flex_1().min_w_0().h_full().pt(FRAME).pb(FRAME).pr(FRAME).pl((RAIL_W - side_w).max(px(0.))).child(card)
+            div().flex_1().min_w_0().h_full().pt(FRAME).pb(FRAME).pr(FRAME).pl((rail_w() - side_w).max(px(0.))).child(card)
         };
         let safe = self.safe;
         crate::editor::stamp("shell render ends");
@@ -6764,7 +6891,7 @@ impl Render for Shell {
             .when(!compact, |d| d.child(self.render_side_grip(card_x, cx)))
             .children(fly)
             .child(strip)
-            .children(crate::csd::chrome(window, px(1.) + FRAME / 2. + TITLEBAR_H / 2. - px(12.), |window, _| window.remove_window(), cx))
+            .children(crate::csd::chrome(window, px(1.) + FRAME / 2. + titlebar_h() / 2. - px(12.), |window, _| window.remove_window(), cx))
             .children(sheet)
             .children(self.folder_look.as_ref().map(|(p, _)| p.clone()))
             .children(search)

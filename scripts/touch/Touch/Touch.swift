@@ -52,6 +52,9 @@ final class Touch: XCTestCase {
                 print("touch menu \(items)")
             case "pick":
                 app.menuItems[rest].firstMatch.tap()
+            case "turn":
+                // the device turned: left, right or upright; it stays so after
+                XCUIDevice.shared.orientation = rest == "left" ? .landscapeLeft : rest == "right" ? .landscapeRight : .portrait
             default: print("touch unknown \(verb)")
             }
         }

@@ -690,7 +690,7 @@ fn read(text: &str) -> Analysis {
                     a.spans.push(Span { range: at..r.start, kind: SpanKind::Quiet, open: at..r.start, close: r.start..r.start });
                 }
                 // `==words==`, which the parser does not know.
-                for h in onyx_core::pdf::highlights(&text[r.clone()]) {
+                for h in onyx_core::marks::highlights(&text[r.clone()]) {
                     let (from, to) = (r.start + h.start, r.start + h.end);
                     a.spans.push(Span { range: from..to, kind: SpanKind::Highlight, open: from..from + 2, close: to - 2..to });
                 }

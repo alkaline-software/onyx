@@ -7,6 +7,11 @@ mod card;
 mod csd;
 mod editor;
 mod embed;
+#[cfg(not(target_os = "ios"))]
+mod export;
+// No Export on an iPhone or an iPad yet: the sheet with nothing in it.
+#[cfg(target_os = "ios")]
+#[path = "export_none.rs"]
 mod export;
 mod file_undo;
 #[allow(dead_code)]
@@ -378,6 +383,7 @@ fn install_menu_bar(cx: &mut App) {
                 let _ = cx.update(|cx| match pick {
                     sys::ItemPick::Note => note.update(cx, |n, cx| n.toggle(true, cx)),
                     sys::ItemPick::Menu => note.update(cx, |n, cx| n.close(cx)),
+                    sys::ItemPick::Away => note.update(cx, |n, cx| n.pressed_away(cx)),
                     sys::ItemPick::Line(key) => match key.as_str() {
                         "open" => show_in_main(None, None, cx),
                         "settings" => settings_from_menu(false, cx),

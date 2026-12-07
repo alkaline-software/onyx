@@ -18,7 +18,6 @@
 //!   error, so it cannot take notes with changes down with it.
 
 use std::collections::{HashMap, HashSet};
-use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 
@@ -35,6 +34,7 @@ use crate::config::PdfConfig;
 use crate::html::{self, Across, Rgb, Style};
 use crate::rhythm;
 use crate::attach;
+pub use crate::marks::{asked, asked_width, highlights};
 
 const TEMPLATE: &str = include_str!("pdf/template.typ");
 const THEME: &[u8] = include_bytes!("pdf/onyx.tmTheme");
@@ -57,22 +57,6 @@ pub fn paper_of_locale(locale: &str) -> &'static str {
     if letter { "letter" } else { "a4" }
 }
 
-/// The ranges of a run of text that are `==highlighted==`, marks and
-/// all, as the editor reads them: the parser does not know them.
-pub fn highlights(s: &str) -> Vec<Range<usize>> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(open) = s[from..].find("==").map(|i| i + from) {
-        let after = open + 2;
-        let Some(close) = s[after..].find("==").map(|i| i + after) else { break };
-        if close > after && !s[after..close].starts_with(' ') && !s[after..close].ends_with(' ') {
-            out.push(open..close + 2);
-        }
-        from = close + 2;
-    }
-    out
-}
-
 /// The note to set. The text is what the editor holds, changes and all.
 pub struct Note<'a> {
     pub text: &'a str,
@@ -92,17 +76,24 @@ pub struct Look {
     pub link: String,
 }
 
-static CARRIED: OnceLock<&'static [&'static [u8]]> = OnceLock::new();
+static CARRIED: Mutex<Option<Arc<Vec<Font>>>> = Mutex::new(None);
+static FACES: Mutex<Vec<&'static [u8]>> = Mutex::new(Vec::new());
 
-/// The faces the app carries. Called once at start; they are read when
-/// the first note is set.
-pub fn carry(faces: &'static [&'static [u8]]) {
-    let _ = CARRIED.set(faces);
+/// Faces the app carries, or has fetched since (`faces.rs`). Called at
+/// start and again for each face fetched; they are read when the next
+/// note is set.
+pub fn carry(faces: &[&'static [u8]]) {
+    FACES.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(faces);
+    *CARRIED.lock().unwrap_or_else(|e| e.into_inner()) = None;
 }
 
-fn carried() -> &'static [Font] {
-    static FONTS: OnceLock<Vec<Font>> = OnceLock::new();
-    FONTS.get_or_init(|| CARRIED.get().copied().unwrap_or(&[]).iter().copied().chain([MATH_FACE]).flat_map(|b| Font::iter(Bytes::new(b))).collect())
+fn carried() -> Arc<Vec<Font>> {
+    let mut held = CARRIED.lock().unwrap_or_else(|e| e.into_inner());
+    held.get_or_insert_with(|| {
+        let faces = FACES.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        Arc::new(faces.into_iter().chain([MATH_FACE]).flat_map(|b| Font::iter(Bytes::new(b))).collect())
+    })
+    .clone()
 }
 
 /// The machine's fonts. Listing them takes a moment and most notes never
@@ -139,7 +130,7 @@ fn machine_faces(family: &str) -> Vec<Font> {
 /// name as well as its words, since a name often carries an emoji.
 fn gather(texts: &[&str], look: &Look) -> (Vec<Font>, Vec<String>) {
     let same = |f: &Font, family: &str| f.info().family.eq_ignore_ascii_case(family);
-    let mut fonts = carried().to_vec();
+    let mut fonts = carried().as_ref().clone();
     for family in look.words.iter().chain(&look.code) {
         if !fonts.iter().any(|f| same(f, family)) {
             fonts.extend(machine_faces(family));
@@ -292,24 +283,6 @@ fn tighten(typ: &str) -> String {
 pub fn find_picture(src: &str, note: &Note) -> Option<PathBuf> {
     let found = crate::vault::find_file(note.vault, note.path, src)?;
     crate::vault::is_picture(&found).then_some(found)
-}
-
-/// The width a picture's words ask for, as Obsidian writes it: `alt|300`,
-/// or `300` alone.
-pub fn asked_width(words: &str) -> Option<u32> {
-    let last = words.rsplit('|').next()?.trim();
-    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit())).then(|| last.parse().ok()).flatten().filter(|w| *w > 0)
-}
-
-/// The width a picture's words ask for, a share of the words' width
-/// among them: `alt|300`, or `alt|100%` for one written from HTML's
-/// `width="100%"`.
-pub fn asked(words: &str) -> Option<html::Width> {
-    let last = words.rsplit('|').next()?.trim();
-    match last.strip_suffix('%') {
-        Some(n) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => n.parse().ok().filter(|n| *n > 0).map(|n: u32| html::Width::Share(n.min(100))),
-        _ => asked_width(words).map(html::Width::Px),
-    }
 }
 
 /// An address a PDF's reader can follow: one with a scheme.
@@ -1167,7 +1140,7 @@ impl MathSetter {
     fn make(&mut self, src: &str, block: bool) -> Option<Formula> {
         let typ = mitex::convert_math(src, None).ok()?;
         let place = self.place.get_or_insert_with(|| {
-            let fonts = carried().to_vec();
+            let fonts = carried().as_ref().clone();
             let sources = SCOPE.iter().filter_map(|(path, text)| file_id(path).map(|id| (id, Source::new(id, text.to_string())))).collect();
             let main = file_id("/main.typ").expect("a main file");
             Place { book: LazyHash::new(FontBook::from_fonts(&fonts)), fonts, main: Source::new(main, String::new()), sources, files: HashMap::new() }

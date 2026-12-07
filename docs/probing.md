@@ -93,7 +93,7 @@ The system's glass is not gpui's to draw, so `shoot` does not show it: `simctl i
 
 ### A finger through UIKit
 
-`ONYX_GO`'s touches go into gpui and skip UIKit, so they cannot check what UIKit does with a finger: the glass under it, the system's edit menu and loupe, the keyboard's own keys. `scripts/touch.R` starts the app installed in a simulator from a UI test (`scripts/touch/`, an XcodeGen project built once) and gives it XCTest's touches, which go the whole way a finger does:
+`touch.R`'s `turn left`, `turn right` and `turn upright` turn the device, which stays so for the launches after. `ONYX_GO`'s touches go into gpui and skip UIKit, so they cannot check what UIKit does with a finger: the glass under it, the system's edit menu and loupe, the keyboard's own keys. `scripts/touch.R` starts the app installed in a simulator from a UI test (`scripts/touch/`, an XcodeGen project built once) and gives it XCTest's touches, which go the whole way a finger does:
 
 ```
 Rscript scripts/touch.R "iPhone 17 Pro" 'wait 2500;double 129,319;wait 800;shot /tmp/a.png;menu;pick Copy' ONYX_HOME=<scratch>/home ONYX_VAULT=<scratch>/vault ONYX_TRACE=<scratch>/trace.log

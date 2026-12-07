@@ -65,6 +65,8 @@ thread_local! {
     static KEYS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     /// Each picture drawn once, by where its bytes are.
     static IMAGES: RefCell<HashMap<usize, Retained<NSImage>>> = RefCell::new(HashMap::new());
+    /// The watch on presses in other apps, there while the note is open.
+    static AWAY: RefCell<Option<Retained<AnyObject>>> = const { RefCell::new(None) };
 }
 
 fn send(pick: ItemPick) {
@@ -223,9 +225,26 @@ pub fn set_shown(shown: bool) {
     });
 }
 
-/// The badge filled while the note is open, outlined while it is not.
+/// The badge filled while the note is open, outlined while it is not;
+/// and while it is open a watch on presses in other apps (`ItemPick::Away`),
+/// so a press anywhere else on the menu bar puts it away as a press in
+/// another window does. A click on the bar opens another app's menu
+/// without taking the keyboard from the note, which stayed open under it.
+/// A press in Onyx's own windows is not another app's, and the item's own
+/// click toggles the note as ever.
 pub fn set_open(open: bool) {
     OPEN_NOW.with(|o| *o.borrow_mut() = open);
+    AWAY.with(|a| {
+        let mut a = a.borrow_mut();
+        if open && a.is_none() {
+            let block = block2::RcBlock::new(|_: std::ptr::NonNull<objc2_app_kit::NSEvent>| send(ItemPick::Away));
+            *a = objc2_app_kit::NSEvent::addGlobalMonitorForEventsMatchingMask_handler(NSEventMask::LeftMouseDown | NSEventMask::RightMouseDown | NSEventMask::OtherMouseDown, &block);
+        } else if !open {
+            if let Some(monitor) = a.take() {
+                unsafe { objc2_app_kit::NSEvent::removeMonitor(&monitor) };
+            }
+        }
+    });
     let Some(mtm) = MainThreadMarker::new() else { return };
     ITEM.with(|i| {
         if let Some(button) = i.borrow().as_ref().and_then(|s| s.button(mtm)) {

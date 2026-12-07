@@ -7,7 +7,8 @@
 #   Rscript scripts/touch.R <sim> <steps> [ONYX_VAR=value ...]
 # Steps are split by ";": tap x,y | double x,y | hold x,y[,ms] |
 # drag x,y,tx,ty[,held ms] | holddrag x,y,tx,ty[,held ms] | wait ms |
-# type words | shot <file.png> | menu | pick <item>. Points from the
+# type words | shot <file.png> | menu | pick <item> | turn left|right|upright
+# (the device turned, and left so). Points from the
 # screen's top left. The app must be installed (scripts/ios-app.sh).
 a <- commandArgs(TRUE)
 if (length(a) < 2) stop("usage: touch.R <sim> <steps> [ONYX_VAR=value ...]")
@@ -32,7 +33,8 @@ if (fresh) {
 }
 file <- file.path(work, "steps.txt")
 writeLines(steps, file)
-env <- c(paste0("TEST_RUNNER_TOUCH_STEPS=", file), paste0("TEST_RUNNER_TOUCH_", vars))
+# With no variables given, paste0 would still make a bare name, which env runs.
+env <- c(paste0("TEST_RUNNER_TOUCH_STEPS=", file), if (length(vars)) paste0("TEST_RUNNER_TOUCH_", vars))
 out <- system2("env", c(shQuote(env), "xcodebuild", "test-without-building", "-project", shQuote(file.path(repo, "scripts", "touch", "Touch.xcodeproj")), "-scheme", "Touch", "-destination", shQuote(dest), "-derivedDataPath", shQuote(built)), stdout = TRUE, stderr = TRUE)
 said <- grep("^touch |error|failed|passed", out, value = TRUE)
 cat(said, sep = "\n")

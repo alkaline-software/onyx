@@ -1918,7 +1918,7 @@ fn picture_width(written: &str, analysis: &Analysis, span: &markdown::Span, text
     }
     let inner = span.inner();
     let words = text.get(inner.start.checked_sub(start)?..inner.end.checked_sub(start)?)?;
-    onyx_core::pdf::asked(words)
+    onyx_core::marks::asked(words)
 }
 
 /// How wide a picture of `natural` size stands when no width is asked:
@@ -1953,8 +1953,12 @@ fn blank_room(analysis: &Analysis, line: usize, caret: Option<usize>) -> bool {
     while blank(last + 1) {
         last += 1;
     }
+    // A blank line alone is the room while the caret is off it, and a
+    // whole line while the caret stands on it: there is no other line to
+    // take the room, and the caret's line short, its caret stood into the
+    // line over it and the line grew at the first word typed.
     if first == last {
-        return true;
+        return caret != Some(line);
     }
     line == if caret == Some(last) { first } else { last }
 }
@@ -2041,7 +2045,8 @@ mod tests {
         assert_eq!(room(Some(2)), vec![3, 5]);
         // The caret on the run's last: the room is its first.
         assert_eq!(room(Some(3)), vec![1, 5]);
-        assert_eq!(room(Some(5)), vec![3, 5]);
+        // The caret on a blank line alone: it is a whole line.
+        assert_eq!(room(Some(5)), vec![3]);
     }
 
     #[test]

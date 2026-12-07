@@ -20,7 +20,7 @@ Onyx is held to the bar of the work that wins Awwwards, the Webbys and the FWA (
 - **A press moves nothing.** A press changes what is in its own place and nothing else: no row, card, sheet, pill or the page grows, shrinks or moves by a pixel, in any direction. What it has to say goes in room that is there in every state (the button's own words, a line under the row in every state, a mark before the control, a tooltip, a notice over the page), and a control whose words change is one width in every language, measured with the text system (`docs/design.md`, Rules).
 - **No sharp corners.** A rounded box is round at every corner whatever is drawn in it and however it is scrolled. gpui clips to the rectangle, never the rounded corner: what is drawn at a corner rounds its own corners there, by the box's radius less its inset, and where it cannot (a page scrolled in a frame, a picture past its room) the box lays `widgets::round_corners` last (`docs/design.md`, Rules).
 - **A pass of optimization follows every round of changes** (`docs/optimize.md`, its log first): from the commit the log's last entry names, what is new is looked at for work done for nothing (a disk read or a copy in a frame, a clock that runs while nothing moves or no one sees, a picture decoded whole or kept), measured before and after, and logged. Nothing a person sees or can do is traded for it.
-- **What a person sees is looked at on an iPhone and an iPad too** (`docs/probing.md`, An iPhone and an iPad): a compact window is one column, a finger has no pointer to hover with and no button to hold, the keyboard takes the window's foot, and the system keeps its edges (`docs/window.md`, A compact window). A thing reached only under the pointer or by a drag is not reached there. A measure of the sidebar's or a menu's goes through `widgets::hand`, and a row's height through `tree_row_h`, which make them a hand's size in a compact window. There the note's page is the whole screen: what covers the room (a scrim, a page over the window) carries its ground past it with `widgets::reaches`.
+- **What a person sees is looked at on an iPhone and an iPad too** (`docs/probing.md`, An iPhone and an iPad): a compact window is one column, a finger has no pointer to hover with and no button to hold, the keyboard takes the window's foot, and the system keeps its edges (`docs/window.md`, A compact window). A thing reached only under the pointer or by a drag is not reached there. A measure of the sidebar's, a menu's, the strip's or a sheet's goes through `widgets::hand`, and a row's height through `tree_row_h`, which make them a hand's size on an iPhone and an iPad, at any width; what is laid out differently in a compact window asks `widgets::compact`. There the note's page is the whole screen: what covers the room (a scrim, a page over the window) carries its ground past it with `widgets::reaches`.
 - **Look before saying it is done:** in both appearances, in a long language, in a narrow window, and in every state the thing can be in, the empty one first (no container, no vault, no notes, nothing chosen): a control built for its usual state shows its empty one only when someone meets it; at each state a press leads to beside the state before it (`scripts/press-diff.R`); and at every rounded box's corners enlarged (`scripts/corners.R`, `docs/probing.md`).
 
 ## Rules that hold everywhere
@@ -37,6 +37,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - **A motion that repeats runs on the window's clock** (`ambient::phase`), never `Animation::repeat`.
 - **A scroll gesture, its momentum included, moves only the scroller it began in**, never what the pointer is carried onto. Every scroller that goes up and down names itself to the router as it is drawn (`Scrollers::name`); anything else that takes the wheel (the terminal, the source pane's editor) names where it is and what moves it (`name_own`); a gesture begun over nothing that scrolls moves none. A new one is checked with `flick=` from it onto its neighbor and back (`docs/probing.md`). Every scroller has the toolkit's bar: it stays a second after the last movement, then fades over half a second (`vendor/gpui-component`, `scrollbar.rs`).
 - **A button is `choice_pill`**, a pill with an icon before its word. The toolkit's `Button` is only for an icon alone.
+- **Words outside a note set in the note's faces go through `Look::styled`**, which cuts them into English and CJK runs as the editor does (`fonts::split_cjk`): a CJK face named only as a fallback is looked up among the system's faces, never the app's, so it is never found. (`docs/design.md`)
 - **Every word the window shows goes through `i18n::t`** and is in `locales/words.json` in every language; `cargo test -p onyx-app` fails otherwise.
 - **A picture of the vault's is never handed to gpui as a path or as bytes** (the app's own icons and the person's picture, few and small, may be): gpui keeps every picture it decodes, and its copy on the GPU, until the app quits, and every frame of a GIF. One drawn from a file goes through the cache of the view that shows it (`pictures::through`), one Onyx decodes is an `ImageSource::Render`, and whatever showed it lets it go when it goes. (`docs/optimize.md`)
 - **A key is drawn on caps** through `key_text`, `kbd_hint` or `tip`, named as the Mac has it and bound as `secondary-<key>` through `sys::key`, never `KeyBinding::new`, which panics on `secondary-` (`docs/platform.md`).
@@ -45,7 +46,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - **Nothing on the window's thread reads a file that is not on the device** (`vault::at_hand`): a file in iCloud may be here by its name alone, and its first read waits for the network, a second and more on an iPhone. What is not at hand is asked for (`sys::bring`) and waited for off the thread. (`docs/platform.md`, On a device)
 - **What a finger presses lays `widgets::press_light` first in itself**: gpui draws no hover after a touch and acts on a tap only at the lift, so without it a press says nothing until the finger has left; and the window takes a press that rolled, or that landed while a scroll still coasted, only where the light was laid. (`docs/platform.md`)
 - **Nothing is reached by a pointer's hover alone.** On an iPhone and an iPad a tap brings a hover and the lift takes it away: what a hover shows on a Mac shows there by what is selected (a file's bar), and what scrolls inside a note scrolls there only once it is selected. A press never gives the keyboard to a note's words unless it was in them. (`docs/platform.md`)
-- **What floats over the page on an iPhone and an iPad stands on the system's glass** (`glass.rs`): a plate holds icons, never words gpui sets (a field's words are the system's own, `glass::field`), its icons are named with `glass::icon` so the system draws them over the glass, and what gpui draws over a plate says so with `glass::cover`, or the plate shows through it. (`docs/platform.md`)
+- **What floats over the page on an iPhone and an iPad stands on the system's glass** (`glass.rs`): a plate holds icons, never words gpui sets (a field's words are the system's own, `glass::field`), its icons are named with `glass::icon` so the system draws them over the glass, and what gpui draws over a plate says so with `glass::cover`, or the plate shows through it. A button of an icon alone that stays where it is (the strip's, the tabs' row's ends, a card's head tools, the gear) is a plate of its own there, dark or light as its ground (`widgets::glass_button`); one on a row that scrolls stays gpui's, since the system's glass is not clipped by gpui's scroll. (`docs/platform.md`)
 - **The window is measured by its room, never `viewport_size()`** (`Shell::room`, the window less what the system keeps of it, `Shell::safe`): on an iPhone the status bar, the home indicator and the keyboard are part of the window. (`docs/window.md`)
 - **One copy of gpui.** The pin is in `Cargo.lock`. Changes to the toolkit go in `vendor/gpui-component/`, and to gpui's backend for an iPhone and an iPad in `vendor/gpui_ios/`, a copy of that same pin's (moved with it), each marked `(Studio addition.)` and listed in its `UPSTREAM.md`. Build from the root, never inside `vendor/`.
 
@@ -70,6 +71,8 @@ crates/onyx-core/          everything without a window
   src/vault.rs               the folder of notes: the tree, new, rename, trash, wikilinks, the watcher
   src/watch.rs               the watcher on an iPhone and an iPad: a descriptor a folder, never one a file
   src/config.rs              the settings file
+  src/faces.rs               a face fetched when asked: its pack checked and unpacked; packs.rs, written by scripts/font-packs.R, holds each pack's sum
+  src/marks.rs               what the editor reads that the parser does not (==highlights==, a picture's width)
   src/paths.rs               ~/.onyx, overridden by ONYX_HOME; atomic writes
   src/update.rs              the newest release and its installer
   src/link_card.rs           a web link's card: the page's head read, its pictures kept in the cache
@@ -94,7 +97,7 @@ crates/onyx-app/           the window
   src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab, a rename that follows its links
   src/shell/places.rs        before a vault is shown: the page and the card of vaults
   src/tabs.rs                the tabs' drawing and motion, for either window (TabHost): a folder's on one pill, the plate, the widths
-  src/export.rs              Export: the sheet, its formats, its preview, the file; printing
+  src/export.rs              Export: the sheet, its formats, its preview, the file; printing (export_none.rs on an iPhone and an iPad)
   src/media.rs               a video or a sound in the preview, played by the system's web view
   src/viewer.rs              a note's picture over the window, grown from where it stands
   src/embed.rs               a file a note embeds, in a frame: a PDF's pages, a note, a document; the bar every embedded file has, a picture's too; zoom, selection, sidebar
@@ -123,7 +126,7 @@ crates/onyx-app/           the window
   src/glass.rs               Liquid Glass on an iPhone and an iPad: the plates a frame names, their icons and fields, what covers them
   src/ambient.rs             the window's clock
   src/look.rs                appearance, accents, code's inks
-  src/fonts.rs               the faces carried, and which each place uses
+  src/fonts.rs               the faces carried and fetched, and which each place uses
   src/assets.rs              the icons and pictures built in
   src/file_icons.rs          Catppuccin's file icons for the tree
   src/i18n.rs                the window's words in eight languages
@@ -134,7 +137,7 @@ crates/onyx-app/           the window
   macos/ windows/ linux/     what each system's package needs
   ios/                       an iPhone's and an iPad's bundle: Info.plist, the entitlements, the privacy manifest, the asset catalog (the icon, the launch color); store/: the App Store page's words in each language and the sample vault its pictures are taken on
 vendor/                    the toolkit, gpui's backend for an iPhone and an iPad (gpui_ios), the blocks crate and the terminal's screen model (vt100), each with an UPSTREAM.md
-scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the icon, the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), the release, the App Store's page (store-shots.R, store-ios.R)
+scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the icon, the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
 docs/                      how each part works and its traps; release.md; probing.md
 ```
 

@@ -7,6 +7,10 @@
 # makes one when there is none; nothing goes to review without --submit.
 #
 #   Rscript scripts/store-ios.R [--no-pictures] [--submit]
+#   Rscript scripts/store-ios.R --withdraw
+#
+# --withdraw takes the version out of review, as Remove from Review on the
+# store's page does, so another build can be chosen; it writes nothing else.
 #
 # The key is release-ios.sh's: ASC_KEY_ID, ASC_ISSUER_ID and the file in
 # ~/.appstoreconnect/private_keys/ (docs/release.md, One-time setup). A
@@ -63,6 +67,14 @@ words <- function(locale, name) {
 }
 
 app <- api("GET", paste0("/v1/apps?filter[bundleId]=", bundle))$data[[1]]
+
+if ("--withdraw" %in% flags) {
+  waiting <- api("GET", sprintf("/v1/reviewSubmissions?filter[app]=%s&filter[platform]=IOS&filter[state]=WAITING_FOR_REVIEW,IN_REVIEW,UNRESOLVED_ISSUES", app$id))$data
+  if (!length(waiting)) stop("store-ios: nothing of Onyx's is in review", call. = FALSE)
+  for (w in waiting) api("PATCH", paste0("/v1/reviewSubmissions/", w$id), list(type = "reviewSubmissions", id = w$id, attributes = list(canceled = TRUE)))
+  cat("taken out of review:", length(waiting), "\n")
+  quit(save = "no")
+}
 locales <- basename(Filter(\(d) file.exists(file.path(d, "description.txt")), list.dirs(store, recursive = FALSE)))
 
 # The version being prepared, made when the last one is already out.

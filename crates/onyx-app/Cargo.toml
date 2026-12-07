@@ -45,6 +45,9 @@ futures = "0.3"
 pulldown-cmark = { version = "0.13", default-features = false }
 # A caret steps by grapheme, not by byte or by char.
 unicode-segmentation = "1"
+# A fetched face's file read in place (`fonts::add_fetched`), the version
+# gpui already builds.
+memmap2 = "0.9"
 # The hour, for the vault page's greeting.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 # The account's name, for the greeting.

@@ -78,6 +78,23 @@ pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Int
         .map(|d| if off { d.opacity(0.4) } else { d.cursor_pointer().hover(move |s| s.bg(hover)) })
 }
 
+/// A button of an icon alone, `d` as its caller made it with no icon in
+/// it. On an iPhone and an iPad it stands on the system's glass, as the
+/// system's own single buttons do: round, its plate named `key` (one
+/// button, one key), its icon in `ink` the system's to draw over it, and
+/// while it is on (`on`) a wash of that color under the icon. Its glass
+/// is dark or light as the ground it stands on (`dark`): the sidebar's
+/// frame is dark in either appearance, and its icons, light, were lost
+/// on light glass. Elsewhere the icon is gpui's, in the ink the caller's
+/// hover gives it.
+pub fn glass_button(d: Stateful<Div>, key: &'static str, icon: &'static str, size: f32, ink: Hsla, on: Option<Hsla>, dark: bool) -> Stateful<Div> {
+    if crate::glass::on() {
+        d.relative().rounded_full().children(crate::glass::plate_as(key, 999., Some(dark))).children(on.and_then(|c| crate::glass::wash(c, 999.))).child(crate::glass::icon(icon, size, ink))
+    } else {
+        d.child(Icon::default().path(icon).with_size(px(size)))
+    }
+}
+
 /// `choice_pill` in the size a strip or a foot line takes.
 pub fn small_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Into<SharedString>, kind: Press, off: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
     // In a compact window it is a finger's: 36 high, its words 15.
@@ -255,26 +272,38 @@ pub fn kbd_hint(text: &str, theme: &gpui_component::Theme) -> Div {
 
 /// One key on its cap by its name: `key_text` reads a name as a key only
 /// after a sign.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 pub fn kbd_key(key: &str, theme: &gpui_component::Theme) -> Div {
     div().flex_shrink_0().text_color(theme.muted_foreground).child(key_cap(key))
 }
 
 thread_local! {
-    /// Whether the main window is compact (`Shell::compact`), said as
-    /// each of its frames is built.
+    /// Whether the main window is drawn for a finger, and whether it is
+    /// compact (`Shell::compact`), said as each of its frames is built.
     static HAND: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static COMPACT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-/// The main window says whether it is compact, which on an iPhone it is:
-/// held in a hand and pressed with a finger.
-pub fn set_in_hand(on: bool) {
-    HAND.with(|h| h.set(on));
+/// The main window says whether it is compact. On an iPhone and an iPad
+/// it is drawn for a finger whatever its width: an iPad's window as wide
+/// as a Mac's is pressed with the same finger, and at a Mac's sizes its
+/// words were small and its rows a pointer's.
+pub fn set_in_hand(compact: bool) {
+    HAND.with(|h| h.set(compact || cfg!(target_os = "ios")));
+    COMPACT.with(|c| c.set(compact));
 }
 
-/// Whether what is drawn now is drawn for a hand (`set_in_hand`). The
-/// menu bar note's and the settings' own windows never are.
+/// Whether what is drawn now is drawn for a finger (`set_in_hand`): its
+/// measures, rows and words a hand's (`hand`). The menu bar note's and
+/// the settings' own windows never are.
 pub fn in_hand() -> bool {
     HAND.with(std::cell::Cell::get)
+}
+
+/// Whether the main window is compact (`docs/window.md`, A compact
+/// window): its layout, not its sizes, which `in_hand` says.
+pub fn compact() -> bool {
+    COMPACT.with(std::cell::Cell::get)
 }
 
 /// Whether what a note embeds (a picture, a file's frame, a card) and its
@@ -282,7 +311,7 @@ pub fn in_hand() -> bool {
 /// on an iPhone, and an iPad's compact window, where a width is not a
 /// finger's to set and a narrower one only wastes the little room.
 pub fn full_width() -> bool {
-    cfg!(target_os = "ios") && in_hand()
+    cfg!(target_os = "ios") && compact()
 }
 
 /// A measure made for a pointer as a hand wants it: the same on a Mac,

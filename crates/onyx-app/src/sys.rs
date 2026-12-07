@@ -1864,6 +1864,7 @@ pub fn print_pdf(window: &gpui::Window, bytes: &[u8], title: &str, page: (f32, f
 
 /// Elsewhere the PDF opens in the system's viewer, which prints it.
 #[cfg(not(target_os = "macos"))]
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 pub fn print_pdf(_window: &gpui::Window, bytes: &[u8], title: &str, _page: (f32, f32)) -> bool {
     let file = std::env::temp_dir().join(format!("{}.pdf", title.replace(['/', '\\'], "-")));
     if onyx_core::paths::write_atomic(&file, bytes).is_err() {
@@ -2037,6 +2038,10 @@ pub enum ItemPick {
     Note,
     Menu,
     Line(String),
+    /// A press in another app while the note is open: on the menu bar
+    /// (another app's item, a menu's title, its empty room), which takes
+    /// no keyboard from the note, or on another app's window.
+    Away,
 }
 
 /// The item in the menu bar, shown or not, and what is chosen from it.

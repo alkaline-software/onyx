@@ -14,7 +14,7 @@ The names never change, so `releases/latest/download/<name>` links stay valid.
 
 Only the Mac is published, so the workflow's matrix has only its rows. Its steps for Windows and Linux stay, and a row for each runs them again; with those rows back, the release also carries `Onyx-windows-<arch>-setup.exe`, Velopack's `AlkalineSoftware.Onyx-<version>-win-<arch>-full.nupkg` and `releases.win-<arch>.json`, and `Onyx-linux-<arch>.AppImage` and `.deb`, for x64 and ARM each.
 
-An iPhone and an iPad get theirs through the App Store, apart from the tag's workflow: `scripts/release-ios.sh --upload` signs the device's build for the store and sends it to App Store Connect (An iPhone's and an iPad's release, below). The app's record there is named Onyx by Alkaline, since the store takes a name once and Onyx alone was taken; the name under the icon is the bundle's own, Onyx. The newest build sent is 0.6.2, build 130, and the store's page is written for it (`scripts/store-ios.R`); nothing has been sent for review yet, which waits for the person's App Privacy and review contact on the app's page (below). `scripts/release-check.sh` type-checks the device's target with everything else.
+An iPhone and an iPad get theirs through the App Store, apart from the tag's workflow: `scripts/release-ios.sh --upload` signs the device's build for the store and sends it to App Store Connect (An iPhone's and an iPad's release, below). The app's record there is named Onyx by Alkaline, since the store takes a name once and Onyx alone was taken; the name under the icon is the bundle's own, Onyx. The store's first version is 1.0.0, and the store's page is written for it (`scripts/store-ios.R`). `scripts/release-check.sh` type-checks the device's target with everything else.
 
 ## One-time setup on a Mac
 
@@ -35,11 +35,13 @@ An iPhone and an iPad get theirs through the App Store, apart from the tag's wor
 
 ### 1. Bump the version
 
-`version = "X.Y.Z"` in the root `Cargo.toml`; both crates inherit it. Refresh the lock and commit it with the rest:
+`version = "X.Y.Z"` in the root `Cargo.toml`; both crates inherit it. Write the same number in the lock's two entries, `onyx-app` and `onyx-core`, by hand, before anything builds, then check that nothing else moved:
 
 ```
-cargo check -p onyx-app
+cargo metadata --offline --format-version 1 >/dev/null && git diff --stat Cargo.lock
 ```
+
+Left to Cargo, a member's new version unlocks the members' own dependencies, and the gpui named by its repository alone is fetched again at its newest commit, which need not build (When something fails).
 
 ### 2. Write the changelog section
 
@@ -146,9 +148,21 @@ Rscript scripts/store-ios.R                  # the page: the version, the build,
 Rscript scripts/store-ios.R --no-pictures --submit
 ```
 
-`store-ios.R` writes the version being prepared through the App Store Connect API, and makes one when the last is already out: its number (Cargo.toml's), the newest build of that version Apple has finished with, the copyright line, and for each language under `crates/onyx-app/ios/store/` (`en-US`, `zh-Hans`) the name, the line under it, the description, the keywords, the promotional text, the support page and the privacy page (`PRIVACY.md` on `main`, which has to be there when the reviewer follows the link). From the second version on, each language gets a `release_notes.txt`, the store's What's New, from that version's release notes. It runs again without harm: every call writes what the repository says. `--submit` sends the version to review, and is run only when the person says so.
+`store-ios.R` writes the version being prepared through the App Store Connect API, and makes one when the last is already out: its number (Cargo.toml's), the newest build of that version Apple has finished with, the copyright line, and for each language under `crates/onyx-app/ios/store/` (`en-US`, `zh-Hans`) the name, the line under it, the description, the keywords, the promotional text, the support page and the privacy page (`PRIVACY.md` on `main`, which has to be there when the reviewer follows the link). From the second version on, each language gets a `release_notes.txt`, the store's What's New, from that version's release notes. It runs again without harm: every call writes what the repository says. `--submit` sends the version to review, and is run only when the person says so. `--withdraw` takes it out of review, as Remove from Review on the page does, so a new build can be chosen for the same version (its build number is the commit count, so it needs a commit of its own): sent again with `--submit`, the review starts over.
 
 `store-shots.R` takes the pictures in two simulators of its own, made the first time (Onyx Shots Phone, an iPhone 17 Pro Max, 1320 by 2868; Onyx Shots Pad, an iPad Pro 13-inch, 2064 by 2752: the two sizes the store asks for), on the sample vault in `ios/store/vault/`, in English, at 9:41, into `dist/store/`. Its taps are places in the window's points, so a change to the sidebar's rows or to the vault's folders moves them; look at the pictures before they are sent. They go to the first language, and the other shows the same ones.
+
+Apple's limit for a download over a phone's network is 200 MB, counted on the package as it sends it: the executable encrypted, which no longer compresses, and the rest compressed. Anything built into the executable counts whole, so the app carries only the faces a new install uses and fetches the rest (`docs/design.md`, the faces). Apple's email after an upload says the size when a build is past the limit.
+
+## The fonts fetched when asked
+
+The faces Settings, Font fetches are packs on the repository's release tagged `fonts`, a prerelease, so the update check's `releases/latest` never answers it. A face added, changed or moved out of the carried ones:
+
+```
+Rscript scripts/font-packs.R --publish     # dist/fonts/<key>.zip, onyx-core's packs.rs, the release's zips replaced
+```
+
+`packs.rs` holds each zip's size and SHA-256, and an app takes only the zips it was built with: the zips published are the ones the packs.rs in the commit was written with, and a zip already published is never replaced by other bytes, or every copy out there refuses it. The script makes the same bytes again from the same files; a face changed after a release goes out under a new key.
 
 Set once on the store's side, and kept from a version to the next: the category (Productivity), the age rating's answers (none of anything, 4+), the content rights (no third party's content), the price (free), the countries (all but mainland China, which wants a filing number, and the European Union's 27, which want a trader's status declared), and the notes for the reviewer (no account; New Vault on the first page). These were written through the API. Two things the API does not take are the person's, on the app's page there: App Privacy (Data Not Collected, since Onyx collects nothing, `PRIVACY.md`), and under App Review Information the contact's name, phone and email.
 
@@ -203,6 +217,7 @@ The client secret expires within two years. `Get-AuthenticodeSignature .\Onyx-wi
 Every failure met while cutting a release gets a line here once it is solved, with what would have caught it.
 
 - **"No Keychain password item found for profile"** while the profile is in place: the screen is locked, and the profile's keychain opens only while it is unlocked. Keep the display on (step 3) and notarize while the person is at the Mac.
+- **gpui_macros fails to build, or the lock names another wgpu commit, after a version bump**: Cargo re-resolved the members' dependencies and fetched gpui's newest commit, since the gpui in the manifests names no revision. Put back the lock as the last commit has it and write the new version in its two entries by hand (step 1); `git diff --stat Cargo.lock` after a bump shows only those lines and the dependencies added.
 - **`generate_icon_enum: failed to read` a path that is gone**: the repository's folder was moved or renamed with `target/` in it, and build scripts' saved output still names the old path, which `release-check.sh` finds. `cargo clean`, and let a release build start clean rather than from objects that hold the old path.
 - **A test passes here and fails on Windows or Linux**: wait for `rust.yml` before tagging (step 4).
 - **`git push origin HEAD:main` is refused as non-fast-forward**: `main` has a commit the release branch does not, such as a fix made on GitHub. Merge `origin/main` into the branch, keeping the branch's side where both changed the same line, and run step 3 again on the merge. `git merge-base --is-ancestor origin/main HEAD` after a `git fetch` finds it before the check.

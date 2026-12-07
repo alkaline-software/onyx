@@ -12,7 +12,7 @@ use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
-use super::library::{block_grounds, row_tool, vault_badge, vault_list, vault_name, VAULT_BLOCK_H};
+use super::library::{block_grounds, vault_badge, vault_list, vault_name, VAULT_BLOCK_H};
 use super::{edge_fade, greeting, Shell, LIST_TOP};
 use crate::i18n::t;
 use crate::widgets::{choice_pill, hand, kbd_hint, swallow_click, Press};
@@ -152,7 +152,7 @@ impl Shell {
                         .pt(px(24.))
                         .pb(px(48.))
                         .gap(px(26.))
-                        .child(v_flex().max_w_full().items_center().gap(px(12.)).child(Self::shelf_figure(&self.home_fig, cx.entity_id())).child(self.page_words(words)))
+                        .child(v_flex().max_w_full().items_center().gap(px(12.)).child(Self::shelf_figure(&self.home_fig, cx.entity_id())).child(self.page_words(words, cx)))
                         .when(!tiles.is_empty(), |d| d.child(if compact { v_flex().w_full().max_w(px(320.)).gap(px(TILE_GAP)).children(tiles) } else { tile_rows(3).children(tiles) }))
                         // Where the container is the one place the app has,
                         // there is none to choose.
@@ -226,7 +226,7 @@ impl Shell {
             })
             .collect();
         self.scrollers.name(&self.place_scroll);
-        let tool = row_tool("place-tool-vault", "icons/plus.svg", t("New Vault…").into(), theme).on_click(cx.listener(|this, _, window, cx| {
+        let tool = crate::shell::library::head_tool("place-tool-vault", "icons/plus.svg", t("New Vault…").into(), theme).on_click(cx.listener(|this, _, window, cx| {
             swallow_click(window, cx);
             this.start_new_vault(window, cx)
         }));

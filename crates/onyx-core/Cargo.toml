@@ -13,23 +13,16 @@ serde_json.workspace = true
 dirs.workspace = true
 # The update check and download: plain HTTPS, no GitHub API.
 ureq = { version = "2", default-features = false, features = ["tls"] }
+# A face's pack checked against the sum the app was built with
+# (`faces.rs`), the version the dependencies already build.
+sha2 = "0.10"
 # A web link's card: the page's address joined with what its head names.
 url = "2"
 # A note changed on the disk while the window had changes of its own,
 # joined line by line (`merge.rs`).
 similar = "2"
-# A note set as a PDF (`pdf.rs`): Typst's compiler, its PDF writer and its
-# drawing of a page for the preview, and MiTeX, which writes LaTeX math as
-# Typst's. pulldown-cmark reads the note as the editor does; fontdb finds
-# a font of the machine's by its name; comemo is Typst's cache.
-typst = "0.15.1"
-typst-layout = "0.15.1"
-typst-pdf = "0.15.1"
-typst-render = "0.15.1"
-mitex = "0.2.4"
+# A note read as the editor reads it.
 pulldown-cmark = { version = "0.13", default-features = false }
-fontdb = "0.23"
-comemo = "0.5"
 # Spelling and grammar in English, in the process, nothing sent anywhere.
 harper-core = { version = "2.11", default-features = false, features = ["concurrent"] }
 # A file of a vault's assets shown (`preview.rs`). A workbook is
@@ -52,6 +45,19 @@ libc = "0.2"
 
 # What an iPhone and an iPad have another way, or not at all.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
+# A note set as a PDF, a Word document or a web page (`pdf.rs`,
+# `docx.rs`, `web.rs`): Typst's compiler, its PDF writer and its drawing
+# of a page for the preview, and MiTeX, which writes LaTeX math as
+# Typst's; fontdb finds a font of the machine's by its name; comemo is
+# Typst's cache. Export and printing are not on an iPhone or an iPad yet
+# (`docs/platform.md`), so none of it is built there.
+typst = "0.15.1"
+typst-layout = "0.15.1"
+typst-pdf = "0.15.1"
+typst-render = "0.15.1"
+mitex = "0.2.4"
+fontdb = "0.23"
+comemo = "0.5"
 # A note deleted goes to the system's trash, never straight off the disk.
 trash = "5"
 # The vault's folder watched, so the tree and an open note follow the disk.
@@ -65,7 +71,7 @@ portable-pty = "0.9"
 # versions the window already builds.
 [target.'cfg(target_os = "ios")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError"] }
+objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError", "NSValue"] }
 
 [target.'cfg(windows)'.dependencies]
 # The installer and updater on Windows; pinned to the version release.yml's vpk uses.

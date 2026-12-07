@@ -1,7 +1,9 @@
 //! The core from a terminal: each part run without the window, by a
 //! person or an agent. A product adds a subcommand for each part it has.
 
-use onyx_core::{config::Config, docx, paths, pdf, update, vault, web};
+use onyx_core::{config::Config, paths, update, vault};
+#[cfg(not(target_os = "ios"))]
+use onyx_core::{docx, pdf, web};
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -28,7 +30,10 @@ fn main() {
                 1
             }
         },
+        // No Typst on an iPhone or an iPad (`docs/platform.md`).
+        #[cfg(not(target_os = "ios"))]
         Some("pdf") => pdf_of(&args[1..]),
+        #[cfg(not(target_os = "ios"))]
         Some(kind @ ("docx" | "html")) => document_of(kind, &args[1..]),
         // A file or a folder put in the system's trash, as a note deleted is.
         Some("trash") => match args.get(1).map(std::path::Path::new).map(vault::trash) {
@@ -98,6 +103,7 @@ fn main() {
 
 /// A note set as a PDF with no window, in the carried faces under
 /// `fonts`, with the settings file's options.
+#[cfg(not(target_os = "ios"))]
 fn pdf_of(args: &[String]) -> i32 {
     let [note, out, fonts] = args else {
         eprintln!("usage: onyx-core pdf <note> <out.pdf or .png> <fonts folder>");
@@ -139,6 +145,7 @@ fn pdf_of(args: &[String]) -> i32 {
 
 /// A note written as a Word document or a web page, with the export
 /// sheet's options as the settings keep them.
+#[cfg(not(target_os = "ios"))]
 fn document_of(kind: &str, args: &[String]) -> i32 {
     let [note, out] = args else {
         eprintln!("usage: onyx-core {kind} <note> <out>");

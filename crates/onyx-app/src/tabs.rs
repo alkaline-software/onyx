@@ -99,7 +99,7 @@ fn sz(x: f32) -> f32 {
 /// The plus's room after the tabs. A compact window has no plus there:
 /// New Note is in the bar at the page's foot, under the thumb.
 fn plus_room() -> f32 {
-    if crate::widgets::in_hand() { 0. } else { sz(PLUS_ROOM) }
+    if crate::widgets::compact() { 0. } else { sz(PLUS_ROOM) }
 }
 
 /// How long ⌘ (Ctrl elsewhere) is held, alone, before every tab shows
@@ -794,16 +794,25 @@ impl Tabs {
                     swallow_click(window, cx);
                     this.tab_plus(window, cx)
                 }))
-                .child(
-                    div()
-                        .size(px(sz(TAB_H)))
-                        .rounded(px(7.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .hover(move |s| s.bg(hover_bg))
-                        .child(Icon::default().path("icons/plus.svg").with_size(px(14.)).text_color(theme.muted_foreground)),
-                );
+                .map(|d| {
+                    // On glass a round button of its own, as the system's
+                    // single buttons are, where elsewhere it is a pill of
+                    // the tabs' track.
+                    if crate::glass::on() {
+                        crate::widgets::glass_button(d.p_0().bg(gpui::transparent_black()).flex().items_center().justify_center(), "tab-plus", "icons/plus.svg", crate::widgets::hand(14.), theme.muted_foreground, None, theme.mode.is_dark())
+                    } else {
+                        d.child(
+                            div()
+                                .size(px(sz(TAB_H)))
+                                .rounded(px(7.))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .hover(move |s| s.bg(hover_bg))
+                                .child(Icon::default().path("icons/plus.svg").with_size(px(14.)).text_color(theme.muted_foreground)),
+                        )
+                    }
+                });
         // The tabs as wide as they are, as far as the room goes, and the
         // plus right after them: once they fill the row it stays at its
         // end and the tabs scroll under the fades beside it.
@@ -819,7 +828,7 @@ impl Tabs {
             .items_center()
             .gap(px(sz(PILL_GAP)))
             .child(tabs)
-            .when(!self.start && !crate::widgets::in_hand(), |d| d.child(plus))
+            .when(!self.start && !crate::widgets::compact(), |d| d.child(plus))
             .into_any_element()
     }
 }
