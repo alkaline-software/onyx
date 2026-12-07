@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.0.0
+
+1. **Fonts when you want them.** Onyx carries the faces a new note uses, and each other face downloads from its tile in Settings, Font, or all at once with Download All; a face chosen before comes back by itself.
+2. **The folded sidebar.** New Note, Notes and Assets, Home and the vault's mark stand in the narrow rail as in the open sidebar, and Home answers a press as it does there.
+3. **Your faces everywhere.** The words around a note, such as a page's greeting and the menu bar note's page, are set in the English and Chinese faces you chose.
+4. **The menu bar note.** A click anywhere outside it, the menu bar included, puts it away unless it is pinned.
+5. **iPad.** Every button, row and word is sized for a finger, Settings' close button sits in its corner, and the folded sidebar starts at the top.
+6. **Liquid Glass.** Single buttons on iPhone and iPad stand on the system's glass.
+
+**Fixes**
+
+- The caret on an empty line is as tall as on a line of words, and the line keeps its height when you type on it.
+
 ## v0.6.2
 
 1. **The sidebar, after Emaki's.** The vault's name heads the tree with New Note, New Folder and Collapse beside it, Notes and Assets are two pills, and the vault switch sits at the foot; the menu bar note's tree is the same.
