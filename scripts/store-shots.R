@@ -26,7 +26,7 @@ sims <- list(iphone = c("Onyx Shots Phone", "iPhone 17 Pro Max"), ipad = c("Onyx
 kyoto <- "Travel/Kyoto.md"
 shots <- list(
   list("iphone", "1-note", "light", kyoto, "sidebar"),
-  list("iphone", "2-drawer", "light", kyoto, "wait=800;tap=26,88;wait=1200;tap=98,428;wait=500;tap=98,308;wait=500;tap=98,268;wait=600;tap=120,669;wait=1200;tap=26,88;wait=1200"),
+  list("iphone", "2-drawer", "light", kyoto, "wait=800;tap=26,88;wait=1200;tap=98,404;wait=500;tap=98,365;wait=500;tap=98,285;wait=600;tap=120,642;wait=1200;tap=26,88;wait=1200"),
   list("iphone", "3-dark", "dark", "Projects/Website.md", "sidebar;wait=800;pan=220,600,220,380"),
   list("iphone", "4-writing", "light", "Recipes/Sourdough.md", "sidebar;wait=800;tap=40,226"),
   list("iphone", "5-settings", "light", kyoto, "sidebar", "general"),
