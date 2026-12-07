@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # A finger on Onyx in a simulator, through UIKit as a real one goes
-# (docs/probing.md, A finger through UIKit): the app in the simulator is
+# (docs/ios.md, A finger through UIKit): the app in the simulator is
 # started by a UI test (scripts/touch/) with the ONYX_ variables set here,
 # and the steps are done by XCTest's own touches, which pass through the
 # system's hit test, its gesture recognizers and its menus.

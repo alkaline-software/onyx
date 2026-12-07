@@ -1,6 +1,6 @@
 // A finger on Onyx in a simulator, through UIKit as a real one goes:
 // the steps in the file TOUCH_STEPS names, one a line, in points from the
-// screen's top left. Driven by scripts/touch.R (docs/probing.md).
+// screen's top left. Driven by scripts/touch.R (docs/ios.md, A finger through UIKit).
 import XCTest
 
 final class Touch: XCTestCase {

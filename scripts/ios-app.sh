@@ -20,9 +20,9 @@
 # the iCloud container) and a development profile that names the device,
 # under Onyx's own identifier, since the profile is for that App ID: it
 # stands in the place of the store's copy. The profile is ONYX_IOS_PROFILE,
-# else the one docs/release.md has put beside the Mac's.
+# else the one docs/ios.md has put beside the Mac's.
 #
-# ONYX_* go through to the app (docs/probing.md): to a simulator as
+# ONYX_* go through to the app (docs/ios.md, Checking): to a simulator as
 # SIMCTL_CHILD_ONYX_*, which is how simctl hands a variable to what it
 # launches, and to a device in devicectl's own list of them.
 
@@ -57,7 +57,7 @@ app="target/$triple/$profile/ios.noindex/Onyx.app"
 if [ -n "$device" ]; then
     id=com.alkalinesoftware.onyx
     prov="${ONYX_IOS_PROFILE:-$HOME/Library/MobileDevice/Provisioning Profiles/Onyx_Development.mobileprovision}"
-    [ -f "$prov" ] || { echo "ios-app: no development profile at $prov (docs/release.md, One-time setup)" >&2; exit 1; }
+    [ -f "$prov" ] || { echo "ios-app: no development profile at $prov (docs/ios.md, One-time setup)" >&2; exit 1; }
     sign="${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | sed -n 's/.*"\(Apple Development: [^"]*\)".*/\1/p' | head -1)}"
     [ -n "$sign" ] || { echo "ios-app: no Apple Development identity in the keychain" >&2; exit 1; }
     scripts/ios-bundle.sh "$bin" iphoneos "$id" "$app" || exit 1

@@ -3,7 +3,7 @@
 # build started on the sample vault (crates/onyx-app/ios/store/vault) in two
 # simulators of its own, at the sizes the store asks for (an iPhone of 6.9
 # inches, 1320 by 2868, and an iPad of 13, 2064 by 2752), each state reached
-# with the probe's steps (docs/probing.md) and pictured from outside. They
+# with the probe's steps (docs/ios.md, Checking) and pictured from outside. They
 # land in dist/store/<iphone|ipad>/, where scripts/store-ios.R finds them.
 #
 #   cargo build -p onyx-app --target aarch64-apple-ios-sim

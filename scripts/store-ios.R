@@ -13,14 +13,14 @@
 # store's page does, so another build can be chosen; it writes nothing else.
 #
 # The key is release-ios.sh's: ASC_KEY_ID, ASC_ISSUER_ID and the file in
-# ~/.appstoreconnect/private_keys/ (docs/release.md, One-time setup). A
+# ~/.appstoreconnect/private_keys/ (docs/ios.md, One-time setup). A
 # language's folder holds name.txt, subtitle.txt, description.txt,
 # keywords.txt, promotional_text.txt, support_url.txt, privacy_url.txt and,
 # from the second version on, release_notes.txt (What's New). The pictures
 # go to the app's first language, and the others show the same ones.
 # What is set once on the store's own pages stays there: the category, the
 # age rating, the price, the countries, the privacy answers, the review's
-# contact (docs/release.md, An iPhone's and an iPad's release).
+# contact (docs/ios.md, In App Store Connect).
 suppressMessages({
   library(httr2)
   library(jsonlite)
@@ -36,7 +36,7 @@ version <- sub('^version = "(.*)"$', "\\1", grep('^version = "', readLines("Carg
 key_id <- Sys.getenv("ASC_KEY_ID")
 issuer <- Sys.getenv("ASC_ISSUER_ID")
 key_file <- path.expand(sprintf("~/.appstoreconnect/private_keys/AuthKey_%s.p8", key_id))
-if (key_id == "" || issuer == "" || !file.exists(key_file)) stop("store-ios: no App Store Connect key (ASC_KEY_ID, ASC_ISSUER_ID and its file; docs/release.md, One-time setup)")
+if (key_id == "" || issuer == "" || !file.exists(key_file)) stop("store-ios: no App Store Connect key (ASC_KEY_ID, ASC_ISSUER_ID and its file; docs/ios.md, One-time setup)")
 key <- openssl::read_key(key_file)
 
 # A token lasts twenty minutes at most, so one is made for every ten.

@@ -14,7 +14,7 @@ The names never change, so `releases/latest/download/<name>` links stay valid.
 
 Only the Mac is published, so the workflow's matrix has only its rows. Its steps for Windows and Linux stay, and a row for each runs them again; with those rows back, the release also carries `Onyx-windows-<arch>-setup.exe`, Velopack's `AlkalineSoftware.Onyx-<version>-win-<arch>-full.nupkg` and `releases.win-<arch>.json`, and `Onyx-linux-<arch>.AppImage` and `.deb`, for x64 and ARM each.
 
-An iPhone and an iPad get theirs through the App Store, apart from the tag's workflow: `scripts/release-ios.sh --upload` signs the device's build for the store and sends it to App Store Connect (An iPhone's and an iPad's release, below). The app's record there is named Onyx by Alkaline, since the store takes a name once and Onyx alone was taken; the name under the icon is the bundle's own, Onyx. The store's first version is 1.0.0, and the store's page is written for it (`scripts/store-ios.R`). `scripts/release-check.sh` type-checks the device's target with everything else.
+An iPhone and an iPad get theirs through the App Store, apart from the tag's workflow but from the same commit and with the same number: their setup, build, store page and review are `docs/ios.md`, The App Store release. `scripts/release-check.sh` type-checks the device's target with everything else.
 
 ## One-time setup on a Mac
 
@@ -26,19 +26,17 @@ An iPhone and an iPad get theirs through the App Store, apart from the tag's wor
 - The iCloud container, once, in the developer account at developer.apple.com: under Identifiers, an App ID for `com.alkalinesoftware.onyx` with the iCloud capability; under Identifiers, iCloud Containers, the container `iCloud.com.alkalinesoftware.onyx`, assigned to that App ID; under Profiles, a Developer ID Application profile for that App ID, downloaded to a folder outside the repository, such as `~/Library/MobileDevice/Provisioning Profiles/Onyx.provisionprofile`, with `ONYX_PROVISION_PROFILE` pointing at it in the shell's profile (in CI, the secret `ONYX_PROVISION_PROFILE_B64`). With it, `release-mac.sh` embeds the profile and signs in `macos/Onyx.entitlements`, and a vault made in iCloud goes in Onyx's app library, the folder Finder shows with the icon on it. Without it, the release runs the same, with iCloud vaults as plain folders under `iCloud Drive/Onyx` (`docs/platform.md`, iCloud Drive).
 - `gh auth login` with write access to the repository.
 - For the Windows type check: `brew install mingw-w64` and `rustup target add x86_64-pc-windows-gnu`.
-- For an iPhone and an iPad: `rustup target add aarch64-apple-ios`, which the type check wants too, and for a simulator `aarch64-apple-ios-sim`.
-- For an iPhone and an iPad, once, in the developer account: the App ID above serves them too, with its iCloud container; an Apple Development and an Apple Distribution certificate, which Xcode makes (Settings, Apple Accounts, the team, Manage Certificates); under Devices, each device a build is tried on, by its UDID (`xcrun devicectl list devices`); under Profiles, an iOS App Development profile for the App ID with those devices, and an App Store Connect profile for it, both kept beside the Mac's as `Onyx_Development.mobileprovision` and `Onyx_App_Store.mobileprovision` (`ONYX_IOS_PROFILE` and `ONYX_IOS_STORE_PROFILE` name others). A device takes a development build only with Developer Mode on (Settings, Privacy & Security), which the device offers once a build has been sent to it.
-- For the store, once, in App Store Connect: the app's record for the bundle ID, and under Users and Access, Integrations, an App Store Connect API key with the App Manager role, its `.p8` file in `~/.appstoreconnect/private_keys/` and `ASC_KEY_ID` and `ASC_ISSUER_ID` in the shell's profile. The page offers the key's file once. `scripts/store-ios.R` wants R's `httr2`, `jose`, `openssl` and `jsonlite`, and `scripts/store-shots.R` its `png`.
+- For an iPhone and an iPad: everything once, on the Mac, in the developer account and in App Store Connect, is in `docs/ios.md`, One-time setup.
 - For the disk image's background and the installer's splash: Python with Pillow (`uv run --with pillow …`) and LXGW WenKai Medium in `~/Library/Fonts`.
 
 ## Each release
 
 ### 1. Bump the version
 
-`version = "X.Y.Z"` in the root `Cargo.toml`; both crates inherit it. Write the same number in the lock's two entries, `onyx-app` and `onyx-core`, by hand, before anything builds, then check that nothing else moved:
+`version = "X.Y.Z"` in the root `Cargo.toml`; both crates inherit it. Write the same number in the lock's two entries, `onyx-app` and `onyx-core`, by hand, before anything builds, then check that the lock agrees with the manifests without letting Cargo change it (`--locked` stops with an error where it would) and that nothing else moved:
 
 ```
-cargo metadata --offline --format-version 1 >/dev/null && git diff --stat Cargo.lock
+cargo metadata --locked --format-version 1 >/dev/null && git diff --stat Cargo.lock
 ```
 
 Left to Cargo, a member's new version unlocks the members' own dependencies, and the gpui named by its repository alone is fetched again at its newest commit, which need not build (When something fails).
@@ -117,42 +115,17 @@ hdiutil detach "/Volumes/Onyx vX.Y.Z"
 
 Beside the old bundle and renamed into place, never copied over it: the installed app may be running, and a copy over a running app's executable can end it.
 
-### 9. Delete the compiled files
+### 9. The App Store
+
+From the same commit, before the compiled files go: the iPhone's and the iPad's build, the store's page and the review, as `docs/ios.md`, The App Store release, has them. Sending the version to review waits for the person's word.
+
+### 10. Delete the compiled files
 
 ```
 scripts/release-clean.sh
 ```
 
 Every time, without being asked, once step 7 printed its line and the installed copy opens. It deletes `target/` and `dist/`, fails if Spotlight finds a second `Onyx.app`, and, when the agent is the dev build's child, hands over to the installed copy once the turn is over: say so in the reply.
-
-## An iPhone's and an iPad's release
-
-From the commit the Mac's release is tagged at, with the device joined to the Mac for the second line:
-
-```
-cargo build --release --locked -p onyx-app --target aarch64-apple-ios
-scripts/ios-app.sh --device                  # on the device: try it there before anything is sent
-scripts/release-ios.sh --no-build --upload
-```
-
-`release-ios.sh` makes the bundle (`scripts/ios-bundle.sh`: the executable, `ios/Info.plist`, the privacy manifest and the compiled asset catalog), signs it with the Apple Distribution certificate, `ios/Onyx.entitlements` and the App Store profile, zips it as `dist/Onyx-ios.ipa`, has App Store Connect check it and sends it; `--validate` stops after the check, which keeps nothing there. It ends with `sent dist/Onyx-ios.ipa`. The package is about 100 MB, and the upload goes at the line's speed: 22 minutes at 75 KB/s the first time.
-
-The build's number is the count of commits, and the store takes a number once for a version: a second upload of the same version needs a new commit, or `ONYX_BUILD` set higher.
-
-Then the store's page, once Apple has processed the build (a few minutes; it shows under TestFlight):
-
-```
-cargo build -p onyx-app --target aarch64-apple-ios-sim
-Rscript scripts/store-shots.R                # the pictures, when what they show has changed
-Rscript scripts/store-ios.R                  # the page: the version, the build, the words, the pictures
-Rscript scripts/store-ios.R --no-pictures --submit
-```
-
-`store-ios.R` writes the version being prepared through the App Store Connect API, and makes one when the last is already out: its number (Cargo.toml's), the newest build of that version Apple has finished with, the copyright line, and for each language under `crates/onyx-app/ios/store/` (`en-US`, `zh-Hans`) the name, the line under it, the description, the keywords, the promotional text, the support page and the privacy page (`PRIVACY.md` on `main`, which has to be there when the reviewer follows the link). From the second version on, each language gets a `release_notes.txt`, the store's What's New, from that version's release notes. It runs again without harm: every call writes what the repository says. `--submit` sends the version to review, and is run only when the person says so. `--withdraw` takes it out of review, as Remove from Review on the page does, so a new build can be chosen for the same version (its build number is the commit count, so it needs a commit of its own): sent again with `--submit`, the review starts over.
-
-`store-shots.R` takes the pictures in two simulators of its own, made the first time (Onyx Shots Phone, an iPhone 17 Pro Max, 1320 by 2868; Onyx Shots Pad, an iPad Pro 13-inch, 2064 by 2752: the two sizes the store asks for), on the sample vault in `ios/store/vault/`, in English, at 9:41, into `dist/store/`. Its taps are places in the window's points, so a change to the sidebar's rows or to the vault's folders moves them; look at the pictures before they are sent. They go to the first language, and the other shows the same ones.
-
-Apple's limit for a download over a phone's network is 200 MB, counted on the package as it sends it: the executable encrypted, which no longer compresses, and the rest compressed. Anything built into the executable counts whole, so the app carries only the faces a new install uses and fetches the rest (`docs/design.md`, the faces). Apple's email after an upload says the size when a build is past the limit.
 
 ## The fonts fetched when asked
 
@@ -163,8 +136,6 @@ Rscript scripts/font-packs.R --publish     # dist/fonts/<key>.zip, onyx-core's p
 ```
 
 `packs.rs` holds each zip's size and SHA-256, and an app takes only the zips it was built with: the zips published are the ones the packs.rs in the commit was written with, and a zip already published is never replaced by other bytes, or every copy out there refuses it. The script makes the same bytes again from the same files; a face changed after a release goes out under a new key.
-
-Set once on the store's side, and kept from a version to the next: the category (Productivity), the age rating's answers (none of anything, 4+), the content rights (no third party's content), the price (free), the countries (all but mainland China, which wants a filing number, and the European Union's 27, which want a trader's status declared), and the notes for the reviewer (no account; New Vault on the first page). These were written through the API. Two things the API does not take are the person's, on the app's page there: App Privacy (Data Not Collected, since Onyx collects nothing, `PRIVACY.md`), and under App Review Information the contact's name, phone and email.
 
 ## Redoing a release under the same tag
 
@@ -209,6 +180,7 @@ The client secret expires within two years. `Get-AuthenticodeSignature .\Onyx-wi
 
 ## The stores
 
+- **Mac App Store**: not used. The Mac's copy is the one on GitHub's releases, and the iPhone's and the iPad's app is kept off a Mac (`docs/ios.md`, In App Store Connect).
 - **Microsoft Store**: reserve the name in Partner Center, then `gh variable set STORE_IDENTITY_NAME`, `STORE_PUBLISHER` and `STORE_PUBLISHER_NAME` from Product identity. After step 7, `gh run download <run-id> --pattern 'store-*' --dir dist/store` and submit both packages; give the reason for `unvirtualizedResources`.
 - **Snap Store**: register the name at snapcraft.io and ask for classic confinement on the forum. Then `snapcraft export-login --snaps=onyx --acls package_access,package_push,package_update,package_release - | gh secret set SNAPCRAFT_STORE_CREDENTIALS` and `gh variable set SNAP_CHANNEL --body stable`; every release run uploads both snaps from then on.
 
@@ -224,7 +196,6 @@ Every failure met while cutting a release gets a line here once it is solved, wi
 - **The Windows job cannot find a type**: a line used on every platform leans on something gated for Unix; `release-check.sh` runs the type check that finds it.
 - **`hdiutil create` fails with "Resource busy"** on a runner: `release-mac.sh` tries five times; re-run only that job with `gh run rerun <run-id> --failed`.
 - **Finder "AppleEvent timed out (-1712)"**: allow the terminal to control Finder (Privacy & Security, Automation) and run again.
-- **`release-ios.sh` or `store-ios.R` says `ASC_KEY_ID` and `ASC_ISSUER_ID` are not set** while they are in `~/.zshrc`: an agent's shell does not read it, only an interactive one does. Run the script through one, `zsh -ic 'cd <repository> && scripts/release-ios.sh --no-build --upload'`.
 - **Notarization rejected**: `xcrun notarytool log <submission-id> --keychain-profile notarytool-profile`; look for a binary without the hardened runtime.
 - **The Mac images on the release are ad-hoc signed**: step 7 was skipped. `spctl -a -vv /Applications/Onyx.app` must say "Notarized Developer ID".
 - **Two Onyxs in Launchpad or Spotlight**: `mdfind "kMDItemFSName == 'Onyx.app'"`; keep only `/Applications/Onyx.app`.

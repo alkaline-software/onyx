@@ -30,7 +30,7 @@ fn main() {
                 1
             }
         },
-        // No Typst on an iPhone or an iPad (`docs/platform.md`).
+        // No Typst on an iPhone or an iPad (`docs/ios.md`).
         #[cfg(not(target_os = "ios"))]
         Some("pdf") => pdf_of(&args[1..]),
         #[cfg(not(target_os = "ios"))]

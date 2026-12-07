@@ -1,5 +1,5 @@
 //! Export where there is none yet: an iPhone and an iPad, where the sheet
-//! is not offered (`docs/platform.md`) and Typst, which sets the note, is
+//! is not offered (`docs/ios.md`) and Typst, which sets the note, is
 //! not built (`onyx-core`'s Cargo.toml). The window is written for the
 //! sheet (`shell.rs`), and this stands in its place, so the window's code
 //! is one on every system. Its menu entries are left out (`menu::NOT_HERE`).
