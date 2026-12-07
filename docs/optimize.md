@@ -16,6 +16,7 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **A picture is read at the size it is drawn,** by the system where it can (`sys::picture_at_most`: ImageIO on a Mac, which reads a JPEG or HEIC from its smaller scales of itself), and two at a time (`layout::DECODING`). A photo of 6000 × 6000 decoded whole is 145 MB, and the allocator keeps what it freed: a vault's assets read at once at launch held 2.1 GB for as long as the app ran. A thumbnail is made only while it can be seen (the Assets card open).
 - **A picture is never handed to gpui as a path.** gpui keeps every picture it decodes itself, and its copy on the GPU, until the app quits, and decodes every frame of a GIF before it draws one: a GIF of 360 frames held 4 GB. A picture drawn from a file goes through the cache of the view that shows it (`pictures::Kept`, `pictures::through`: a picture's tab, the viewer, the Assets card's SVGs), which lets it go when the view goes and plays a moving picture a frame at a time, after Emaki's; one Onyx decodes itself (a note's pictures, a card's, a PDF's pages) is an `ImageSource::Render`.
 - **A picture leaves the GPU with what showed it,** however that went: a note's editor, a frame and a card each let their pictures go as they are dropped (`on_release`), as a tab closed always did (`let_pictures_go`); a picture the note no longer shows goes after the next layout (`Pictures::met`), and a PDF's pages scrolled out of view but those it showed (`Embed::out_of_sight`). Dropped with the tab alone, a copy stayed in the window's atlas until the app quit.
+- **Nothing large is copied to read a little of it.** A carried font's family is read from its name table where the file lies (`fonts::table_in`), not from a copy of all its tables: the faces of Chinese carried are 8 to 26 MB each, every face is asked at launch, and the allocator kept 45 MB of the copies it freed for as long as the app ran.
 - **A file read for many asks is read once.** A PDF is parsed once while it is unchanged, the last few kept (`preview::open_pdf`); its pages are kept within a size (`KEEP_BYTES`), not a count; its text, a glyph and its place each, is read a page at a time where the pointer comes, and whole only for the find or Select All. The vault's files are listed for a picture's source at most every two seconds (`Pictures::files`).
 - **What the network could not give is not asked again at once.** A link card's page that could not be reached is kept as failed for an hour; one link is fetched once at a time; the cache's names are a hash that stays the same between builds, and files not written for two months go at launch (`link_card::prune`).
 - **A clock runs only while it has something to move, in a window someone can see.** The caret blinks only in the window in front (`Editor::active`), and stops when the menu bar note's window goes (`Editor::window_gone`). The terminal sleeps until a shell writes (`TermPanel::bell`) or its cursor's blink turns, never on a poll. The vault's watcher sleeps until a change comes (`watch_changes`).
@@ -37,6 +38,40 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 ## Log
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
+
+### The round after v0.6.1 measured, 2026-12-07
+
+Covers `cb9a19a` to the commit that adds this entry: what the two entries below read, now measured, since the one under this said nothing a frame does was added and measured nothing. Release builds of `cb9a19a` and of this pass, each a probe copy with a scratch home on the sample vault (`ios/store/vault/Notebook`), the window in front, idle from 10 seconds on, over 20 seconds, each state run twice; the iPhone 17 Pro simulator with release builds of both, `ONYX_TRACE=1`, a long note (`docs/window.md` as a note) scrolled with eight pans, and the drawer opened and closed three times. The person's phone was away, so no device was measured.
+
+| On the Mac | Before | This pass's first measure | This pass |
+|---|---|---|---|
+| A vault open, nothing open | 0.30 to 0.35% of a core, 132 MB | 0.30 to 0.35% of a core, 181 to 182 MB | 0.35% of a core, 137 MB (146 in one run) |
+| A note open, the caret blinking | 0.90 to 1.00% of a core, 358 to 359 MB | 1.05% of a core, 364 MB | 1.05% of a core, 363 to 364 MB |
+| The Export sheet open over it | 0.35% of a core, 254 to 256 MB | 0.35 to 0.40% of a core, 258 to 261 MB | 0.35% of a core, 260 MB |
+| The carried faces' families read, at launch on the window's thread | | 61 ms | 14 µs |
+
+| In the iPhone simulator | Before | This pass |
+|---|---|---|
+| A frame of the long note scrolling, from the window's render to its thread free | 2.6 to 2.7 ms, 3.3 at the 90th frame in a hundred, 3.9 to 4.0 at the 99th | 2.7 ms, 3.3 to 3.4 at the 90th, 4.3 to 4.4 at the 99th |
+| The drawer opened and closed, its frames | 1.3 to 1.4 ms, 54 to 71 ms at most (its first frame) | 1.6 ms, 75 ms at most |
+| Idle after the scroll | 6.25 to 6.55% of a core, no frame drawn | 5.75 to 6.0% of a core, no frame drawn |
+
+The simulator's frames are the Mac's processor and say only that nothing grew; its idle cost is the simulator's own, the same with no frame drawn in either build.
+
+Found and fixed:
+- The code font's smaller cut (`fonts::cut_mono`, new in this round) asked every carried face its family at launch, and each ask copied every table of the face (`tables_at`): 91 MB of copies for the six faces of Chinese alone, 61 ms on the window's thread, and the allocator kept 45 MB of them freed (`Malloc Large (empty)` in `vmmap`) for as long as the app ran. The family is read from the name table where the file lies (`table_in`). The live heap of the two builds was within 1.2 MB; what is left of the 5 MB is the four faces of the cut (272 KB each), which the feature keeps, and how the allocator laid the rest out.
+
+Looked at and left as they are:
+- With a note open the new build's live heap is 2.5 MB smaller than before's (`heap`: 123.6 MB to 126.1, 33,000 fewer blocks), the tables' rows kept by key; the 4 MB more of footprint is the allocator's layout, not data.
+- Word and the web page set a note's formulas off the window's thread: the first 17 ms (the world made, MiTeX read), each after it 2 ms, each again from memory (`pdf::MathSetter`).
+- The pointer: the editor's `over` hitbox is asked once a move, a lookup in the frame's hit test; under a card the move's hit tests are at a place with nothing, and nothing is drawn unless the cursor changes. The scrollbar asks its hitbox once a move. A layer under a card (`widgets::press_off`) adds two listeners and no hitbox.
+- A control's anchor (`widgets::anchor`) puts one rectangle in a small map as it is painted; a menu dropped under it reads it at the press.
+- Where a new row is named (`making_at`) walks the rows in view once, at the press.
+- The vault's band, its line and its switch read the vault's look and the vaults' list from memory (`folder_look::ensure`, `vault_list`, `LOOK_AGAIN`).
+
+Left for later:
+- A note scrolled by a finger in the simulator left its scrollbar showing with no frame drawn after, in both builds: the bar's fade never began. To be looked at on a device.
+- What the entries below left: idle CPU and memory on the device itself, an iPad itself.
 
 ### The sidebar's head and foot after Emaki's, 2026-12-06
 

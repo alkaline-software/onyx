@@ -664,10 +664,17 @@ fn inline_cut(font: &[u8], scale: f32, family: &str) -> Option<Vec<u8>> {
     font_of(font.get(..12)?, &mut tables)
 }
 
-/// The family a carried face's file says it is.
+/// One table of the face whose directory starts at `dir`, where it lies in the file.
+fn table_in<'a>(font: &'a [u8], dir: usize, tag: &[u8; 4]) -> Option<&'a [u8]> {
+    let count = u16_at(font, dir + 4)? as usize;
+    let rec = (0..count).map(|ix| dir + 12 + ix * 16).find(|&rec| font.get(rec..rec + 4) == Some(&tag[..]))?;
+    let (at, len) = (u32_at(font, rec + 8)? as usize, u32_at(font, rec + 12)? as usize);
+    font.get(at..at.checked_add(len)?)
+}
+
+/// The family a carried face's file says it is, read where the file lies: a face of Chinese is 8 to 26 MB, and the family is asked of every face carried.
 fn family_of(font: &[u8]) -> Option<String> {
-    let tables = tables_at(font, 0)?;
-    let name = &tables.iter().find(|(tag, _)| tag == b"name")?.1;
+    let name = table_in(font, 0, b"name")?;
     name_of(name, 16, &[0x409]).or_else(|| name_of(name, 1, &[0x409]))
 }
 
@@ -722,7 +729,7 @@ mod tests {
     fn a_cut_is_smaller_lighter_and_named_apart() {
         let font = super::FACES.iter().find(|f| super::family_of(f).as_deref() == Some("JetBrains Mono")).expect("JetBrains Mono is carried");
         let cut = super::inline_cut(font, super::INLINE_SCALE, "JetBrains Mono Inline").expect("a TrueType face");
-        let table = |f: &[u8], tag: &[u8; 4]| super::tables_at(f, 0).unwrap().into_iter().find(|(t, _)| t == tag).unwrap().1;
+        let table = |f: &[u8], tag: &[u8; 4]| super::table_in(f, 0, tag).unwrap().to_vec();
         let units = |f: &[u8]| super::u16_at(&table(f, b"head"), 18).unwrap() as f32;
         let weight = |f: &[u8]| super::u16_at(&table(f, b"OS/2"), 4).unwrap();
         assert_eq!(units(&cut), (units(font) / super::INLINE_SCALE).round());
