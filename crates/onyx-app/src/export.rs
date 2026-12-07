@@ -549,7 +549,7 @@ impl Shell {
         // Every row is there in every format, so choosing one moves
         // nothing: what a format has no use for is dimmed and takes no
         // press, as a row was taken out and the rest moved up.
-        let only = |applies: bool, el: AnyElement| div().when(!applies, |d| d.opacity(0.45).occlude()).child(el).into_any_element();
+        let only = |applies: bool, el: AnyElement| crate::widgets::dimmed(el, !applies);
         let include = vec![
             row(t("Note's name").into(), self.export_switch("pdf-name", o.name, |o, on| o.name = on, cx)),
             only(matches!(format, "pdf" | "word"), row(t("Page numbers").into(), self.export_switch("pdf-numbers", o.numbers, |o, on| o.numbers = on, cx))),
@@ -720,7 +720,15 @@ impl Shell {
                             .occlude()
                             .key_context(EXPORT_CONTEXT)
                             .track_focus(&self.export_focus)
-                            .on_action(cx.listener(|this, _: &crate::shell::Escape, window, cx| this.close_export(window, cx)))
+                            // Escape puts away a list dropped from the sheet first.
+                            .on_action(cx.listener(|this, _: &crate::shell::Escape, window, cx| {
+                                if this.menus.open.is_some() {
+                                    this.menus.close(cx);
+                                    cx.notify();
+                                } else {
+                                    this.close_export(window, cx);
+                                }
+                            }))
                             .on_action(cx.listener(|this, _: &ExportNow, window, cx| this.export_now(window, cx)))
                             .on_action(cx.listener(|this, _: &PagePrev, _, cx| this.turn_export(-1, cx)))
                             .on_action(cx.listener(|this, _: &PageNext, _, cx| this.turn_export(1, cx)))

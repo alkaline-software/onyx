@@ -1109,7 +1109,7 @@ impl Shell {
         let new = match vault::rename(&old, name) {
             Ok(new) => new,
             Err(e) => {
-                self.say(tf("The name was not changed: {why}", &[("why", &e)]), cx);
+                self.say(name_refused(&old, name, &e), cx);
                 return;
             }
         };
@@ -2167,7 +2167,7 @@ impl Shell {
                 true
             }
             Err(e) => {
-                self.say(tf("The name was not changed: {why}", &[("why", &e)]), cx);
+                self.say(name_refused(path, name, &e), cx);
                 false
             }
         }
@@ -2175,9 +2175,8 @@ impl Shell {
 
     /// The rename itself, with nothing written down of it: what ⌘Z and
     /// ⌘⇧Z run, and `rename_entry`.
-    pub(crate) fn rename_quietly(&mut self, path: &Path, name: &str, window: &mut Window, cx: &mut Context<Self>) -> Result<PathBuf, String> {
-        let renamed = if self.is_asset(path) { self.rename_asset(path, name, cx) } else { vault::rename(path, name) };
-        let to = renamed.map_err(|e| e.to_string())?;
+    pub(crate) fn rename_quietly(&mut self, path: &Path, name: &str, window: &mut Window, cx: &mut Context<Self>) -> std::io::Result<PathBuf> {
+        let to = if self.is_asset(path) { self.rename_asset(path, name, cx) } else { vault::rename(path, name) }?;
         self.follow_moves(&[(path.to_path_buf(), to.clone())], window, cx);
         Ok(to)
     }
@@ -4170,7 +4169,9 @@ impl Shell {
             let (n, at) = self.shown_editor().map(|e| (e.read(cx).find_count(), e.read(cx).find_at())).unwrap_or((0, 0));
             let empty = self.find_input.read(cx).value().trim().is_empty();
             let words = if empty { String::new() } else { format!("{}/{}", if n == 0 { 0 } else { at + 1 }, n) };
-            crate::glass::label(words, 56., if n == 0 && !empty { theme.danger } else { theme.muted_foreground })
+            // Its room only once there are words to count: the field's
+            // placeholder, which is gone by then, has the whole field.
+            crate::glass::label(words, if empty { 0. } else { 56. }, if n == 0 && !empty { theme.danger } else { theme.muted_foreground })
         });
         let field = h_flex()
             .relative()
@@ -4609,7 +4610,6 @@ impl Shell {
         };
         let listed = note && self.menus.open.as_ref().is_some_and(|m| m.what == "entry") && self.pressed.is_some() && self.pressed == self.shown;
         let place = self.foot_at.clone();
-        self.scrollers.fixed(place.clone());
         let bar = h_flex()
             .id("foot-bar")
             .relative()
@@ -4688,6 +4688,10 @@ impl Shell {
             None if on => bar,
             None => return None,
         };
+        // A swipe begun on it is no scroller's, only while it is drawn: gone
+        // with the keyboard out, its last place was the bar over the keys,
+        // and a swipe along that moved nothing.
+        self.scrollers.fixed(self.foot_at.clone());
         Some(div().absolute().left_0().right_0().bottom(self.foot() + px(FOOT_BAR_GAP)).flex().justify_center().child(bar).into_any_element())
     }
 
@@ -4725,7 +4729,9 @@ impl Shell {
             ("keys-out", "icons/indent-decrease.svg", || Box::new(crate::editor::Outdent)),
             ("keys-in", "icons/indent-increase.svg", || Box::new(crate::editor::MakeIndent)),
         ];
-        let row = h_flex().id("keys-row").h_full().items_center().overflow_x_scroll().track_scroll(&self.keys_scroll).children(tools.into_iter().map(|(id, icon, act)| {
+        // As wide as its room, so what is past its end scrolls: as wide as
+        // its tools, it had nothing to scroll and was only cut.
+        let row = h_flex().id("keys-row").size_full().items_center().overflow_x_scroll().track_scroll(&self.keys_scroll).children(tools.into_iter().map(|(id, icon, act)| {
             div()
                 .id(id)
                 .w(px(KEYS_TOOL_W))
@@ -4792,14 +4798,17 @@ impl Shell {
             None if on => bar,
             None => return None,
         };
-        // A swipe begun on the tools is theirs, not the page's under them (`scroll.rs`).
+        // A swipe along the tools is theirs, not the page's under them, and
+        // moves them here (`scroll.rs`): passed on to the row's own
+        // scrolling, a finger's swipe moved nothing.
         if on {
             let moved = self.keys_scroll.clone();
-            self.scrollers.name_own(
-                self.keys_at.clone(),
-                Rc::new(move |e: &ScrollEvent, _: &mut Window, _: &mut App| {
+            self.scrollers.name_side(
+                self.keys_at.get(),
+                Rc::new(move |e: &ScrollEvent, window: &mut Window, _: &mut App| {
                     let x = (moved.offset().x + e.delta.pixel_delta(px(20.)).x).clamp(-moved.max_offset().x, px(0.));
                     moved.set_offset(point(x, moved.offset().y));
+                    window.refresh();
                 }),
             );
         }
@@ -4954,9 +4963,13 @@ impl Shell {
     /// page's foot (`render_foot_bar`).
     fn render_more(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Stateful<Div> {
         let (lit, wash) = (theme.foreground, theme.muted);
-        let open = self.menus.open.as_ref().is_some_and(|m| m.what == "entry") && self.pressed.is_some() && self.pressed == self.shown;
+        // Lit while its own menu is open: the one it drops, under it at
+        // its right, not the same menu opened from the file's row or tab.
+        let open = self.menus.open.as_ref().is_some_and(|m| m.what == "entry" && matches!(m.corner, Anchor::TopRight)) && self.pressed.is_some() && self.pressed == self.shown;
         div()
             .id("path-more")
+            .relative()
+            .child(crate::widgets::anchor(&self.anchors, "path-more"))
             .size(TOGGLE_W)
             .flex()
             .items_center()
@@ -4971,9 +4984,22 @@ impl Shell {
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
+                // A second press puts its menu away.
+                if this.menus.open.as_ref().is_some_and(|m| m.what == "entry" && matches!(m.corner, Anchor::TopRight)) {
+                    this.menus.close(cx);
+                    cx.notify();
+                    return;
+                }
                 if let Some(path) = this.shown.clone() {
                     this.menu_at = if crate::sys::one_file() { NameAt::Title } else { NameAt::Tab };
-                    this.show_entry_menu(path, ev.position(), cx);
+                    // Dropped from under the button, its right edge at the button's.
+                    let Some(b) = this.anchors.borrow().get("path-more").copied() else {
+                        return this.show_entry_menu(path, ev.position(), cx);
+                    };
+                    this.show_entry_menu(path, point(b.right(), b.bottom() + px(4.)), cx);
+                    if let Some(m) = this.menus.open.as_mut() {
+                        m.corner = Anchor::TopRight;
+                    }
                 }
             }))
             .child(Icon::default().path("icons/file-dots.svg").with_size(px(15.)))
@@ -5613,7 +5639,9 @@ impl Shell {
                         this.new_folder(&NewFolder, window, cx)
                     })))
                     .when(!self.closed_tabs.is_empty(), |d| {
-                        d.child(choice("home-reopen", "icons/history.svg", t("Reopen Closed Tab"), "⌘⇧T", &theme).on_click(cx.listener(|this, _, window, cx| {
+                        // One file at a time has no tabs: what it reopens is a note.
+                        let words = if crate::sys::one_file() { t("Reopen Closed Note") } else { t("Reopen Closed Tab") };
+                        d.child(choice("home-reopen", "icons/history.svg", words, "⌘⇧T", &theme).on_click(cx.listener(|this, _, window, cx| {
                             swallow_click(window, cx);
                             this.reopen_tab(window, cx)
                         })))
@@ -7609,5 +7637,18 @@ mod tests {
         let steps: Vec<f32> = (0..=56).map(|r| fade_strength(r as f32 * FADE_ROOM / 56.)).collect();
         assert!(steps.windows(2).all(|w| w[1] > w[0]), "it rises at every step");
         assert!(steps.windows(2).all(|w| w[1] - w[0] < 0.05), "no step is a jump");
+    }
+}
+
+/// Why a name was refused, in the window's words: a name taken says whose
+/// it is, as a new note's or folder's row says it, not the system's
+/// sentence, which is English in every language.
+pub(crate) fn name_refused(path: &Path, name: &str, e: &std::io::Error) -> String {
+    let named = one_line(name).trim().to_string();
+    match e.kind() {
+        std::io::ErrorKind::AlreadyExists if path.is_dir() => tf("There is already a folder named {name}.", &[("name", &named)]),
+        std::io::ErrorKind::AlreadyExists if vault::is_note(path) => tf("There is already a note named {name}.", &[("name", &named)]),
+        std::io::ErrorKind::InvalidInput => t("A name can't be empty or have a slash.").to_string(),
+        _ => tf("The name was not changed: {why}", &[("why", &e)]),
     }
 }

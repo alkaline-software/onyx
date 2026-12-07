@@ -1331,7 +1331,6 @@ pub(crate) fn row_tool(id: impl Into<ElementId>, icon: &'static str, words: Shar
         .cursor_pointer()
         .text_color(muted)
         .hover(move |s| s.bg(wash).text_color(lit))
-        .children(crate::widgets::press_light(6.))
         .active(move |s| s.bg(lit.opacity(0.14)))
         .children(crate::widgets::press_light(6.))
         .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))

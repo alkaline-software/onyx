@@ -39,6 +39,10 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### Fixes before the release, 2026-12-07
+
+Covers `12cb2d2` to the commit that adds this entry: the fixes of a check of the whole app on the Mac, in the menu bar note and on an iPhone. Nothing runs at rest that did not. The scrollbar asks for the frame after a scroll's last step (`request_animation_frame`, `vendor/gpui-component/UPSTREAM.md`, 82), where a notify in paint was dropped: in the simulator a finger's scroll now draws its fade and stops, the last frame 1.5 seconds after the scroll's, where before the bar stayed and no frame came. A button that drops a menu keeps its bounds as it is painted (`widgets::anchor`, a frame's embed `more_box`), a rectangle a frame; a dimmed control is one layer more (`widgets::dimmed`); the menu bar note's notice is drawn only while it shows; the bar over the keys names one rectangle to the router while it shows (`name_side`), and the foot bar names its own only while drawn. A wide formula in Word is scaled by one division as it is written.
+
 ### The round after v0.6.1 measured, 2026-12-07
 
 Covers `cb9a19a` to the commit that adds this entry: what the two entries below read, now measured, since the one under this said nothing a frame does was added and measured nothing. Release builds of `cb9a19a` and of this pass, each a probe copy with a scratch home on the sample vault (`ios/store/vault/Notebook`), the window in front, idle from 10 seconds on, over 20 seconds, each state run twice; the iPhone 17 Pro simulator with release builds of both, `ONYX_TRACE=1`, a long note (`docs/window.md` as a note) scrolled with eight pans, and the drawer opened and closed three times. The person's phone was away, so no device was measured.
@@ -70,7 +74,7 @@ Looked at and left as they are:
 - The vault's band, its line and its switch read the vault's look and the vaults' list from memory (`folder_look::ensure`, `vault_list`, `LOOK_AGAIN`).
 
 Left for later:
-- A note scrolled by a finger in the simulator left its scrollbar showing with no frame drawn after, in both builds: the bar's fade never began. To be looked at on a device.
+- A note scrolled by a finger in the simulator left its scrollbar showing with no frame drawn after, in both builds: the bar's fade never began, its next frame asked for in paint, where gpui drops a notify. Fixed the same day (`vendor/gpui-component/UPSTREAM.md`, 82); the fade costs the frames it draws and none after.
 - What the entries below left: idle CPU and memory on the device itself, an iPad itself.
 
 ### The sidebar's head and foot after Emaki's, 2026-12-06

@@ -130,7 +130,7 @@ impl Writer<'_> {
             return;
         };
         let em = |pt: f64| format!("{:.3}em", pt / self.size);
-        self.out += &format!("<img class=\"math\" src=\"data:image/png;base64,{}\" alt=\"{}\" style=\"width: {}; height: {}; vertical-align: -{}\">", reading::base64(&f.png), esc(m), em(f.width), em(f.height), em(f.depth));
+        self.out += &format!("<img class=\"math\" src=\"data:image/png;base64,{}\" alt=\"{}\" style=\"width: {}; vertical-align: -{}\">", reading::base64(&f.png), esc(m), em(f.width), em(f.depth));
     }
 
     /// A picture as an `<img>`: its file written in, or its address; with
@@ -371,7 +371,6 @@ code {{ background: {chip}; border-radius: 3pt; padding: 0.1em 0.25em; }}
 pre {{ background: {plate}; border-radius: 5pt; padding: 0.9em 1em; margin: 1.2em 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; tab-size: 4; }}
 pre code {{ background: none; padding: 0; font-size: 1em; }}
 p.math {{ text-align: center; margin: 1em 0; }}
-img.math {{ max-width: none; }}
 mark {{ background: {wash}; color: inherit; border-radius: 2pt; padding: 0 0.1em; }}
 blockquote {{ margin: 1.2em 0; padding: 0.1em 0 0.1em 1em; border-left: 2pt solid {accent}; }}
 blockquote > :last-child {{ margin-bottom: 0; }}

@@ -167,6 +167,12 @@ pub fn install(accent_key: &str, cx: &mut App) {
 /// `sync_system_appearance` elsewhere: a pinned appearance would flip
 /// with the system.
 pub fn apply(appearance: &str, window: Option<&mut Window>, cx: &mut App) {
+    // The system's own parts in the window (an iPhone's keyboard, its
+    // edit menu, a sheet of its) wear it too; first, so the system's
+    // appearance read next is the system's and not the one asked.
+    if let Some(w) = window.as_deref() {
+        crate::sys::interface_style(w, appearance);
+    }
     match appearance {
         "light" => Theme::change(ThemeMode::Light, window, cx),
         "dark" => Theme::change(ThemeMode::Dark, window, cx),

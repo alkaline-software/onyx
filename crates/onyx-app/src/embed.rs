@@ -38,7 +38,7 @@
 //! note, with the zoom where a line has its place and width, and a picture drawn here at its zoom as a
 //! PDF's one page. `docs/window.md`, Assets.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -161,6 +161,8 @@ struct Leaf {
 }
 
 pub(crate) struct Embed {
+    /// Where the bar's More button was last drawn, so its menu drops from under it.
+    more_box: Rc<Cell<Bounds<Pixels>>>,
     path: PathBuf,
     /// Which of the note's frames of this file it is, the first being 0.
     nth: usize,
@@ -260,7 +262,7 @@ impl Embed {
         } else {
             Body::Picture
         };
-        let mut me = Self { path, nth, note, store, body, focus: cx.focus_handle(), size: (0., 0.), scroll: ScrollHandle::new(), zoom: None, leaves: HashMap::new(), kept: None, drawing: None, seen: 0..0, sel: None, selecting: false, page_field: None, shown_page: usize::MAX, want: None, measured: None, sheet: false, room: 0., measured_room: 0., natural: None, last_k: None, side_open: false, side_list: List::Pages, side_at: None, side_scroll: ScrollHandle::new(), thumbs: HashMap::new(), thumbing: false, followed: usize::MAX, folds: HashMap::new(), renaming: None, hovered: false, head_hovered: false, head_down: 0., bar_on: false, bar_since: None, card: None, tab: None, _subs: Vec::new() };
+        let mut me = Self { more_box: Rc::default(), path, nth, note, store, body, focus: cx.focus_handle(), size: (0., 0.), scroll: ScrollHandle::new(), zoom: None, leaves: HashMap::new(), kept: None, drawing: None, seen: 0..0, sel: None, selecting: false, page_field: None, shown_page: usize::MAX, want: None, measured: None, sheet: false, room: 0., measured_room: 0., natural: None, last_k: None, side_open: false, side_list: List::Pages, side_at: None, side_scroll: ScrollHandle::new(), thumbs: HashMap::new(), thumbing: false, followed: usize::MAX, folds: HashMap::new(), renaming: None, hovered: false, head_hovered: false, head_down: 0., bar_on: false, bar_since: None, card: None, tab: None, _subs: Vec::new() };
         // Its pages leave the GPU with it, as `let_go` lets them go.
         cx.on_release(|me: &mut Self, cx| {
             let images: Vec<_> = me.leaves.drain().chain(me.thumbs.drain()).map(|(_, leaf)| leaf.image).collect();
@@ -1810,7 +1812,15 @@ impl Embed {
                 }
             }));
         }
-        right = right.child(self.button("embed-more", "icons/ellipsis.svg", t("More"), cx, |me, ev, _, cx| me.more(ev.position(), cx)));
+        let more_box = self.more_box.clone();
+        right = right.child(
+            self.button("embed-more", "icons/ellipsis.svg", t("More"), cx, |me, ev, _, cx| {
+                let b = me.more_box.get();
+                me.more(if b.size.width > px(0.) { point(b.origin.x, b.bottom() + px(4.)) } else { ev.position() }, cx)
+            })
+            .relative()
+            .child(canvas(move |b, _, _| more_box.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full()),
+        );
         let side = side.then(|| self.button("embed-side", "icons/panel-left.svg", t("Toggle Sidebar"), cx, |me, _, _, cx| me.toggle_side(cx)).ml(px(-4.)).when(self.side_open, |d| d.bg(theme.muted)));
         // The name, or the field it is renamed in.
         let label = match self.renaming.clone() {

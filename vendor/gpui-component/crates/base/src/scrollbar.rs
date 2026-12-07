@@ -1144,7 +1144,12 @@ impl Element for Scrollbar {
             let settling = scrollbar_state.get().born.elapsed().as_secs_f32() < SETTLE;
             let time = if settling { scrollbar_state.get().last_scroll_time } else { Some(Instant::now()) };
             scrollbar_state.set(scrollbar_state.get().with_last_scroll(self.scroll_handle.offset(), time));
-            cx.notify(view_id);
+            // The next frame starts the bar's wait to fade. Asked for in
+            // paint, a view's notify marks no frame due: the last frame of
+            // a scroll left the bar shown until something else drew, which
+            // on a Mac is the caret's blink and on an iPhone may be nothing.
+            // (Studio change.)
+            window.request_animation_frame();
         }
 
         window.with_content_mask(
@@ -1224,9 +1229,13 @@ impl Element for Scrollbar {
                         window.on_mouse_event({
                             let state = scrollbar_state.clone();
                             let scroll_handle = self.scroll_handle.clone();
+                            let bar_hitbox = state_bar_hitbox.clone();
 
-                            move |event: &MouseDownEvent, phase, _, cx| {
-                                if phase.bubble() && bounds.contains(&event.position) {
+                            // A press on a card over the bar is the card's:
+                            // the bar takes it only where its own hitbox is
+                            // under the pointer. (Studio addition.)
+                            move |event: &MouseDownEvent, phase, window, cx| {
+                                if phase.bubble() && bounds.contains(&event.position) && bar_hitbox.is_hovered(window) {
                                     cx.stop_propagation();
 
                                     if thumb_bounds.contains(&event.position) {

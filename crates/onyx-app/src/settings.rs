@@ -329,7 +329,10 @@ impl Shell {
             .overflow_hidden()
             .map(|d| {
                 if narrow {
-                    d.size_full()
+                    // To the screen's foot, under the home indicator, as
+                    // a note's page runs: cut at the room's foot, its rows
+                    // ended on a straight line over a bare band.
+                    d.absolute().top_0().left_0().right_0().bottom(-crate::widgets::reach().1)
                 } else {
                     let (w, h) = (SETTINGS_W.min(room.width - px(32.)), SETTINGS_H.min(room.height - px(32.)));
                     // The page rounds its own corners: a clip is a rectangle.
@@ -474,7 +477,7 @@ impl Shell {
                                     .relative()
                                     .flex_1()
                                     .min_h_0()
-                                    .child(v_flex().id("settings-body").flex_1().min_h_0().relative().top(self.scrollers.stretch_of(&self.settings_scroll)).overflow_y_scroll().track_scroll(&self.settings_scroll).px(page_x).pt(px(2.)).pb(px(24.)).child(page_in(format!("page-{section}"), v_flex().gap(px(18.)).children(rows))))
+                                    .child(v_flex().id("settings-body").flex_1().min_h_0().relative().top(self.scrollers.stretch_of(&self.settings_scroll)).overflow_y_scroll().track_scroll(&self.settings_scroll).px(page_x).pt(px(2.)).pb(px(24.) + if narrow { crate::widgets::reach().1 } else { px(0.) }).child(page_in(format!("page-{section}"), v_flex().gap(px(18.)).children(rows))))
                                     .vertical_scrollbar(&self.settings_scroll)
                             }),
                     ),
@@ -1664,7 +1667,7 @@ impl Shell {
             .child(t(name))
             .child(Icon::default().path("icons/chevron-down.svg").with_size(px(hand(12.))).text_color(theme.muted_foreground))
             .into_any_element();
-        let language = div().when(!on, |d| d.opacity(0.45).occlude()).child(pill);
+        let language = crate::widgets::dimmed(pill, !on);
         // In a compact window the switch is at the name's right, as a
         // switch is on an iPhone, and the language under them.
         if NARROW.get().is_some() {

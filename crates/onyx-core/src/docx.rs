@@ -220,7 +220,7 @@ impl Writer<'_> {
             match w {
                 Inline::Text(t) => out += &self.text_run(t, look),
                 Inline::Code(t) => out += &self.text_run(t, &Run { style: Some("CodeChar"), shade: Some(self.chip.clone()), ..look.clone() }),
-                Inline::Math(m, block) => out += &self.formula(m, *block, look),
+                Inline::Math(m, block) => out += &self.formula(m, *block, self.room, look),
                 Inline::Break => out += "<w:r><w:br/></w:r>",
                 Inline::Marked(mark, inner) => {
                     let mut l = look.clone();
@@ -350,7 +350,7 @@ impl Writer<'_> {
     /// A formula as the PDF sets it, a picture lowered under the words'
     /// baseline as far as it reaches; its LaTeX as code where it cannot be
     /// set. Each formula's file is written once.
-    fn formula(&mut self, m: &str, block: bool, look: &Run) -> String {
+    fn formula(&mut self, m: &str, block: bool, room: f64, look: &Run) -> String {
         let m = m.trim();
         let Some(f) = self.math.set(m, block) else { return self.text_run(m, &Run { style: Some("CodeChar"), ..look.clone() }) };
         let key = (m.to_string(), block);
@@ -363,9 +363,11 @@ impl Writer<'_> {
                 name
             }
         };
+        // One wider than its room is drawn smaller, as a picture is.
+        let scale = (room / f.width).min(1.);
         // Word's position is in half points, down when below zero.
-        let lower = (f.depth * 2.).round() as i64;
-        format!("<w:r><w:rPr><w:position w:val=\"-{lower}\"/></w:rPr>{}</w:r>", self.drawing(&name, f.width, f.height, m))
+        let lower = (f.depth * scale * 2.).round() as i64;
+        format!("<w:r><w:rPr><w:position w:val=\"-{lower}\"/></w:rPr>{}</w:r>", self.drawing(&name, f.width * scale, f.height * scale, m))
     }
 
     /// A paragraph's properties, in the order Word's schema asks. `rule`
@@ -456,7 +458,7 @@ impl Writer<'_> {
                 self.para(&placed, &runs)
             }
             Block::Math(m) => {
-                let runs = self.formula(m, true, &Run::default());
+                let runs = self.formula(m, true, self.room_at(at), &Run::default());
                 self.para(&Place { align: Some(Align::Center), number: None, ..at.clone() }, &runs)
             }
             Block::List { start, items } => self.list(*start, items, at),

@@ -82,7 +82,7 @@ const GUTTER: f32 = 28.;
 /// the note keeps the most of it, and the vault's row keeps room for a
 /// name beside its three tools. A name cut short says itself whole
 /// under the pointer (`tree_row`).
-const TREE_W: f32 = 170.;
+const TREE_W: f32 = 190.;
 use crate::tabs::{Item, TabHost, Tabs};
 /// A note written this long after its first change, as a tab's is.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
@@ -176,6 +176,15 @@ struct Naming {
 }
 
 pub(crate) struct MenuNote {
+    /// The main window is mid-update and asks this note something (its
+    /// tabs of files it is removing let go): it is not to be read now, and
+    /// has written its own copies already.
+    main_busy: bool,
+    /// What was asked and could not be done (a name taken), hung over the
+    /// note a few seconds as the main window's notice is, and the last one
+    /// for its going.
+    notice: Option<(SharedString, Instant)>,
+    last_notice: Option<SharedString>,
     /// The notes open, a tab each in the row's order, the one showing, and
     /// the ones closed, the latest last, for Reopen Closed Tab.
     tabs: Vec<Held>,
@@ -242,6 +251,9 @@ impl MenuNote {
     pub(crate) fn new(cx: &mut Context<Self>) -> Self {
         let cfg = Config::load();
         let mut this = Self {
+            main_busy: false,
+            notice: None,
+            last_notice: None,
             tabs: Vec::new(),
             shown: None,
             closed: Vec::new(),
@@ -826,7 +838,7 @@ impl MenuNote {
         let Some(h) = self.tabs.get_mut(i) else { return };
         h.save_due = None;
         let path = h.path.clone();
-        if let Some(shell) = main_shell(cx).filter(|s| s.read(cx).has_note(&path)) {
+        if let Some(shell) = main_shell(cx).filter(|_| !self.main_busy).filter(|s| s.read(cx).has_note(&path)) {
             h.dirty = false;
             shell.update(cx, |s, cx| s.save_note_now(&path, cx));
             return;
@@ -935,12 +947,62 @@ impl MenuNote {
                 let moves = [(path, to)];
                 crate::file_undo::record(crate::file_undo::Kind::Renamed, moves.to_vec(), cx);
                 self.follow_moves(&moves, cx);
-                if let Some(shell) = main_shell(cx) {
+                if let Some(shell) = main_shell(cx).filter(|_| !self.main_busy) {
                     shell.update(cx, |s, cx| s.moved_elsewhere(&moves, cx));
                 }
             }
-            Err(e) => eprintln!("onyx: the note was not renamed: {e}"),
+            Err(e) => self.say(crate::shell::name_refused(&path, &name, &e), cx),
         }
+    }
+
+    /// A failure said over the note for a few seconds, as the main window says it.
+    fn say(&mut self, words: String, cx: &mut Context<Self>) {
+        let words: SharedString = words.into();
+        self.last_notice = Some(words.clone());
+        self.notice = Some((words, Instant::now()));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(Duration::from_secs(6)).await;
+            let _ = this.update(cx, |n, cx| {
+                if n.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(6)) {
+                    n.notice = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+        cx.notify();
+    }
+
+    /// The notice hung over the note's top, in and out as the main window's.
+    fn render_notice(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let moving = self.motion.presence("notice", self.notice.is_some(), cx);
+        let words = self.notice.as_ref().map(|(w, _)| w.clone()).or_else(|| moving.and_then(|_| self.last_notice.clone()))?;
+        let pill = h_flex()
+            .id("menu-note-notice")
+            .occlude()
+            .h(px(30.))
+            .max_w(relative(0.9))
+            .flex_shrink_0()
+            .items_center()
+            .px(px(14.))
+            .rounded_full()
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow(crate::widgets::float_shadow(theme))
+            .text_size(px(12.5))
+            .text_color(theme.danger)
+            .child(div().min_w_0().truncate().child(words));
+        let hung = div().absolute().top(px(8.)).left_0().right_0().flex().justify_center().child(pill);
+        Some(match moving {
+            Some((coming, serial)) => hung
+                .with_animation(ElementId::NamedInteger("menu-note-notice".into(), serial as u64), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| {
+                    let k = if coming { t } else { 1. - t };
+                    d.top(px(8. - 6. * (1. - k))).opacity(k)
+                })
+                .into_any_element(),
+            None => hung.into_any_element(),
+        })
     }
 
     /// The field found by what it is, never by the tab showing, which may
@@ -1017,8 +1079,12 @@ impl MenuNote {
         let vaults = known_vaults();
         let held = self.path().and_then(|p| vaults.iter().filter(|v| p.starts_with(v)).max_by_key(|v| v.components().count()).cloned());
         let shown = self.browse.vault.clone().filter(|v| vaults.contains(v));
-        let last = UiState::load().menu_vault.filter(|v| vaults.contains(v));
-        let vault = if UiState::load().menu_closed { None } else { held.or(shown).or(last).or_else(|| vaults.first().cloned()) };
+        let ui = UiState::load();
+        let last = ui.menu_vault.clone().filter(|v| vaults.contains(v));
+        // The main window's, as it remembers it: the first in the list was
+        // a stranger's choice, and the vault shown first is the person's.
+        let main = ui.vault.clone().filter(|v| vaults.contains(v));
+        let vault = if ui.menu_closed { None } else { held.or(shown).or(last).or(main).or_else(|| vaults.first().cloned()) };
         if let (Some(root), Some(path)) = (vault.as_ref(), self.path().map(Path::to_path_buf)) {
             let mut up = path.parent();
             while let Some(d) = up.filter(|d| d.starts_with(root) && *d != root.as_path()) {
@@ -1294,6 +1360,12 @@ impl MenuNote {
             });
             let sub = cx.subscribe_in(&input, window, |this, _, ev: &InputEvent, _, cx| match ev {
                 InputEvent::PressEnter { .. } => this.finish_naming(cx),
+                // Left for somewhere else: what was not yet made is not
+                // made, as in the main window's tree.
+                InputEvent::Blur if this.browse.naming.is_some() => {
+                    this.browse.naming = None;
+                    cx.notify();
+                }
                 InputEvent::Change => {
                     if let Some(n) = this.browse.naming.as_mut().filter(|n| n.why.is_some()) {
                         n.why = None;
@@ -1382,7 +1454,10 @@ impl MenuNote {
         if !entries.is_empty() {
             entries.push(Entry::Rule);
         }
-        entries.push(Entry::choice("new", "icons/plus.svg", t("New Vault…")));
+        // A vault is made in the container, which is the main window's to choose.
+        if crate::shell::library::container_now().is_some() {
+            entries.push(Entry::choice("new", "icons/plus.svg", t("New Vault…")));
+        }
         if shown.is_some() {
             entries.push(Entry::choice("close", "icons/close.svg", t("Close Vault")));
         }
@@ -1393,7 +1468,9 @@ impl MenuNote {
     /// A folder's icon and color, chosen on a sheet over the card.
     fn open_folder_look(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.browse.vault.clone() else { return };
-        let picker = cx.new(|cx| crate::folder_look::Picker::new(root, folder, 14., ARROW_H, window, cx));
+        // The window is the card and the room for its shadow under it,
+        // which the sheet is not to count as its own.
+        let picker = cx.new(|cx| crate::folder_look::Picker::new(root, folder, 14., ARROW_H + SHADE, window, cx));
         let sub = cx.subscribe(&picker, |this, _, _: &crate::folder_look::Dismissed, cx| {
             this.folder_look = None;
             this.with_window(|this, window, cx| this.focus_in(window, cx), cx);
@@ -2075,7 +2152,10 @@ impl MenuNote {
             .text_size(px(13.))
             .text_color(theme.foreground.opacity(if lit { 1. } else { 0.88 }))
             .cursor_pointer()
-            .when_some(whole, |d, whole| d.managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)))
+            // Beside the row, over the note: centered over it, a long name's
+            // tip ran past the card's edge into the window's room for its
+            // shadow, and covered the row above.
+            .when_some(whole, |d, whole| d.managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(whole.clone(), window, cx)))
             .child(plate)
             .on_click(cx.listener({
                 let path = path.clone();
@@ -2304,6 +2384,7 @@ impl Render for MenuNote {
                     .child(crate::shell::edge_fade(&scroll, ground, true, px(0.)))
                     .child(crate::shell::edge_fade_at(&scroll, ground, false, Corners { bottom_right: corner, bottom_left: if shown > 0. { px(0.) } else { corner }, ..Default::default() }))
                     .vertical_scrollbar(&scroll)
+                    .children(self.render_notice(&theme, cx))
                     .into_any_element()
             }
             None => self.render_landing(cx),
@@ -2571,7 +2652,14 @@ pub(crate) fn moved(moves: &[(PathBuf, PathBuf)], cx: &mut App) {
 /// are written and closed now, before they go.
 pub(crate) fn let_go(paths: &[PathBuf], cx: &mut App) {
     let Some(note) = cx.try_global::<MenuBarNote>().map(|g| g.0.clone()) else { return };
-    note.update(cx, |n, cx| n.let_go(paths, cx));
+    // Asked from inside the main window's update, which has written its
+    // own tabs of these files and closed them: this note writes its own
+    // copies without asking the main window, which cannot be read now.
+    note.update(cx, |n, cx| {
+        n.main_busy = true;
+        n.let_go(paths, cx);
+        n.main_busy = false;
+    });
 }
 
 /// Files ⌘Z brought back in the main window: the menu bar note's tabs of

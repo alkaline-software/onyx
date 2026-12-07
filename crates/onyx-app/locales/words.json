@@ -1304,6 +1304,15 @@
     "de": "Umbenennen",
     "es": "Renombrar"
   },
+  "Reopen Closed Note": {
+    "zh-Hans": "重新打开关闭的笔记",
+    "zh-Hant": "重新開啟關閉的筆記",
+    "ja": "閉じたノートを再び開く",
+    "ko": "닫은 노트 다시 열기",
+    "fr": "Rouvrir la note fermée",
+    "de": "Geschlossene Notiz wieder öffnen",
+    "es": "Reabrir la nota cerrada"
+  },
   "Reopen Closed Tab": {
     "zh-Hans": "重新打开关闭的标签页",
     "zh-Hant": "重新開啟關閉的標籤頁",

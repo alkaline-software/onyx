@@ -1374,6 +1374,30 @@ pub fn set_window_ground(window: &gpui::Window, ground: gpui::Rgba) {
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn set_window_ground(_window: &gpui::Window, _ground: gpui::Rgba) {}
 
+/// The appearance the system draws its own parts of the window in (an
+/// iPhone's keyboard and edit menu): Onyx's own when one is chosen, the
+/// system's for `system`. Left to the system, a dark Onyx had a light
+/// keyboard under it.
+#[cfg(target_os = "ios")]
+pub fn interface_style(window: &gpui::Window, appearance: &str) {
+    use objc2_ui_kit::UIUserInterfaceStyle;
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::UiKit(handle) = handle.as_raw() else { return };
+    // SAFETY: the handle's view is the window's own UIView, alive while the window is, and this is the main thread.
+    let view: &objc2_ui_kit::UIView = unsafe { handle.ui_view.cast().as_ref() };
+    let style = match appearance {
+        "dark" => UIUserInterfaceStyle::Dark,
+        "light" => UIUserInterfaceStyle::Light,
+        _ => UIUserInterfaceStyle::Unspecified,
+    };
+    if let Some(native) = view.window() {
+        native.setOverrideUserInterfaceStyle(style);
+    }
+}
+#[cfg(not(target_os = "ios"))]
+pub fn interface_style(_window: &gpui::Window, _appearance: &str) {}
+
 /// For a probe: words typed as an iPhone's keyboard types them, handed by
 /// UIKit's own `insertText:` to the view that has the keyboard, or with no
 /// words its delete key (`deleteBackward`). Whether a view took them. This

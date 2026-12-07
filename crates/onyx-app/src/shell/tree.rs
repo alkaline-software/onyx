@@ -444,7 +444,7 @@ impl Shell {
             Kind::Removed => file_undo::run_removal(&moves, cx),
             Kind::Renamed => moves.iter().try_for_each(|(from, to)| {
                 let name = to.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                self.rename_quietly(from, &name, window, cx).map(|_| ())
+                self.rename_quietly(from, &name, window, cx).map(|_| ()).map_err(|e| e.to_string())
             }),
             Kind::Moved => self.move_back(&moves, window, cx),
         };

@@ -381,6 +381,8 @@ upstream revision finds them.
 
 81. `crates/base/src/scrollbar.rs` (the bar's move listener): the bar and its thumb light under the pointer only while the bar's own hitbox is hovered, not wherever the pointer is within their bounds. The listener is the window's and hears every move, so a sheet's card or a menu over a scroller lit the scroller's bar under it.
 
+82. `crates/base/src/scrollbar.rs` (paint, the bar's press listener): the frame after a scroll's last step is asked for with `request_animation_frame`, not a notify of the view, which gpui drops while it draws: after a finger's scroll on an iPhone nothing else drew, and the bar stayed shown and never faded. A press lands on the bar only while the bar's own hitbox is hovered, so a press on a menu or a card over it does not move the scroller under it. Marked `(Studio change.)` and `(Studio addition.)`.
+
 ## Updating
 
 Check out the new upstream revision, copy the four crates over these, re-apply

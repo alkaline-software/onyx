@@ -827,3 +827,13 @@ pub fn press_off<E: InteractiveElement>(el: E, off: impl Fn(&MouseDownEvent, &mu
         right(e, window, cx)
     })
 }
+
+/// A control that does not apply here, dimmed in its place and dead to the
+/// pointer: a layer over it occludes, since an element's own `occlude`
+/// hides only what was drawn before it, never its children.
+pub fn dimmed(el: impl IntoElement, off: bool) -> AnyElement {
+    if !off {
+        return el.into_any_element();
+    }
+    div().relative().opacity(0.45).child(el).child(div().absolute().inset_0().occlude()).into_any_element()
+}
