@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.6.2
+
+1. **The sidebar, after Emaki's.** The vault's name heads the tree with New Note, New Folder and Collapse beside it, Notes and Assets are two pills, and the vault switch sits at the foot; the menu bar note's tree is the same.
+2. **Names in place.** A note, a folder, a tab or the vault is renamed where its name stands, and a new one is named in the row where it will be, a folder first in its folder.
+3. **The editor.** Lists, bare links, code among words, headings and tables read as in Emaki, and a table stays quick to type in.
+4. **Export.** Eight choices in three groups, an icon for each format, lists that drop from under their button, and formulas in Word and web pages.
+5. **The pointer.** Under a sheet or a menu nothing of the page lights, and beside it the page answers as ever.
+6. **iPhone and iPad.** The bar over the keyboard scrolls to all its tools, the keyboard follows a dark Onyx, and Settings run to the screen's foot.
+
+**Fixes**
+
+- Deleting a note open in the menu bar note no longer closes Onyx.
+- The scrollbar fades after a finger's scroll.
+- A rename refused in the menu bar note says why.
+- Settings' language list opens once, and no words show as codes.
+- Onyx starts with less memory.
+
 ## v0.6.1
 
 1. **Assets in Onyx's folder.** A vault's pictures and files move from `.assets` into `.onyx/assets` the first time it opens, and every link to them moves with them.

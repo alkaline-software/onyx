@@ -7506,7 +7506,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 
 [[package]]
 name = "onyx-app"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "async-lock",
@@ -7552,7 +7552,7 @@ dependencies = [
 
 [[package]]
 name = "onyx-core"
-version = "0.6.1"
+version = "0.6.2"
 dependencies = [
  "anyhow",
  "calamine",
@@ -13159,7 +13159,7 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "objc2-metal 0.3.2",
  "objc2-quartz-core 0.3.2",
- "ordered-float 5.5.0",
+ "ordered-float 4.6.0",
  "profiling",
  "range-alloc",
  "raw-window-handle",
