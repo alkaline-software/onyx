@@ -157,6 +157,11 @@ if (!"--no-pictures" %in% flags) {
 
 # To review: a submission with this version in it, sent.
 if ("--submit" %in% flags) {
+  # A version rejected stays in its submission, which the API will not send
+  # again ("Version is not ready to be submitted yet") nor let it into a new
+  # one; the store's own page does (docs/ios.md, The review).
+  held <- api("GET", sprintf("/v1/reviewSubmissions?filter[app]=%s&filter[platform]=IOS&filter[state]=UNRESOLVED_ISSUES", app$id))$data
+  if (length(held)) stop("store-ios: ", version, " is in a rejected submission: on the store's App Review page open it, press Edit on the version, then Update Review on the version's page, then Resubmit to App Review (docs/ios.md, The review)", call. = FALSE)
   sub <- api("POST", "/v1/reviewSubmissions", list(type = "reviewSubmissions", attributes = list(platform = "IOS"), relationships = list(app = one("apps", app$id))))$data
   api("POST", "/v1/reviewSubmissionItems", list(type = "reviewSubmissionItems", relationships = list(reviewSubmission = one("reviewSubmissions", sub$id), appStoreVersion = one("appStoreVersions", mine$id))))
   api("PATCH", paste0("/v1/reviewSubmissions/", sub$id), list(type = "reviewSubmissions", id = sub$id, attributes = list(submitted = TRUE)))
