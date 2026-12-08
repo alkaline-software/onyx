@@ -1093,8 +1093,10 @@ impl Editor {
         if !self.find_query.is_empty() {
             self.refind();
         }
+        let started = Instant::now();
         let old = self.text_changed(cx);
         self.give_capital(&old, cx);
+        trace("after_edit(writing)", started);
         // A caret a change leaves on a picture's line (a picture just
         // typed) stays in the line, which shows as written; a paste
         // selects what it brought whole after (`hold_brought`).

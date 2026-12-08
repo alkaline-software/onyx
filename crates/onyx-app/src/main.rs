@@ -435,10 +435,12 @@ fn main() {
     // anything else.
     #[cfg(windows)]
     velopack::VelopackApp::build().run();
-    // A probe's trace to a file it names (`ONYX_TRACE=/path`): an app a UI
-    // test starts in a simulator has no console to print to.
+    // A probe's trace to a file it names (`ONYX_TRACE=/path`, or `~/` and
+    // a path in the app's home, as on a device): an app a UI test starts in
+    // a simulator has no console to print to, and one on a device none a
+    // probe can keep.
     #[cfg(unix)]
-    if let Some(path) = std::env::var("ONYX_TRACE").ok().filter(|p| p.starts_with('/')) {
+    if let Some(path) = onyx_core::paths::from_env("ONYX_TRACE").filter(|p| p.is_absolute()) {
         use std::os::fd::AsRawFd as _;
         unsafe extern "C" {
             fn dup2(from: i32, to: i32) -> i32;

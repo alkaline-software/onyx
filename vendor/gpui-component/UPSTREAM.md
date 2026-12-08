@@ -383,6 +383,8 @@ upstream revision finds them.
 
 82. `crates/base/src/scrollbar.rs` (paint, the bar's press listener): the frame after a scroll's last step is asked for with `request_animation_frame`, not a notify of the view, which gpui drops while it draws: after a finger's scroll on an iPhone nothing else drew, and the bar stayed shown and never faded. A press lands on the bar only while the bar's own hitbox is hovered, so a press on a menu or a card over it does not move the scroller under it. Marked `(Studio change.)` and `(Studio addition.)`.
 
+83. `crates/ui/src/notification.rs` (`NotificationList::new`, `tick`, `push`): the clock that moves the notifications in, on and out runs from a push until none is left (`ticking`). Upstream started it with the list, which every window's `Root` makes, and never stopped it: every window woke 20 times a second for the life of the app with no notification to show, 400 idle wakeups in 20 seconds and 0.23% of a core on an iPad at rest. Marked `(Studio addition.)` and `(Studio change.)`.
+
 ## Updating
 
 Check out the new upstream revision, copy the four crates over these, re-apply

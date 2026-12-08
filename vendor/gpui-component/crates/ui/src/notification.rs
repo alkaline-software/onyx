@@ -478,31 +478,48 @@ pub struct NotificationList {
     stacks: Vec<(Anchor, AnchorStack)>,
     focus_handle: FocusHandle,
     _subscriptions: HashMap<NotificationId, Subscription>,
+    /// Whether the clock that moves the notifications runs. (Studio
+    /// addition.)
+    ticking: bool,
 }
 
 impl NotificationList {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(_window: &mut Window, cx: &mut Context<Self>) -> Self {
+        Self {
+            notifications: ToastManager::new(ToastMotion::sonner()),
+            stacks: Vec::new(),
+            focus_handle: cx.focus_handle().tab_stop(true),
+            _subscriptions: HashMap::new(),
+            ticking: false,
+        }
+    }
+
+    /// The clock that moves the notifications in, on and out, every 50 ms
+    /// while there is one, and not at all while there is none. (Studio
+    /// change: upstream started it with the list and never stopped it, so
+    /// every window woke 20 times a second with nothing to show.)
+    fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.ticking {
+            return;
+        }
+        self.ticking = true;
         let view = cx.entity().downgrade();
         cx.spawn_in(window, async move |_, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(50))
                     .await;
-                if view
-                    .update_in(cx, |view, window, cx| view.advance(window, cx))
-                    .is_err()
-                {
+                let more = view.update_in(cx, |view, window, cx| {
+                    view.advance(window, cx);
+                    view.ticking = !view.notifications.is_empty();
+                    view.ticking
+                });
+                if !more.unwrap_or(false) {
                     break;
                 }
             }
         })
         .detach();
-        Self {
-            notifications: ToastManager::new(ToastMotion::sonner()),
-            stacks: Vec::new(),
-            focus_handle: cx.focus_handle().tab_stop(true),
-            _subscriptions: HashMap::new(),
-        }
     }
 
     fn is_expanded(&self) -> bool {
@@ -561,7 +578,7 @@ impl NotificationList {
     pub fn push(
         &mut self,
         notification: impl Into<Notification>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         let notification = notification.into();
@@ -593,6 +610,7 @@ impl NotificationList {
             },
             cx.background_executor().now(),
         );
+        self.tick(window, cx);
         cx.notify();
     }
 

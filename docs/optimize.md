@@ -19,7 +19,7 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **Nothing large is copied to read a little of it, or held whole to pass it on.** A carried font's family is read from its name table where the file lies (`fonts::table_in`), not from a copy of all its tables: the faces of Chinese are 8 to 26 MB each, every face is asked at launch, and the allocator kept 45 MB of the copies it freed for as long as the app ran. A face's pack comes to a file, its sum taken as it comes, and each face goes from it to its own file through a buffer (`faces::fetch`): held whole, Download All left the allocator keeping 97 MB.
 - **A file read for many asks is read once.** A PDF is parsed once while it is unchanged, the last few kept (`preview::open_pdf`); its pages are kept within a size (`KEEP_BYTES`), not a count; its text, a glyph and its place each, is read a page at a time where the pointer comes, and whole only for the find or Select All. The vault's files are listed for a picture's source at most every two seconds (`Pictures::files`).
 - **What the network could not give is not asked again at once.** A link card's page that could not be reached is kept as failed for an hour; one link is fetched once at a time; the cache's names are a hash that stays the same between builds, and files not written for two months go at launch (`link_card::prune`).
-- **A clock runs only while it has something to move, in a window someone can see.** The caret blinks only in the window in front (`Editor::active`), and stops when the menu bar note's window goes (`Editor::window_gone`). The terminal sleeps until a shell writes (`TermPanel::bell`) or its cursor's blink turns, never on a poll. The vault's watcher sleeps until a change comes (`watch_changes`).
+- **A clock runs only while it has something to move, in a window someone can see.** The caret blinks only in the window in front (`Editor::active`), and stops when the menu bar note's window goes (`Editor::window_gone`). The terminal sleeps until a shell writes (`TermPanel::bell`) or its cursor's blink turns, never on a poll. The vault's watcher sleeps until a change comes (`watch_changes`). The toolkit's notifications move on a clock only while one shows (`vendor/gpui-component/UPSTREAM.md`, 83): started with every window and never stopped, it woke an iPad 20 times a second at rest.
 - **A change on the disk costs what it changed.** A note's own words changed, an autosave among them, read the note again and walk no tree; a file's times, rights or extended attributes (iCloud and Spotlight touch them all day) are no change (`vault::quiet`).
 - **A window that is closed does no work for what it would show.** The menu bar note, closed, takes the main window's typing once as it opens (`MenuNote::catch_up`), not at every key.
 - **What a window starts goes with it:** the terminal's shells end with the panel (`impl Drop for TermPanel`).
@@ -38,6 +38,34 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 ## Log
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
+
+### An iPad and an iPhone in the hand, 2026-12-08
+
+Covers `e439cc5` to the commit that adds this entry, and what the entries below left for later on a device: the iPad Pro 11-inch (M5) and the iPhone 17 Pro, the release build put on each (`scripts/ios-app.sh --device`), a copy of the QA vault in the app's own folder (`tmp/m`), never its owner's iCloud. Their frames and keys from `ONYX_TRACE='~/tmp/m/<file>'` brought back with `devicectl`; their idle cost from Instruments' Activity Monitor (`scripts/activity.R`, `docs/ios.md`, Checking), the note of 120 lines open, from 10 seconds after launch for 20.
+
+| At rest, a note open | `e439cc5` | This pass |
+|---|---|---|
+| The iPad | 0.229% of a core, 401 idle wakeups in 20 s (20.2 a second), 158 MB | 0.007% of a core, 7 idle wakeups in 19 s, 160 MB |
+| The iPhone | 0.660% of a core, 312 idle wakeups in 18 s (16.7 a second), 164 MB | 0.007 and 0.018% of a core, 6 and 8 idle wakeups in 18 s, 141 to 148 MB (two runs) |
+
+Measured once, on the iPad on `e439cc5` with the key's trace added, on the iPhone on this pass; the fix below draws nothing and touches no key:
+
+| | The iPad | The iPhone |
+|---|---|---|
+| A frame of the long note scrolling, six pans down and six up, from the window's render to its thread free | 2.2 to 2.4 ms, 2.9 at the 90th, 3.5 to 3.6 at the 99th (1,905 and 1,914 frames in two runs); 120 frames a second while it moves, none at rest | 2.3 to 2.4 ms, 2.8 at the 90th, 3.1 to 3.2 at the 99th (2,201 and 2,187 frames); the same |
+| A key typed at the end of a note of 20,000 lines (1.3 MB): the note read again (`after_edit(analyze+renumber)`) | 5.75 ms, 6.3 at most (44 keys) | 6.7 and 7.5 ms, 8.3 at most (44 keys, two runs) |
+| The same key: the marks carried, the letter told from a paste, the capital (`after_edit(writing)`) | 0.10 ms; 6.5 ms for a key given a capital, which is an edit of its own and reads the note again | 0.11 ms; 7.7 to 8.6 ms for a key given a capital |
+
+| On the Mac, a release build each, the sample vault, idle from 10 s for 20 | `e439cc5` | This pass |
+|---|---|---|
+| A vault open, nothing open | 0.35 to 0.40% of a core, 136 MB | 0.00% of a core, 136 to 137 MB |
+| A note open | 0.25 to 0.30% of a core, 244 MB | 0.00% of a core, 244 to 247 MB |
+
+Found and fixed:
+- Every window woke 20 times a second for as long as the app ran: the toolkit's notification list, which every window's `Root` makes, moved its notifications on a clock of 50 ms started with the list and never stopped, and Onyx shows none. The Time Profiler on the iPad, with a build that kept its symbols, found it on the main thread (`NotificationList::new`'s task); a simulator woke 7 times in 20 seconds and did not show it. The clock runs from a push until none is left (`vendor/gpui-component/UPSTREAM.md`, 83).
+
+Looked at and left as they are:
+- A key in a note of 20,000 lines reads the whole note again (`markdown::analyze`), as since v0.5.0: 5.75 ms on the iPad, 6.7 to 7.5 on the iPhone, against a frame of 8.3 ms, so on the iPhone a key in a note that long comes near to a frame's whole length; a note of usual length costs a fraction of it. Reading only the block a key changed would bring it down; not done, since the parser's reading of a block depends on the blocks around it (a fence opened above, a list's run). It is the first thing to take up if notes that long are met.
 
 ### Emaki's spelling, grammar and capitals, 2026-12-08
 
