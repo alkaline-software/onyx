@@ -14,7 +14,8 @@ use super::text_input::TextInputView;
 use super::{CallbackSlot, IosDisplay, platform::IosPlatformState};
 use gpui::{
     AnyWindowHandle, BackGestureEvent, BackGesturePhase, Bounds, Capslock, Corners, DevicePixels,
-    DispatchEventResult, DisplayId, Edges, GpuSpecs, Modifiers, Pixels, PlatformAtlas,
+    DispatchEventResult, DisplayId, Edges, GpuSpecs, KeyDownEvent, KeyUpEvent, Keystroke,
+    Modifiers, ModifiersChangedEvent, Pixels, PlatformAtlas,
     PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point, PromptButton,
     PromptLevel, RequestFrameOptions, Scene, Size, TextInputConfiguration, TextInputStateChange,
     TouchEvent, TouchId, TouchPhase, WindowAppearance, WindowBackgroundAppearance, WindowBounds,
@@ -27,13 +28,13 @@ use gpui_apple::{
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, ProtocolObject};
 use objc2::{
-    AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    AnyThread, ClassType, DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send,
     sel,
 };
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
-    NSArray, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSRunLoop,
-    NSRunLoopCommonModes, NSSet, NSValue,
+    NSArray, NSNotification, NSNotificationCenter, NSObject, NSObjectNSDelayedPerforming,
+    NSObjectProtocol, NSRunLoop, NSRunLoopCommonModes, NSSet, NSValue,
 };
 use objc2_quartz_core::{
     CAFrameRateRange, CAMetalDisplayLink, CAMetalDisplayLinkDelegate, CAMetalDisplayLinkUpdate,
@@ -45,7 +46,7 @@ use objc2_ui_kit::{
 };
 use objc2_ui_kit::{
     UICornerConfiguration, UICornerRadius, UIEvent, UIGestureRecognizer,
-    UIGestureRecognizerDelegate, UIPanGestureRecognizer, UIRectCorner, UIRectEdge, UIScreen,
+    UIGestureRecognizerDelegate, UIPanGestureRecognizer, UIPress, UIPressesEvent, UIRectCorner, UIRectEdge, UIScreen,
     UIScreenEdgePanGestureRecognizer, UIScrollTypeMask, UITouch, UITraitCollection,
     UITraitEnvironment, UIUserInterfaceLayoutDirection, UIUserInterfaceStyle, UIView,
     UIViewAutoresizing, UIViewController, UIWindow, UIWindowScene,
@@ -61,6 +62,10 @@ use std::{
 };
 
 const KEYBOARD_DISMISS_DISTANCE: Pixels = px(24.);
+/// (Studio addition.) A key held repeats after this long, then every
+/// `KEY_REPEAT`, as the system's text views repeat one by default.
+const KEY_REPEAT_DELAY: f64 = 0.5;
+const KEY_REPEAT: f64 = 0.083;
 
 #[derive(Clone, Copy)]
 struct KeyboardDismissTouch {
@@ -218,6 +223,43 @@ define_class!(
             self.handle_touches(touches, event);
         }
 
+        // (Studio addition.) The view takes a hardware keyboard's keys
+        // whenever no text has the system's keyboard, so a binding such as
+        // cmd-n works with nothing being written (`press_began`).
+        #[unsafe(method(canBecomeFirstResponder))]
+        fn can_become_first_responder(&self) -> bool {
+            true
+        }
+
+        #[unsafe(method(pressesBegan:withEvent:))]
+        fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            let rest = self.ivars().with_window(|window| window.presses_began(presses, false));
+            if let Some(rest) = pass_on(presses, rest) {
+                unsafe { let _: () = msg_send![super(self), pressesBegan: &*rest, withEvent: event]; }
+            }
+        }
+
+        #[unsafe(method(pressesEnded:withEvent:))]
+        fn presses_ended(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            let rest = self.ivars().with_window(|window| window.presses_ended(presses));
+            if let Some(rest) = pass_on(presses, rest) {
+                unsafe { let _: () = msg_send![super(self), pressesEnded: &*rest, withEvent: event]; }
+            }
+        }
+
+        #[unsafe(method(pressesCancelled:withEvent:))]
+        fn presses_cancelled(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            let rest = self.ivars().with_window(|window| window.presses_ended(presses));
+            if let Some(rest) = pass_on(presses, rest) {
+                unsafe { let _: () = msg_send![super(self), pressesCancelled: &*rest, withEvent: event]; }
+            }
+        }
+
+        #[unsafe(method(repeatKey))]
+        fn repeat_key(&self) {
+            self.ivars().with_window(IosWindowState::repeat_key);
+        }
+
         #[unsafe(method(handleScroll:))]
         fn handle_scroll(&self, recognizer: &UIPanGestureRecognizer) {
             self.ivars()
@@ -254,6 +296,26 @@ impl MetalView {
                 .with_window(|window| window.handle_touch(&touch, event));
         }
     }
+}
+
+/// (Studio addition.) The presses a responder passes on to the next: all of
+/// them when the window is gone, else those the window did not take.
+pub(super) fn pass_on(
+    presses: &NSSet<UIPress>,
+    rest: Option<Vec<Retained<UIPress>>>,
+) -> Option<Retained<NSSet<UIPress>>> {
+    match rest {
+        None => Some(presses.retain()),
+        Some(rest) if rest.is_empty() => None,
+        Some(rest) => Some(NSSet::from_retained_slice(&rest)),
+    }
+}
+
+/// (Studio addition.) Whether a view or one inside it is the first responder:
+/// a field of the app's own (the system's search field on glass) may have
+/// the keys, and the window's view takes them back only when none does.
+fn holds_first_responder(view: &UIView) -> bool {
+    view.isFirstResponder() || view.subviews().iter().any(|v| holds_first_responder(&v))
 }
 
 pub(crate) struct IosWindow {
@@ -320,6 +382,14 @@ pub(crate) struct IosWindowState {
     mouse_position: Cell<Point<Pixels>>,
     /// Current modifiers
     modifiers: Cell<Modifiers>,
+    /// (Studio addition.) The modifier keys held, a bit each (`modifier_key`).
+    held_keys: Cell<u8>,
+    /// (Studio addition.) Each hardware key down and whether the window took
+    /// it, so the press a text view passed on is not dispatched again by the
+    /// view behind it, and its lift goes where its press went.
+    presses: RefCell<Vec<(usize, bool)>>,
+    /// (Studio addition.) The key the window took that is held, repeating.
+    repeating: RefCell<Option<(usize, Keystroke)>>,
     renderer: Mutex<MetalRenderer>,
     /// (Studio addition.) The window's own source of frames and its
     /// delegate, which the link keeps weakly (`start_metal_frames`).
@@ -485,6 +555,9 @@ impl IosWindow {
             keyboard_height: Cell::new(0.),
             mouse_position: Cell::new(Point::default()),
             modifiers: Cell::new(Modifiers::default()),
+            held_keys: Cell::new(0),
+            presses: RefCell::default(),
+            repeating: RefCell::default(),
             renderer: Mutex::new(renderer),
             metal_frames: RefCell::new(None),
             frames_woken: Cell::new(false),
@@ -515,6 +588,146 @@ impl IosWindowState {
         self.window.setWindowScene(Some(scene));
         self.window.makeKeyAndVisible();
         self.handle_layout_change();
+        self.take_keys();
+    }
+
+    /// (Studio addition.) The window's view takes a hardware keyboard's keys
+    /// when no view of the window has them: at launch, and when text lets
+    /// the system's keyboard go (`TextInputView::reconcile_text_input`).
+    pub(super) fn take_keys(&self) {
+        if !holds_first_responder(&self.window) {
+            self.view.becomeFirstResponder();
+        }
+    }
+
+    /// (Studio addition.) A hardware keyboard's keys pressed, as GPUI's
+    /// events: a modifier changes the modifiers, any other key is a
+    /// `KeyDownEvent` for the bindings. Returns the presses the window did
+    /// not take, which the responder passes on: to the system's text input
+    /// when text has the keyboard, which types the key's character, as the
+    /// Mac's backend has the input handler type what no binding took. While
+    /// an input method composes (`composing`), every key is passed on unseen.
+    pub(super) fn presses_began(
+        &self,
+        presses: &NSSet<UIPress>,
+        composing: bool,
+    ) -> Vec<Retained<UIPress>> {
+        let main_thread = MainThreadMarker::new().expect("presses on the main thread");
+        let mut rest = Vec::new();
+        for press in presses {
+            let id = Retained::as_ptr(&press) as usize;
+            if let Some(&(_, taken)) = self.presses.borrow().iter().find(|(seen, _)| *seen == id) {
+                if !taken {
+                    rest.push(press);
+                }
+                continue;
+            }
+            let taken = !composing
+                && press.key(main_thread).is_some_and(|key| {
+                    let code = key.keyCode().0;
+                    if let Some(bit) = modifier_key(code) {
+                        self.set_held_keys(self.held_keys.get() | bit);
+                        return false;
+                    }
+                    let Some(keystroke) = keystroke(&key) else { return false };
+                    self.modifiers.set(keystroke.modifiers);
+                    let taken = self.dispatch_key(keystroke.clone(), false);
+                    if taken {
+                        self.repeating.replace(Some((id, keystroke)));
+                        self.schedule_repeat(KEY_REPEAT_DELAY);
+                    }
+                    taken
+                });
+            self.presses.borrow_mut().push((id, taken));
+            if !taken {
+                rest.push(press);
+            }
+        }
+        rest
+    }
+
+    /// (Studio addition.) Keys let go: the held key stops repeating, a
+    /// modifier changes the modifiers, and a key the window took is a
+    /// `KeyUpEvent`. Returns the presses to pass on, as `presses_began`.
+    pub(super) fn presses_ended(&self, presses: &NSSet<UIPress>) -> Vec<Retained<UIPress>> {
+        let main_thread = MainThreadMarker::new().expect("presses on the main thread");
+        let mut rest = Vec::new();
+        for press in presses {
+            let id = Retained::as_ptr(&press) as usize;
+            let seen = {
+                let mut presses = self.presses.borrow_mut();
+                presses.iter().position(|(seen, _)| *seen == id).map(|at| presses.remove(at).1)
+            };
+            if self.repeating.borrow().as_ref().is_some_and(|(held, _)| *held == id) {
+                self.repeating.replace(None);
+                self.cancel_repeat();
+            }
+            let Some(key) = press.key(main_thread) else {
+                if seen != Some(true) { rest.push(press); }
+                continue;
+            };
+            if let Some(bit) = modifier_key(key.keyCode().0) {
+                self.set_held_keys(self.held_keys.get() & !bit);
+            }
+            if seen == Some(true) {
+                if let Some(keystroke) = keystroke(&key) {
+                    self.input_callback.with(|callback| callback(PlatformInput::KeyUp(KeyUpEvent { keystroke })));
+                }
+            } else {
+                rest.push(press);
+            }
+        }
+        rest
+    }
+
+    fn set_held_keys(&self, held: u8) {
+        self.held_keys.set(held);
+        let modifiers = held_modifiers(held);
+        if self.modifiers.replace(modifiers) != modifiers {
+            self.input_callback.with(|callback| {
+                callback(PlatformInput::ModifiersChanged(ModifiersChangedEvent {
+                    modifiers,
+                    capslock: Capslock { on: false },
+                }))
+            });
+        }
+    }
+
+    /// Whether a binding or a listener took the key.
+    fn dispatch_key(&self, keystroke: Keystroke, is_held: bool) -> bool {
+        self.input_callback
+            .with(|callback| {
+                callback(PlatformInput::KeyDown(KeyDownEvent {
+                    keystroke,
+                    is_held,
+                    prefer_character_input: false,
+                }))
+            })
+            .is_some_and(|result| !result.propagate)
+    }
+
+    fn repeat_key(&self) {
+        let Some((_, keystroke)) = self.repeating.borrow().clone() else { return };
+        if self.dispatch_key(keystroke, true) {
+            self.schedule_repeat(KEY_REPEAT);
+        } else {
+            self.repeating.replace(None);
+        }
+    }
+
+    fn schedule_repeat(&self, delay: f64) {
+        self.cancel_repeat();
+        unsafe { self.view.performSelector_withObject_afterDelay(sel!(repeatKey), None, delay) };
+    }
+
+    fn cancel_repeat(&self) {
+        unsafe {
+            NSObject::cancelPreviousPerformRequestsWithTarget_selector_object(
+                &self.view,
+                sel!(repeatKey),
+                None,
+            )
+        };
     }
 
     fn register_keyboard_observers(self: &Rc<Self>) {

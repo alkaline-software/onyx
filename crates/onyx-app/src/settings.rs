@@ -675,7 +675,7 @@ impl Shell {
                 small_pill("avatar-remove", "icons/trash.svg", t("Remove"), Press::Danger, none, &theme).h(control_h()).when(!none, |d| d.on_click(cx.listener(|this, _, _, cx| this.set_avatar(String::new(), cx))))
             })
             .into_any_element();
-        let text = vec![self.size_row(cx), self.spelling_row(cx)];
+        let text = vec![self.size_row(cx), self.spelling_row(cx), self.capitals_row(cx)];
         vec![
             group(Some(t("You").into()), None, vec![line(t("Avatar").into(), None, avatar, &theme), line(t("Name").into(), None, self.name_field(cx), &theme)], &theme),
             group(Some(t("Container").into()), None, vec![self.container_row(cx)], &theme),
@@ -1809,6 +1809,36 @@ impl Shell {
             .child(label)
             .child(Icon::default().path("icons/chevron-down.svg").with_size(px(hand(12.))).text_color(theme.muted_foreground))
             .into_any_element()
+    }
+
+    /// General, Text's capitals: a sentence's first letter given its
+    /// capital as it is typed, as Emaki's composer gives it.
+    fn capitals_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let switch = self.motion.switch(
+            "auto-capitalize",
+            self.cfg.editor.auto_capitalize,
+            Rc::new(|this: &mut Self, on, _, cx| {
+                this.cfg.editor.auto_capitalize = on;
+                let _ = Config::edit(|c| c.editor.auto_capitalize = on);
+                this.push_writing(cx);
+                cx.notify();
+            }),
+            cx,
+        );
+        // In a compact window the switch is at the name's right, as the
+        // check's is above it.
+        if NARROW.get().is_some() {
+            return h_flex()
+                .px(px(14.))
+                .py(px(10.))
+                .items_center()
+                .gap(px(12.))
+                .child(div().flex_1().min_w_0().text_size(px(hand(13.))).child(t("Auto-capitalization")))
+                .child(switch)
+                .into_any_element();
+        }
+        line(t("Auto-capitalization").into(), None, switch, &theme)
     }
 
     /// General, Text's spelling and grammar: what it reads in, and the

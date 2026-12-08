@@ -49,7 +49,7 @@ pub(crate) const CONTEXT: &str = "MenuNote";
 use onyx_core::config::Config;
 use onyx_core::vault;
 
-use crate::editor::{Editor, EditorEvent, Look, Words};
+use crate::editor::{Aids, Editor, EditorEvent, Look, Words};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
@@ -599,11 +599,11 @@ impl MenuNote {
         let editor = cx.new(Editor::new);
         let root = vault_of(&path);
         let (look, words) = (self.look.clone(), self.words.clone());
-        let writing = writing_language();
+        let writing = writing_aids();
         editor.update(cx, |e, cx| {
             e.set_look(look, cx);
             e.set_place(path.clone(), root, cx);
-            e.set_writing(writing, words, cx);
+            e.set_writing(&writing, words, cx);
             e.set_text(&text, cx);
         });
         let sub = cx.subscribe(&editor, |this, editor, ev: &EditorEvent, cx| this.heard(editor, ev, cx));
@@ -1078,10 +1078,10 @@ impl MenuNote {
         }
     }
 
-    pub(crate) fn set_writing(&mut self, writing: Option<String>, words: Rc<Words>, cx: &mut Context<Self>) {
+    pub(crate) fn set_writing(&mut self, writing: Aids, words: Rc<Words>, cx: &mut Context<Self>) {
         self.words = words.clone();
         for h in &self.tabs {
-            h.editor.update(cx, |e, cx| e.set_writing(writing.clone(), words.clone(), cx));
+            h.editor.update(cx, |e, cx| e.set_writing(&writing, words.clone(), cx));
         }
     }
 
@@ -1627,7 +1627,7 @@ impl MenuNote {
             }
             words.ignored = onyx_core::check::ignored();
         }
-        self.set_writing(writing_language(), Rc::new(words), cx);
+        self.set_writing(writing_aids(), Rc::new(words), cx);
     }
 
     // -- drawing --------------------------------------------------------------
@@ -2612,10 +2612,9 @@ pub(crate) fn vault_of(path: &Path) -> Option<PathBuf> {
     ui.vault.iter().chain(ui.recent_vaults.iter()).filter(|v| path.starts_with(v)).max_by_key(|v| v.components().count()).cloned().or_else(|| path.parent().map(Path::to_path_buf))
 }
 
-/// The language a note is checked in, while the check is on.
-fn writing_language() -> Option<String> {
-    let cfg = Config::load();
-    cfg.editor.check_writing.then(|| cfg.editor.writing_language.clone())
+/// What the settings ask of a note's writing.
+fn writing_aids() -> Aids {
+    Aids::of(&Config::load().editor)
 }
 
 /// The vaults Onyx knows, as the main window's list has them: the main
@@ -2705,7 +2704,7 @@ pub(crate) fn push_look(look: Look, cx: &mut App) {
     cx.defer(move |cx| note.update(cx, |n, cx| n.set_look(look, cx)));
 }
 
-pub(crate) fn push_writing(writing: Option<String>, words: Rc<Words>, cx: &mut App) {
+pub(crate) fn push_writing(writing: Aids, words: Rc<Words>, cx: &mut App) {
     let Some(note) = cx.try_global::<MenuBarNote>().map(|n| n.0.clone()) else { return };
     cx.defer(move |cx| note.update(cx, |n, cx| n.set_writing(writing, words, cx)));
 }

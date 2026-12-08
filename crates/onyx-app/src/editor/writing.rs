@@ -6,6 +6,9 @@
 //! The marks move with the words until the text is read again
 //! (`check::carry`), and a misspelling at the caret waits a little longer
 //! than the rest, so a word being typed is not marked as it is typed.
+//!
+//! A letter typed where a sentence starts gets its capital, as Emaki's
+//! composer gives it (`give_capital`).
 
 use std::collections::hash_map::DefaultHasher;
 use std::collections::{HashMap, HashSet};
@@ -16,15 +19,32 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use gpui::*;
-use onyx_core::check::{self, Issue, Kind};
+use onyx_core::check::{self, Issue, Kind, Typed};
 
 use super::Editor;
 use crate::lines::{Doc, Sel};
+use crate::markdown::LineKind;
 
 const CHECK_AFTER: Duration = Duration::from_millis(300);
 const CHECK_WORD_AFTER: Duration = Duration::from_millis(1200);
 /// Past this many bytes a note is not checked.
 const CHECK_MOST: usize = 2_000_000;
+
+/// What the settings ask of a note's writing: the language it is in,
+/// whether its spelling and grammar are marked, and whether a sentence
+/// gets its capital as it is typed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Aids {
+    pub language: String,
+    pub check: bool,
+    pub capitals: bool,
+}
+
+impl Aids {
+    pub fn of(cfg: &onyx_core::config::EditorConfig) -> Self {
+        Self { language: cfg.writing_language.clone(), check: cfg.check_writing, capitals: cfg.auto_capitalize }
+    }
+}
 
 /// The words the person has settled: those taught and kept, the grammar
 /// ignored and kept, and the spellings ignored until the app is quit.
@@ -55,9 +75,56 @@ pub struct MenuIssue {
     pub rule: String,
 }
 
+/// What a sentence's capital remembers between keystrokes, as Emaki's
+/// composer does: where a character was just deleted, and a letter typed
+/// small there on purpose, which stays small.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct Capitals {
+    skip: Option<usize>,
+    refused: Option<usize>,
+}
+
+impl Capitals {
+    pub(crate) fn forget(&mut self) {
+        *self = Self::default();
+    }
+
+    /// After a change from `old` to `new` that left the caret at `caret`:
+    /// the capital the letter typed calls for (`check::capital`), as the
+    /// bytes to replace and with what. Only one character typed counts, so
+    /// a paste and an input method part way through a character are left
+    /// as they are; a capital deleted and typed small again stays small.
+    /// `prose` says whether a byte is in words that take a capital.
+    pub(crate) fn after(&mut self, old: &str, new: &str, caret: usize, english: bool, prose: impl Fn(usize) -> bool) -> Option<(Range<usize>, String)> {
+        match check::typed(old, new, caret) {
+            Typed::In(c, end) => {
+                let at = end - c.len_utf8();
+                if self.skip.take() == Some(at) {
+                    self.refused = Some(at);
+                    return None;
+                }
+                let refused = self.refused;
+                check::capital(new, end, english).filter(|(range, _)| refused != Some(range.start) && prose(range.start))
+            }
+            Typed::Out(at) => {
+                self.skip = Some(at);
+                None
+            }
+            Typed::Other => {
+                self.forget();
+                None
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub(super) struct Writing {
     language: Option<String>,
+    /// Capitals given as a sentence is typed, and whether in English,
+    /// where a lone "i" gets one too.
+    capitals: Option<bool>,
+    typed: Capitals,
     words: Rc<Words>,
     issues: Vec<Issue>,
     /// Counts the changes of `issues`, for what draws them elsewhere.
@@ -145,9 +212,11 @@ fn key_of(words: &str, british: bool, sentences: bool) -> u64 {
 }
 
 impl Editor {
-    /// The check on in a language, or off; and the words settled.
-    pub fn set_writing(&mut self, language: Option<String>, words: Rc<Words>, cx: &mut Context<Self>) {
+    /// What the settings ask of the writing, and the words settled.
+    pub fn set_writing(&mut self, aids: &Aids, words: Rc<Words>, cx: &mut Context<Self>) {
+        let language = aids.check.then(|| aids.language.clone());
         let w = &mut self.writing;
+        w.capitals = aids.capitals.then(|| check::is_english(&aids.language));
         let same = w.language == language;
         w.language = language;
         w.words = words;
@@ -163,19 +232,62 @@ impl Editor {
         self.writing.issues.clear();
         self.writing.issues_gen += 1;
         self.writing.issues_for = self.doc.text();
+        self.forget_capital();
         self.check_soon(cx);
     }
 
-    /// One change of the text: the marks move with the words.
-    pub(super) fn text_changed(&mut self, cx: &mut Context<Self>) {
+    /// One change of the text: the marks move with the words. The text
+    /// before it is the answer.
+    pub(super) fn text_changed(&mut self, cx: &mut Context<Self>) -> String {
         let new = self.doc.text();
         let w = &mut self.writing;
         if w.language.is_some() {
             w.issues = check::carry(&w.issues_for, &new, &w.issues);
             w.issues_gen += 1;
         }
-        w.issues_for = new;
+        let old = std::mem::replace(&mut w.issues_for, new);
         self.check_soon(cx);
+        old
+    }
+
+    /// Whether capitals are given as a sentence is typed, and whether in
+    /// English: for the source pane, which gives them as the note does.
+    pub(crate) fn capitals(&self) -> Option<bool> {
+        if self.locked() { None } else { self.writing.capitals }
+    }
+
+    /// Whether the words at a byte take a sentence's capital: not code,
+    /// HTML or the YAML header (code between backticks `check::capital`
+    /// knows).
+    pub(crate) fn takes_capital(&self, offset: usize) -> bool {
+        let line = self.doc.pos_of(offset).line;
+        !self.analysis.lines.get(line).is_some_and(|l| matches!(l.kind, LineKind::Code | LineKind::FenceOpen(_) | LineKind::FenceClose | LineKind::Html | LineKind::FrontMatter | LineKind::FrontMatterEdge))
+    }
+
+    /// A change that was not typed (another view's, a link's rename): a
+    /// capital deleted before it is no longer the person's choice of case.
+    pub(super) fn forget_capital(&mut self) {
+        self.writing.typed.forget();
+    }
+
+    /// After a change by the person's hand, from `old`: a letter typed
+    /// where a sentence starts gets its capital, and in English a lone
+    /// "i" its own, as Emaki's composer gives them (`Capitals::after`),
+    /// as a step of undo of its own.
+    pub(super) fn give_capital(&mut self, old: &str, cx: &mut Context<Self>) {
+        let Some(english) = self.writing.capitals else { return };
+        if self.marked.is_some() || !self.sel.is_caret() {
+            return;
+        }
+        let caret = self.doc.offset_of(self.sel.head);
+        let mut typed = self.writing.typed;
+        let fix = typed.after(old, &self.writing.issues_for, caret, english, |at| self.takes_capital(at));
+        self.writing.typed = typed;
+        let Some((range, with)) = fix else { return };
+        let after = caret + with.len() - range.len();
+        self.apply_edits(vec![(range, with)], cx);
+        self.sel = Sel::caret(self.doc.pos_of(after));
+        self.forget_capital();
     }
 
     /// The check a moment after the last change: the text and its reading
@@ -281,6 +393,11 @@ impl Editor {
         Some(MenuIssue { range: i.range.clone(), words, fixes, spelling, rule: i.rule.clone() })
     }
 
+    /// The mark the caret stands in, as its menu needs it.
+    pub(crate) fn issue_at_caret(&self) -> Option<MenuIssue> {
+        self.sel.is_caret().then(|| self.issue_at(self.doc.offset_of(self.sel.head))).flatten()
+    }
+
     /// A correction where the marked words were, one step of undo. The
     /// range was read when the menu opened: it must still be whole
     /// characters of the text there is now.
@@ -292,5 +409,39 @@ impl Editor {
         self.doc.end_step();
         self.replace_range(a, b, with, cx);
         self.doc.end_step();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Capitals;
+
+    /// Each keystroke from the text before it, the caret at its end, as
+    /// Emaki's composer is handed them; the capital given goes in.
+    fn typing(steps: &[&str]) -> String {
+        let mut caps = Capitals::default();
+        let mut text = String::new();
+        for step in steps {
+            let mut now = step.to_string();
+            if let Some((range, with)) = caps.after(&text, &now, now.len(), true, |_| true) {
+                now.replace_range(range, &with);
+                caps.after(step, &now, now.len(), true, |_| true);
+            }
+            text = now;
+        }
+        text
+    }
+
+    #[test]
+    fn a_capital_deleted_and_typed_small_stays_small() {
+        assert_eq!(typing(&["h", "He"]), "He");
+        assert_eq!(typing(&["h", "", "h", "he"]), "he");
+        assert_eq!(typing(&["h", "He", "He.", "He. ", "He. i", "He. I "]), "He. I ");
+        // Typed again after the person's small letter, the next sentence
+        // is given its capital as ever.
+        assert_eq!(typing(&["h", "", "h", "h.", "h. ", "h. n"]), "h. N");
+        // A paste is not a keystroke.
+        assert_eq!(typing(&["hello there"]), "hello there");
+        assert_eq!(typing(&["Then", "Then ", "Then i", "Then i "]), "Then I ");
     }
 }

@@ -39,6 +39,28 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### Emaki's spelling, grammar and capitals, 2026-12-08
+
+Covers what came after the App Review round's entry, to the commit that adds this one: a sentence's capital given at the keystroke in the note and the source pane (`Capitals`, `check::typed`, `check::capital`), Auto-capitalization in the settings, a list item's first word marked when left small, the touch keyboard's own aids off in a note, a mark's corrections in an iPhone's and an iPad's edit menu, `UITextChecker` for Spanish, French and German there, and a touch keyboard's Return as Enter. What is new runs at every keystroke, so it was timed in the core's release build on a note of 20,000 lines (1.3 MB), a letter typed in its middle:
+
+| At each keystroke | Before | After |
+|---|---|---|
+| Where the two texts differ, for `check::typed` and for `check::carry` alike (`changed`) | 0.49 ms each | 0.024 ms each |
+| `check::capital` for a letter that starts no sentence | 0.37 ms | 0.0005 ms |
+
+`changed` compared a byte at a time; it compares 64 bytes at a time first now (`same_from_start`, `same_from_end`), which carrying the marks gains from too. `capital` read the whole text before the caret for an open fence before anything else; it asks that last now, only of a letter that would get a capital, with the same answers. `UITextChecker` is the main thread's alone: it is handed only the blocks it has not seen, so after a note's first reading a pause in typing checks the paragraph typed. Nothing is left for later.
+
+### The App Review round, 2026-12-08
+
+Covers `6ab5ef4` to the commit that adds this entry: a blank line a whole line always (`layout::blank_room` and its walk of the run gone), a picture on a phone never past its own size, an iPad's hardware keyboard (`vendor/gpui_ios/UPSTREAM.md`, 6), More at the tabs' row's right end on an iPad and Reading for a compact window alone, the reviewer's notes written by `store-ios.R`, and `~/` in a probe's `ONYX_HOME` and `ONYX_VAULT`. In the simulators, the dev build of `6ab5ef4` beside this one on a scratch vault (`qa`), its long note of 60 lines with a blank line under each, scrolled down six pans and up six with `ONYX_TRACE=1` (`frames.R`):
+
+| A frame of the long note scrolling, from the window's render to its thread free | `6ab5ef4` | This pass |
+|---|---|---|
+| iPhone 17 Pro | 2.4 to 2.5 ms, 3.2 at the 90th, 3.8 to 3.9 at the 99th (585 to 596 frames) | 1.6 to 2.4 ms, 1.8 to 3.2 at the 90th, 2.2 to 3.9 at the 99th (626 to 670) |
+| iPad Pro 11-inch | 2.4 ms, 3.5 to 3.8 at the 90th, 4.5 to 4.6 at the 99th | 1.4 to 2.6 ms, 2.9 at the 90th, 3.1 to 3.3 at the 99th |
+
+Each run's slowest frame is its first, at launch (68 to 158 ms, as much between two runs of one build as between the builds). A blank line's row is now known from its kind alone: a run of k blank lines was walked k times for each of its k lines at a layout. The keys add nothing at rest: a key is read when it is pressed, and the repeat's timer stands only while a key is held and is taken away as it is let go (`cancel_repeat`). Nothing was found to change; nothing is left for later.
+
 ### The round after v0.6.2, measured on every system, 2026-12-07
 
 Covers `1f5b4f1` to the commit that adds this entry, with the entry under it: the faces fetched when asked and Download All, Typst left out of an iPhone's and an iPad's build, an iPad's measures a finger's at any width (`widgets::in_hand`, `widgets::compact`, the strip's and the rail's measures through `hand`), the settings' close button, a blank line alone a whole line under the caret (`layout::blank_room`), and the rail's pair of tabs. On the Mac, v0.6.2 as installed against a release build of this pass, each a probe copy with a scratch home on the sample vault (`ios/store/vault/Notebook`), idle from 10 seconds on, over 20 seconds, each state run twice. In the iPhone 17 Pro and iPad Pro 11-inch (iOS 27.2) simulators, release builds of `1f5b4f1` and of this pass, `ONYX_TRACE=1`, `docs/window.md` as a note scrolled with eight pans.

@@ -1,4 +1,4 @@
-use super::window::{IosWindowState, WindowReference};
+use super::window::{IosWindowState, WindowReference, pass_on};
 use gpui::{
     Autocapitalize, PlatformInputHandler, TextInputAction, TextInputConfiguration,
     TextInputStateChange, px,
@@ -9,7 +9,7 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{
     NSArray, NSAttributedStringKey, NSComparisonResult, NSCopying, NSDictionary,
-    NSObjectNSDelayedPerforming, NSObjectProtocol, NSRange, NSString,
+    NSObjectNSDelayedPerforming, NSObjectProtocol, NSRange, NSSet, NSString,
 };
 use objc2_ui_kit::*;
 use std::{
@@ -151,8 +151,45 @@ define_class!(
                 // without changing GPUI focus. A repaint must not reclaim it.
                 self.ivars().keyboard_desired.set(false);
                 self.ivars().keyboard_eligible.set(false);
+                // (Studio addition.) Once UIKit has settled who has the keys.
+                unsafe { self.performSelector_withObject_afterDelay(sel!(takeKeys), None, 0.0) };
             }
             resigned
+        }
+
+        // (Studio addition.) The window's view takes a hardware keyboard's
+        // keys if UIKit gave them to no one (`IosWindowState::take_keys`).
+        #[unsafe(method(takeKeys))]
+        fn take_keys(&self) {
+            self.ivars().window.with_window(IosWindowState::take_keys);
+        }
+
+        // (Studio addition.) A hardware keyboard's keys go to the window's
+        // bindings first, and what they do not take to the system's text
+        // input, which types it; while an input method composes, all of it.
+        #[unsafe(method(pressesBegan:withEvent:))]
+        fn presses_began(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            let composing = self.with_handler(|handler| handler.marked_text_range().is_some()).unwrap_or(false);
+            let rest = self.ivars().window.with_window(|window| window.presses_began(presses, composing));
+            if let Some(rest) = pass_on(presses, rest) {
+                unsafe { let _: () = msg_send![super(self), pressesBegan: &*rest, withEvent: event]; }
+            }
+        }
+
+        #[unsafe(method(pressesEnded:withEvent:))]
+        fn presses_ended(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            let rest = self.ivars().window.with_window(|window| window.presses_ended(presses));
+            if let Some(rest) = pass_on(presses, rest) {
+                unsafe { let _: () = msg_send![super(self), pressesEnded: &*rest, withEvent: event]; }
+            }
+        }
+
+        #[unsafe(method(pressesCancelled:withEvent:))]
+        fn presses_cancelled(&self, presses: &NSSet<UIPress>, event: Option<&UIPressesEvent>) {
+            let rest = self.ivars().window.with_window(|window| window.presses_ended(presses));
+            if let Some(rest) = pass_on(presses, rest) {
+                unsafe { let _: () = msg_send![super(self), pressesCancelled: &*rest, withEvent: event]; }
+            }
         }
 
         #[unsafe(method(reconcileTextInput))]
@@ -172,6 +209,7 @@ define_class!(
                 let previous = self.ivars().reconciling_responder.replace(true);
                 self.resignFirstResponder();
                 self.ivars().reconciling_responder.set(previous);
+                self.ivars().window.with_window(IosWindowState::take_keys);
             }
             if self.ivars().configuration_changed.replace(false) && self.isFirstResponder() {
                 self.reloadInputViews();
@@ -240,6 +278,20 @@ define_class!(
         #[unsafe(method(spellCheckingType))]
         fn spell_checking_type(&self) -> UITextSpellCheckingType {
             if self.ivars().configuration.borrow().suggestions { UITextSpellCheckingType::Yes } else { UITextSpellCheckingType::No }
+        }
+        // (Studio addition.) Smart quotes, dashes and the spaces of a paste
+        // go with corrections: a text that takes none takes these as typed.
+        #[unsafe(method(smartQuotesType))]
+        fn smart_quotes_type(&self) -> UITextSmartQuotesType {
+            if self.ivars().configuration.borrow().autocorrect { UITextSmartQuotesType::Default } else { UITextSmartQuotesType::No }
+        }
+        #[unsafe(method(smartDashesType))]
+        fn smart_dashes_type(&self) -> UITextSmartDashesType {
+            if self.ivars().configuration.borrow().autocorrect { UITextSmartDashesType::Default } else { UITextSmartDashesType::No }
+        }
+        #[unsafe(method(smartInsertDeleteType))]
+        fn smart_insert_delete_type(&self) -> UITextSmartInsertDeleteType {
+            if self.ivars().configuration.borrow().autocorrect { UITextSmartInsertDeleteType::Default } else { UITextSmartInsertDeleteType::No }
         }
         #[unsafe(method(inlinePredictionType))]
         fn inline_prediction_type(&self) -> UITextInlinePredictionType {

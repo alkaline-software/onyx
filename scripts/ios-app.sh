@@ -78,7 +78,7 @@ if [ -n "$device" ]; then
     xcrun devicectl device install app --device "$dev" "$app" >"$tmp/install.log" 2>&1 || { cat "$tmp/install.log" >&2; exit 1; }
     echo "Onyx is on $dev"
     [ -n "$stay" ] && exit 0
-    vars="$(env | grep -E '^ONYX_[A-Z_]+=' | grep -v ' ' | sed 's/"/\\"/g; s/^\([A-Z_]*\)=\(.*\)$/"\1":"\2"/' | paste -sd, -)"
+    vars="$(env | grep -E '^ONYX_[A-Z_]+=' | sed 's/\\/\\\\/g; s/"/\\"/g; s/^\([A-Z_]*\)=\(.*\)$/"\1":"\2"/' | paste -sd, -)"
     set -- xcrun devicectl device process launch --device "$dev" --terminate-existing
     [ -z "$vars" ] || set -- "$@" --environment-variables "{$vars}"
     [ -n "$log" ] || exec "$@" "$id"
@@ -102,7 +102,18 @@ echo "Onyx is in $dev"
 # What the app prints comes through the simulator's console, which stays
 # with the app until it ends: simctl's own --stdout and --stderr wrote no
 # file. So with --log the launch is left running behind this script.
-# shellcheck disable=SC2046 # each ONYX_ variable is one word on purpose
-set -- env $(env | grep -E '^ONYX_[A-Z_]+=' | grep -v ' ' | sed 's/^/SIMCTL_CHILD_/') xcrun simctl launch --terminate-running-process
+# Each ONYX_ variable is one argument, spaces and all: a probe's steps
+# type words.
+set -- xcrun simctl launch --terminate-running-process
+was_ifs=$IFS
+set -f
+IFS='
+'
+for v in $(env | grep -E '^ONYX_[A-Z_]+='); do
+    set -- "SIMCTL_CHILD_$v" "$@"
+done
+IFS=$was_ifs
+set +f
+set -- env "$@"
 [ -n "$log" ] || exec "$@" "$dev" "$id"
 nohup "$@" --console-pty "$dev" "$id" >"$log" 2>&1 &

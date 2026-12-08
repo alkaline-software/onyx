@@ -80,6 +80,9 @@ pub struct EditorConfig {
     pub check_writing: bool,
     /// The language they are checked in, by its key in `check::LANGUAGES`.
     pub writing_language: String,
+    /// Whether a sentence's first letter, and in English a lone "i", gets
+    /// its capital as it is typed, as in Emaki's composer.
+    pub auto_capitalize: bool,
 }
 
 impl EditorConfig {
@@ -101,7 +104,7 @@ impl EditorConfig {
 
 impl Default for EditorConfig {
     fn default() -> Self {
-        Self { text_face: "source-serif".into(), mono_face: "jetbrains".into(), cjk_face: "auto".into(), text_custom: String::new(), mono_custom: String::new(), cjk_custom: String::new(), custom_keyed: true, size: TextSizes::MEDIUM, text_size: String::new(), sizes: None, check_writing: true, writing_language: "en-US".into() }
+        Self { text_face: "source-serif".into(), mono_face: "jetbrains".into(), cjk_face: "auto".into(), text_custom: String::new(), mono_custom: String::new(), cjk_custom: String::new(), custom_keyed: true, size: TextSizes::MEDIUM, text_size: String::new(), sizes: None, check_writing: true, writing_language: "en-US".into(), auto_capitalize: true }
     }
 }
 

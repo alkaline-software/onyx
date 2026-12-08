@@ -42,14 +42,14 @@ define_class!(
         fn menu(&self, _interaction: &UIEditMenuInteraction, _configuration: &UIEditMenuConfiguration, _suggested: &NSArray<UIMenuElement>) -> Option<Retained<UIMenu>> {
             let mtm = self.mtm();
             let items: Vec<Retained<UIMenuElement>> = CHOICES.with(|c| c.borrow().clone()).into_iter().map(|choice| {
+                let title = NSString::from_str(&choice.word());
                 let handler = block2::RcBlock::new(move |_: NonNull<UIAction>| {
                     SAYS.with(|s| {
                         if let Some(tx) = s.borrow().as_ref() {
-                            let _ = tx.unbounded_send(choice);
+                            let _ = tx.unbounded_send(choice.clone());
                         }
                     });
                 });
-                let title = NSString::from_str(&crate::i18n::t(choice.word()));
                 // SAFETY: a block UIKit copies, alive through the call, on the main thread.
                 let action = unsafe { UIAction::actionWithTitle_image_identifier_handler(&title, None, None, &*handler as *const _ as *mut _, mtm) };
                 Retained::into_super(action)

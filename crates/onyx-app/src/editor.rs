@@ -38,7 +38,8 @@ mod writing;
 pub use cards::{Layout, LayoutAt};
 pub use cells::{CellAt, Scope, TableFacts};
 pub use picture::{Seen, Viewing};
-pub use writing::{MenuIssue, Words};
+pub use writing::{Aids, MenuIssue, Words};
+pub(crate) use writing::Capitals;
 
 actions!(
     editor,
@@ -1092,7 +1093,8 @@ impl Editor {
         if !self.find_query.is_empty() {
             self.refind();
         }
-        self.text_changed(cx);
+        let old = self.text_changed(cx);
+        self.give_capital(&old, cx);
         // A caret a change leaves on a picture's line (a picture just
         // typed) stays in the line, which shows as written; a paste
         // selects what it brought whole after (`hold_brought`).
@@ -1527,6 +1529,7 @@ impl Editor {
         let before = self.sel;
         self.doc.replace_many(changes, before, before);
         self.doc.end_step();
+        self.forget_capital();
         self.sel = Sel { anchor: self.doc.clamp(before.anchor), head: self.doc.clamp(before.head) };
         self.reanalyze();
         self.text_changed(cx);
@@ -1546,6 +1549,7 @@ impl Editor {
         self.doc.replace_many(vec![change], before, before);
         self.doc.end_step();
         self.sel = Sel { anchor: self.doc.clamp(before.anchor), head: self.doc.clamp(before.head) };
+        self.forget_capital();
         self.marked = None;
         self.reanalyze();
         self.text_changed(cx);
@@ -2202,11 +2206,6 @@ impl Editor {
                 CaretAt::new(t.left() + t.grid.xs[c] + crate::layout::CELL_X + x, top + t.cell_y + y, t.cells[c].line_h, t.cells[c].caret_h)
             }
             Row::Rule { inset, line_h } => CaretAt::new(*inset, top, *line_h, Rhythm::caret(self.look.text_px, *line_h)),
-            // A short blank line's caret is a line's, over its middle.
-            Row::Pad { h, blank: true, .. } => {
-                let line = Rhythm::of(&self.look).line;
-                CaretAt::new(0., top + (*h - line) / 2., line, Rhythm::caret(self.look.text_px, line))
-            }
             Row::Pad { h, .. } => CaretAt::new(0., top, *h, Rhythm::caret(self.look.text_px, *h)),
             _ => {
                 let line = entry.height.max(Rhythm::of(&self.look).line);
@@ -2390,15 +2389,13 @@ impl EntityInputHandler for Editor {
         cfg!(target_os = "ios") && !self.locked()
     }
 
-    /// What a touch keyboard does for the words: it corrects, capitalizes
-    /// sentences and suggests, as in the system's own notes, but in code
-    /// and HTML, where it would change what is meant.
+    /// What a touch keyboard does for the words: nothing of its own. A
+    /// sentence's capital and the marks are the editor's, as on a Mac and
+    /// in Emaki's composer (`editor/writing.rs`); the keyboard's own
+    /// capitals came back after one was deleted, and its corrections
+    /// changed words as they were typed.
     fn text_input_configuration(&mut self, _: &mut Window, _: &mut Context<Self>) -> TextInputConfiguration {
-        let plain = self.analysis.lines.get(self.sel.head.line).is_some_and(|l| matches!(l.kind, LineKind::Code | LineKind::FenceOpen(_) | LineKind::FenceClose | LineKind::Html));
-        if plain {
-            return TextInputConfiguration::default();
-        }
-        TextInputConfiguration { autocorrect: true, autocapitalize: Autocapitalize::Sentences, suggestions: true, input_action: TextInputAction::Unspecified }
+        TextInputConfiguration::default()
     }
 
     fn text_for_range(&mut self, range_utf16: Range<usize>, adjusted_range: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
@@ -2424,9 +2421,16 @@ impl EntityInputHandler for Editor {
         self.marked = None;
     }
 
-    fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+    fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
         stamp("key typed");
         if self.locked() {
+            return;
+        }
+        // A touch keyboard's Return comes as a line break typed: it is the
+        // Enter key's, so a list goes on, a quote too, and a cell steps
+        // down, as on a Mac.
+        if text == "\n" && range_utf16.is_none() && self.marked.is_none() {
+            self.enter(&Enter, window, cx);
             return;
         }
         let (a, b) = match range_utf16 {

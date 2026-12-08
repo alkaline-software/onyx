@@ -89,6 +89,15 @@
     "de": "Automatisch",
     "es": "Automático"
   },
+  "Auto-capitalization": {
+    "zh-Hans": "自动大写",
+    "zh-Hant": "自動大寫",
+    "ja": "自動大文字",
+    "ko": "자동 대문자",
+    "fr": "Majuscules automatiques",
+    "de": "Automatische Großschreibung",
+    "es": "Mayúsculas automáticas"
+  },
   "Bold": {
     "zh-Hans": "粗体",
     "zh-Hant": "粗體",
@@ -2779,15 +2788,6 @@
     "fr": "Ouvre et ferme la note depuis n’importe quelle app.",
     "de": "Öffnet und schließt die Notiz aus jeder App.",
     "es": "Abre y cierra la nota desde cualquier app."
-  },
-  "Reading Mode": {
-    "zh-Hans": "阅读模式",
-    "zh-Hant": "閱讀模式",
-    "ja": "閲覧モード",
-    "ko": "읽기 모드",
-    "fr": "Mode lecture",
-    "de": "Lesemodus",
-    "es": "Modo de lectura"
   },
   "Save": {
     "zh-Hans": "保存",

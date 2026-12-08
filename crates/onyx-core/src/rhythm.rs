@@ -3,10 +3,8 @@
 //! is set one way wherever it shows.
 //!
 //! A line's height goes by what kind of line it is and never by what
-//! stands in it. A blank line is the one exception, by the blank lines
-//! beside it (`BLANK`): one of a run is the short room between blocks,
-//! and the caret's line is always a whole one, so a word typed on a blank
-//! line moves nothing.
+//! stands in it: a blank line is a whole line, so a word typed on it
+//! moves nothing.
 //!
 //! The measures are Emaki's, as its file pane sets a markdown file as it
 //! reads: headings a little larger on the body's line with no room over
@@ -20,10 +18,6 @@ pub const CODE_LINE: f32 = 1.5;
 /// A table's words, as a share of the body's size, and their line.
 pub const CELL: f32 = 1.0;
 pub const CELL_LINE: f32 = 1.4;
-/// A blank line between blocks, as a share of the words' size: after a
-/// heading, and after anything else. The others of a run of them are
-/// whole lines.
-pub const BLANK: (f32, f32) = (0.3, 0.6);
 /// The caret, as a share of the size of the words it stands in: the
 /// words' own height, without the room between lines. It goes by the size
 /// alone, so it is one height on a blank line, in Latin and in Chinese.
@@ -46,7 +40,7 @@ pub struct Heading {
 
 /// The six levels as Emaki's reading view sets them, on the body's line
 /// and with no room of their own over them: the blank line before a
-/// heading is the room (`BLANK`). The last two are the words' size,
+/// heading is the room. The last two are the words' size,
 /// apart by weight.
 pub const HEADINGS: [Heading; 6] = [
     Heading { scale: 1.7, line: 1.6, above: 0. },

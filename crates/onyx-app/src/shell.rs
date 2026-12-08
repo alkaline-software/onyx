@@ -29,7 +29,7 @@ use onyx_core::config::Config;
 use onyx_core::{update, vault};
 
 use crate::ambient::Ambient;
-use crate::editor::{Editor, EditorEvent, Look, MenuAt, MenuIssue, Words};
+use crate::editor::{Aids, Editor, EditorEvent, Look, MenuAt, MenuIssue, Words};
 use crate::source::SourcePane;
 use crate::terminal::{TermEvent, TermPanel};
 use crate::i18n::{t, tf};
@@ -290,9 +290,11 @@ pub struct Shell {
     keys_bar: bool,
     keys_scroll: ScrollHandle,
     keys_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
-    /// Whether notes are read and not written (`toggle_reading`): on an
-    /// iPhone and an iPad, where a touch in a note's words brings the
-    /// keyboard out. Every note, in every launch, until it is turned off.
+    /// Whether notes are read and not written (`toggle_reading`): in a
+    /// compact window on an iPhone and an iPad, where a touch in a note's
+    /// words brings the keyboard out and the page is mostly scrolled and
+    /// read. Every note, in every launch, until it is turned off; a wide
+    /// window, an iPad's as the Mac's, writes, and turns it off.
     reading: bool,
     /// The press that turned it, for its button's line on the strip.
     reading_anim: Option<(f32, Instant, u32)>,
@@ -772,14 +774,19 @@ impl Shell {
             .detach();
         }
         // The system's edit menu over a finger's selection: each choice is
-        // the action of the words that have the keyboard's focus.
+        // the action of the words that have the keyboard's focus; a marked
+        // word's are the shown note's, at its caret.
         if let Some(mut heard) = crate::sys::listen_edit_menu() {
             cx.spawn_in(window, async move |this, cx| {
                 use futures::StreamExt as _;
                 while let Some(choice) = heard.next().await {
-                    let done = this.update_in(cx, |_, window, cx| {
+                    let done = this.update_in(cx, |this, window, cx| {
                         use crate::sys::EditChoice;
                         let action: Box<dyn gpui::Action> = match choice {
+                            EditChoice::Fix(_) | EditChoice::Learn | EditChoice::Ignore => {
+                                this.settle_mark(choice, cx);
+                                return;
+                            }
                             EditChoice::Cut => Box::new(gpui_component::input::Cut),
                             EditChoice::Copy => Box::new(gpui_component::input::Copy),
                             EditChoice::Paste => Box::new(gpui_component::input::Paste),
@@ -964,7 +971,7 @@ impl Shell {
         crate::sys::share_name(shell.user_name.clone());
         // A probe's vault stands over the remembered one.
         let probing = std::env::var_os("ONYX_VAULT").is_some();
-        let vault = std::env::var_os("ONYX_VAULT").map(PathBuf::from).or_else(|| ui.vault.clone()).filter(|p| p.is_dir());
+        let vault = onyx_core::paths::from_env("ONYX_VAULT").or_else(|| ui.vault.clone()).filter(|p| p.is_dir());
         // Before there was a container, the vault open was anywhere:
         // the folder it is in becomes the container, so it opens as before.
         if shell.cfg.app.container.is_empty() && crate::sys::fixed_container().is_none() {
@@ -1503,11 +1510,11 @@ impl Shell {
         let editor = cx.new(Editor::new);
         let look = self.look.clone();
         let root = self.vault_root().map(Path::to_path_buf);
-        let (writing, words) = (self.writing_language(), self.words.clone());
+        let (writing, words) = (self.writing_aids(), self.words.clone());
         editor.update(cx, |e, cx| {
             e.set_look(look, cx);
             e.set_place(path.to_path_buf(), root, cx);
-            e.set_writing(writing, words, cx);
+            e.set_writing(&writing, words, cx);
             e.set_text(text, cx);
             if self.reading {
                 e.set_mode(crate::editor::Mode::Reading, cx);
@@ -2392,16 +2399,16 @@ impl Shell {
         cx.notify();
     }
 
-    /// The language a note is checked in, while the check is on.
-    pub(crate) fn writing_language(&self) -> Option<String> {
-        self.cfg.editor.check_writing.then(|| self.cfg.editor.writing_language.clone())
+    /// What the settings ask of a note's writing.
+    pub(crate) fn writing_aids(&self) -> Aids {
+        Aids::of(&self.cfg.editor)
     }
 
     /// The check's settings or the words settled changed: every note hears.
     pub(crate) fn push_writing(&mut self, cx: &mut Context<Self>) {
-        let (writing, words) = (self.writing_language(), self.words.clone());
+        let (writing, words) = (self.writing_aids(), self.words.clone());
         for tab in self.tabs.iter().filter(|t| t.asset.is_none()) {
-            tab.editor.update(cx, |e, cx| e.set_writing(writing.clone(), words.clone(), cx));
+            tab.editor.update(cx, |e, cx| e.set_writing(&writing, words.clone(), cx));
         }
         crate::menubar::push_writing(writing, words, cx);
     }
@@ -2423,6 +2430,18 @@ impl Shell {
                 eprintln!("onyx: the word was not kept: {e}");
             }
             self.settle_word(|w| w.ignored = onyx_core::check::ignored(), cx);
+        }
+    }
+
+    /// A marked word's choice from the system's edit menu on an iPhone
+    /// and an iPad: its correction, or the word learned or let be.
+    fn settle_mark(&mut self, choice: crate::sys::EditChoice, cx: &mut Context<Self>) {
+        let Some(editor) = self.shown_editor() else { return };
+        let Some(issue) = editor.read(cx).issue_at_caret() else { return };
+        match choice {
+            crate::sys::EditChoice::Fix(with) => editor.update(cx, |e, cx| e.fix_issue(issue.range.clone(), &with, cx)),
+            crate::sys::EditChoice::Learn => self.settle_issue(issue, true, cx),
+            _ => self.settle_issue(issue, false, cx),
         }
     }
 
@@ -2717,7 +2736,11 @@ impl Shell {
     /// box (`Mode::Reading`, `docs/editor.md`). A file's tab reads either way.
     pub(crate) fn toggle_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.reading_anim = Some((if self.reading { 1. } else { 0. }, Instant::now(), self.reading_anim.map_or(0, |(_, _, n)| n + 1)));
-        self.reading = !self.reading;
+        self.set_reading(!self.reading, window, cx);
+    }
+
+    fn set_reading(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
+        self.reading = on;
         let mode = if self.reading { crate::editor::Mode::Reading } else { crate::editor::Mode::Live };
         for tab in self.tabs.iter().filter(|t| t.asset.is_none()) {
             tab.editor.update(cx, |e, cx| e.set_mode(mode, cx));
@@ -5026,8 +5049,10 @@ impl Shell {
                 .items_center()
                 .relative()
                 .child(chip)
-                // In a compact window More is at the title row's right end (`render_strip_ends`).
-                .when(self.shown.as_deref().is_some_and(vault::is_note) && !self.compact, |d| d.child(h_flex().absolute().right(strip_end() + room).top_0().bottom_0().items_center().child(self.render_more(&theme, cx))))
+                // In a compact window More is on the bar at the page's
+                // foot, and on an iPad's wide one at the tabs' row's right
+                // end (`render_strip_ends`).
+                .when(self.shown.as_deref().is_some_and(vault::is_note) && !self.compact && cfg!(not(target_os = "ios")), |d| d.child(h_flex().absolute().right(strip_end() + room).top_0().bottom_0().items_center().child(self.render_more(&theme, cx))))
                 // An asset: the system's app for it, where the note has its
                 // paper; a picture or a PDF has its frame's bar and menu.
                 .when(self.shown.as_deref().is_some_and(|p| !vault::is_note(p)) && !self.shown_framed() && cfg!(not(target_os = "ios")), |d| {
@@ -5152,12 +5177,15 @@ impl Shell {
         // (`render_strip`); an iPhone and an iPad have no shell.
         let source = end("strip-source", note && !self.compact, source, cx);
         let term = end("strip-term", (self.vault.is_some() || self.term_on) && !self.compact && cfg!(not(target_os = "ios")), term, cx);
-        // An iPad's wide window has no shell, and reading's button in its
-        // place; a compact window has it on the bar at its foot.
-        let reading = self.toggle_button("strip-reading", "icons/book-open.svg", t("Reading Mode"), self.pressed_line(self.reading_anim, self.reading), Rc::new(|this, window, cx| this.toggle_reading(window, cx)), cx);
-        let reading = end("strip-reading", note && !self.compact && cfg!(target_os = "ios"), reading, cx);
+        // An iPad's wide window has no shell, and the note's More in its
+        // place, where the Mac's has it under the terminal's button on
+        // the path's row; reading is a compact window's, on the bar at its
+        // foot (`reading`).
+        let theme = cx.theme().clone();
+        let more = self.render_more(&theme, cx).into_any_element();
+        let more = end("strip-more", self.shown.as_deref().is_some_and(vault::is_note) && !self.compact && cfg!(target_os = "ios"), more, cx);
         let left = h_flex().w(self.toggle_w()).flex_shrink_0().items_center().children(source).into_any_element();
-        let right = h_flex().w(self.toggle_w()).flex_shrink_0().justify_end().items_center().children(term).children(reading).into_any_element();
+        let right = h_flex().w(self.toggle_w()).flex_shrink_0().justify_end().items_center().children(term).children(more).into_any_element();
         (left, right)
     }
 
@@ -6489,6 +6517,9 @@ impl Render for Shell {
             self.sidebar_open = false;
         }
         self.compact = compact;
+        if self.reading && !compact {
+            self.set_reading(false, window, cx);
+        }
         // The bar over the keyboard is the note's, while its words have the keyboard.
         self.keys_bar = compact && self.keys_out && self.shown_tab().is_some_and(|t| {
             let editor = t.editor.read(cx);
@@ -7470,11 +7501,12 @@ impl Shell {
                     }
                 }
                 // `uikeys=<words>`: typed as an iPhone's keyboard types
-                // them, through UIKit into whatever has the keyboard
+                // them (`\n` its Return, a newline as it sends one),
+                // through UIKit into whatever has the keyboard
                 // (`sys::keyboard_types`), and whether anything took them
                 // said on stderr; `uidelete`, its delete key once.
                 s if s.starts_with("uikeys=") || s == "uidelete" => {
-                    let words = s.strip_prefix("uikeys=").map(str::to_string);
+                    let words = s.strip_prefix("uikeys=").map(|w| w.replace("\\n", "\n"));
                     let wait = later;
                     later += GO_STEP;
                     cx.spawn_in(window, async move |_, cx| {
@@ -7605,15 +7637,28 @@ impl Shell {
                     }
                 }
                 s if s.starts_with("srctype=") => {
-                    // As keys typed in the source pane: the keyboard there,
-                    // the words through its input handler.
-                    if let Some(ix) = self.shown_index().filter(|&i| self.source_on && self.tabs[i].asset.is_none()) {
-                        let pane = self.source_pane(ix, window, cx);
-                        let words = s["srctype=".len()..].to_string();
-                        window.focus(&pane.focus_handle(cx), cx);
-                        let state = pane.read(cx).state.clone();
-                        state.update(cx, |s, cx| gpui::EntityInputHandler::replace_text_in_range(s, None, &words, window, cx));
-                    }
+                    // As keys typed in the source pane, in its turn: the
+                    // keyboard there, the words a character at a time
+                    // through its input handler.
+                    let words = s["srctype=".len()..].to_string();
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        // Each key in an update of its own: in one, the
+                        // pane hears them as one change, a paste.
+                        for c in words.chars() {
+                            let _ = this.update_in(cx, |this, window, cx| {
+                                let Some(ix) = this.shown_index().filter(|&i| this.source_on && this.tabs[i].asset.is_none()) else { return };
+                                let pane = this.source_pane(ix, window, cx);
+                                window.focus(&pane.focus_handle(cx), cx);
+                                let state = pane.read(cx).state.clone();
+                                state.update(cx, |s, cx| gpui::EntityInputHandler::replace_text_in_range(s, None, &c.to_string(), window, cx));
+                            });
+                            cx.background_executor().timer(Duration::from_millis(10)).await;
+                        }
+                    })
+                    .detach();
                 }
                 // In its turn, so a probe can put it away after keys.
                 "source" => {

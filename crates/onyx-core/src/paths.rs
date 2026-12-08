@@ -39,10 +39,21 @@ pub fn documents() -> PathBuf {
     dirs::document_dir().unwrap_or_else(home)
 }
 
+/// A path a probe hands in a variable (`ONYX_HOME`, `ONYX_VAULT`), with
+/// `~/` at its start the home folder: on an iPhone and an iPad the app's
+/// own container, whose path a script on the Mac does not know.
+pub fn from_env(name: &str) -> Option<PathBuf> {
+    let v = std::env::var_os(name).filter(|v| !v.is_empty())?;
+    Some(match v.to_str().and_then(|s| s.strip_prefix("~/")) {
+        Some(rest) => home().join(rest),
+        None => PathBuf::from(v),
+    })
+}
+
 /// The data folder.
 pub fn root() -> PathBuf {
-    match std::env::var_os("ONYX_HOME").filter(|v| !v.is_empty()) {
-        Some(p) => PathBuf::from(p),
+    match from_env("ONYX_HOME") {
+        Some(p) => p,
         None if cfg!(target_os = "ios") => home().join("Library/Application Support/Onyx"),
         None => home().join(".onyx"),
     }

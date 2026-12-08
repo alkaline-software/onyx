@@ -43,18 +43,39 @@ impl Editor {
         Some((bar(self.caret_at(a)?), bar(self.caret_at(b)?)))
     }
 
-    /// The edit menu's place in the window: over the selection, or the caret.
+    /// The mark the caret stands in, whose corrections the edit menu
+    /// offers, as a right click on it does on a Mac.
+    fn mark_here(&self) -> Option<std::ops::Range<usize>> {
+        let at = self.doc.offset_of(self.sel.head);
+        (self.sel.is_caret() && !self.locked()).then(|| self.shown_issues().iter().find(|i| i.range.start <= at && at <= i.range.end).map(|i| i.range.clone())).flatten()
+    }
+
+    /// The edit menu's place in the window: over the selection, or the
+    /// caret, or the mark the caret is in.
     fn menu_rect(&self) -> Option<Bounds<Pixels>> {
-        let (a, b) = self.sel.range();
+        let (a, b) = match self.mark_here() {
+            Some(r) => (self.doc.pos_of(r.start), self.doc.pos_of(r.end)),
+            None => self.sel.range(),
+        };
         let (ca, cb) = (self.caret_at(a)?, self.caret_at(b)?);
         let (x0, x1) = (ca.x.min(cb.x), ca.x.max(cb.x).max(ca.x.min(cb.x) + 2.));
         let (top, foot) = (ca.bar_y, cb.bar_y + cb.bar_h);
         Some(Bounds::new(point(self.origin.x + px(x0), self.origin.y + px(top)), size(px(x1 - x0), px(foot - top))))
     }
 
-    /// The choices the menu offers here.
+    /// The choices the menu offers here: in a mark, what could stand
+    /// there and what settles the word, and nothing else, as the source
+    /// pane's menu on one (`note_menu::issue_entries`).
     fn menu_choices(&self, cx: &App) -> Vec<crate::sys::EditChoice> {
         use crate::sys::EditChoice::*;
+        if let Some(issue) = self.mark_here().and_then(|r| self.issue_at(r.start)) {
+            let mut choices: Vec<_> = issue.fixes.iter().take(5).cloned().map(Fix).collect();
+            if issue.spelling {
+                choices.push(Learn);
+            }
+            choices.push(Ignore);
+            return choices;
+        }
         let pastes = !self.locked() && cx.read_from_clipboard().and_then(|c| c.text()).is_some_and(|t| !t.is_empty());
         let mut choices = Vec::new();
         if self.sel.is_caret() {
@@ -114,7 +135,7 @@ impl Editor {
 
     /// A tap that placed the selection: a double or a triple one asks for
     /// the menu; one on the caret where it stood shows the menu or puts it
-    /// away; any other puts it away.
+    /// away, and so does one in a marked word; any other puts it away.
     pub(super) fn tapped(&mut self, taps: usize, before: Sel, was_focused: bool) {
         if !cfg!(target_os = "ios") {
             return;
@@ -124,8 +145,8 @@ impl Editor {
         }
         if taps > 1 {
             self.menu_wanted = true;
-        } else if was_focused && before.is_caret() && self.sel == before {
-            if crate::sys::edit_menu_shown() {
+        } else if (was_focused && before.is_caret() && self.sel == before) || self.mark_here().is_some() {
+            if self.sel == before && crate::sys::edit_menu_shown() {
                 crate::sys::edit_menu_hide();
                 self.menu_for = None;
             } else {

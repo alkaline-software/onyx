@@ -1,5 +1,6 @@
-//! Writing in a note: what is misspelled or ungrammatical. The same check
-//! Emaki runs on its prompts and its files of prose.
+//! Writing in a note: what is misspelled or ungrammatical, and the
+//! capital a sentence starts with. The same check Emaki runs on its
+//! prompts, kept the same.
 //!
 //! English is Harper's (`harper-core`), which runs here and sends nothing
 //! anywhere. The other languages have their spelling checked by the
@@ -308,15 +309,39 @@ pub fn carry(old: &str, new: &str, issues: &[Issue]) -> Vec<Issue> {
 
 /// Where two texts differ: the start, and the end in each.
 fn changed(old: &str, new: &str) -> (usize, usize, usize) {
-    let mut start = old.bytes().zip(new.bytes()).take_while(|(a, b)| a == b).count();
+    let mut start = same_from_start(old.as_bytes(), new.as_bytes());
     while !old.is_char_boundary(start) || !new.is_char_boundary(start) {
         start -= 1;
     }
-    let mut tail = old[start..].bytes().rev().zip(new[start..].bytes().rev()).take_while(|(a, b)| a == b).count();
+    let mut tail = same_from_end(&old.as_bytes()[start..], &new.as_bytes()[start..]);
     while !old.is_char_boundary(old.len() - tail) || !new.is_char_boundary(new.len() - tail) {
         tail -= 1;
     }
     (start, old.len() - tail, new.len() - tail)
+}
+
+/// How many bytes two runs share from their start: compared a block at a
+/// time first, which the processor does at once, where a byte at a time
+/// took half a millisecond of a 20,000-line note at every keystroke.
+fn same_from_start(a: &[u8], b: &[u8]) -> usize {
+    const BLOCK: usize = 64;
+    let n = a.len().min(b.len());
+    let mut at = 0;
+    while at + BLOCK <= n && a[at..at + BLOCK] == b[at..at + BLOCK] {
+        at += BLOCK;
+    }
+    at + a[at..n].iter().zip(&b[at..n]).take_while(|(x, y)| x == y).count()
+}
+
+/// How many bytes two runs share from their end, as `same_from_start`.
+fn same_from_end(a: &[u8], b: &[u8]) -> usize {
+    const BLOCK: usize = 64;
+    let n = a.len().min(b.len());
+    let (mut ea, mut eb, mut same) = (a.len(), b.len(), 0);
+    while same + BLOCK <= n && a[ea - BLOCK..ea] == b[eb - BLOCK..eb] {
+        (ea, eb, same) = (ea - BLOCK, eb - BLOCK, same + BLOCK);
+    }
+    same + a[..ea].iter().rev().zip(b[..eb].iter().rev()).take(n - same).take_while(|(x, y)| x == y).count()
 }
 
 /// The rule a sentence left small is marked under.
@@ -328,10 +353,10 @@ pub const CAPITAL_RULE: &str = "SentenceCapital";
 /// stays small, which is the person's to choose; but a word is also
 /// retyped small after a slip, and then nothing said so. The mark
 /// says so, and its Ignore is the choice. The same places `capital`
-/// knows: the start of the message or of a line, or after a full stop,
+/// knows: the start of the note or of a line, or after a full stop,
 /// "!" or "?" and a space; not after an abbreviation or an ellipsis,
 /// and not in code. Harper's own rule for this passes over a short
-/// sentence, which is what a prompt often starts with.
+/// sentence, which is what a line often is.
 pub fn capitals(text: &str) -> Vec<Issue> {
     let mut issues = Vec::new();
     let mut prev: Option<char> = None;
@@ -353,6 +378,58 @@ pub fn capitals(text: &str) -> Vec<Issue> {
     issues
 }
 
+/// What one keystroke did to the text, as far as a capital cares.
+#[derive(Debug, PartialEq)]
+pub enum Typed {
+    /// One character went in, ending at this byte.
+    In(char, usize),
+    /// One character came out, at this byte.
+    Out(usize),
+    Other,
+}
+
+pub fn typed(old: &str, new: &str, caret: usize) -> Typed {
+    let (start, old_end, new_end) = changed(old, new);
+    let (gone, came) = (&old[start..old_end], &new[start..new_end]);
+    // A letter typed beside its twin ("l" into "hello") differs further
+    // on than where it went; the caret says where that was. A caret past
+    // the change is not a keystroke's: a correction from the menu that
+    // adds a letter inside a word leaves it at the word's end.
+    let twins = |text: &str, c: char| text.get(caret..).is_some_and(|rest| rest.len() >= start.saturating_sub(caret) && caret <= start && text[caret..start].chars().all(|x| x == c));
+    let (mut c_in, mut c_out) = (came.chars(), gone.chars());
+    match (c_out.next(), c_in.next()) {
+        (None, Some(c)) if c_in.next().is_none() && caret >= c.len_utf8() && new.get(caret..new_end).is_some_and(|rest| rest.chars().all(|x| x == c)) && new[..caret].ends_with(c) => Typed::In(c, caret),
+        (Some(c), None) if c_out.next().is_none() && twins(new, c) => Typed::Out(caret),
+        _ => Typed::Other,
+    }
+}
+
+/// The capital a keystroke calls for: the character just typed at
+/// `caret` is the first letter of a sentence, or, in English, ends a
+/// lone "i". The answer is the bytes to replace and with what.
+pub fn capital(text: &str, caret: usize, english: bool) -> Option<(Range<usize>, String)> {
+    let before = text.get(..caret)?;
+    let c = before.chars().next_back()?;
+    let at = caret - c.len_utf8();
+    // Whether it is code is asked last: it reads the whole text before,
+    // which most letters typed need not.
+    let fix = if c.is_lowercase() {
+        let upper: String = c.to_uppercase().collect();
+        // A letter with no capital of its own, or one that is two.
+        if upper.chars().count() != 1 || upper.starts_with(c) {
+            return None;
+        }
+        starts_sentence(&text[..at]).then_some((at..caret, upper))
+    } else if english && matches!(c, ' ' | '\n' | '\'' | '’' | ',' | '!' | '?') {
+        let head = &text[..at];
+        let lone = head.ends_with('i') && head[..head.len() - 1].chars().next_back().is_none_or(|p| p.is_whitespace() || matches!(p, '(' | '"' | '“'));
+        lone.then(|| (at - 1..at, "I".to_string()))
+    } else {
+        None
+    };
+    fix.filter(|_| !in_code(&text[..at]))
+}
+
 /// Whether the place after `before` is inside code: a fenced block left
 /// open, or a backtick left open on this line.
 fn in_code(before: &str) -> bool {
@@ -363,12 +440,12 @@ fn in_code(before: &str) -> bool {
 }
 
 /// Whether a letter typed after `before` starts a sentence: the start of
-/// the message or of a line, or after a full stop, "!" or "?" and a
+/// the note or of a line, or after a full stop, "!" or "?" and a
 /// space. Not after an abbreviation or an ellipsis, whose sentence goes
 /// on.
 fn starts_sentence(before: &str) -> bool {
     let head = before.trim_end_matches([' ', '\t']);
-    if head.is_empty() || head.ends_with('\n') {
+    if head.is_empty() || head.ends_with('\n') || only_marks(before.rsplit('\n').next().unwrap_or("")) {
         return true;
     }
     if head.len() == before.len() {
@@ -392,6 +469,43 @@ fn starts_sentence(before: &str) -> bool {
         return false;
     }
     !matches!(stem.as_str(), "etc" | "vs" | "cf" | "eg" | "ie" | "mr" | "mrs" | "ms" | "dr" | "st" | "no" | "approx" | "fig")
+}
+
+/// Whether a line so far is only the marks that start a line of words:
+/// a quote's, a list item's with its space ("- ", "1. ", "- [ ] "), so
+/// what is typed next is the item's first word, a sentence's start.
+fn only_marks(line: &str) -> bool {
+    let mut rest = line.trim_start_matches([' ', '\t']);
+    let mut any = false;
+    while let Some(r) = rest.strip_prefix('>') {
+        rest = r.trim_start_matches([' ', '\t']);
+        any = true;
+    }
+    let digits = rest.len() - rest.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    let mark = if rest.starts_with(['-', '*', '+']) {
+        1
+    } else if (1..=9).contains(&digits) && rest[digits..].starts_with(['.', ')']) {
+        digits + 1
+    } else {
+        0
+    };
+    if mark > 0 {
+        let after = &rest[mark..];
+        let spaced = after.trim_start_matches([' ', '\t']);
+        if spaced.len() == after.len() {
+            return false;
+        }
+        rest = spaced;
+        any = true;
+        if let Some(r) = rest.strip_prefix("[ ]").or_else(|| rest.strip_prefix("[x]")).or_else(|| rest.strip_prefix("[X]")) {
+            let spaced = r.trim_start_matches([' ', '\t']);
+            if spaced.len() == r.len() {
+                return false;
+            }
+            rest = spaced;
+        }
+    }
+    any && rest.is_empty()
 }
 
 /// How a grammar mark the person has ignored is kept: the rule and the
@@ -498,5 +612,70 @@ mod tests {
     fn a_sentence_left_small_is_marked() {
         assert_eq!(capitals("hello there. next one").len(), 2);
         assert_eq!(capitals("e.g. this goes on").len(), 1);
+    }
+
+    #[test]
+    fn a_sentence_typed_gets_its_capital() {
+        let cap = |text: &str| capital(text, text.len(), true).map(|(r, s)| (r.start, s));
+        assert_eq!(cap("h"), Some((0, "H".into())));
+        assert_eq!(cap("Done. n"), Some((6, "N".into())));
+        assert_eq!(cap("He said \"stop.\" n"), Some((16, "N".into())));
+        assert_eq!(cap("first\nn"), Some((6, "N".into())));
+        assert_eq!(cap("first n"), None);
+        // A list item's first word starts a sentence, and so does a quote's.
+        assert_eq!(cap("A list:\n- f"), Some((10, "F".into())));
+        assert_eq!(cap("  * s"), Some((4, "S".into())));
+        assert_eq!(cap("2) s"), Some((3, "S".into())));
+        assert_eq!(cap("- [ ] t"), Some((6, "T".into())));
+        assert_eq!(cap("> - q"), Some((4, "Q".into())));
+        assert_eq!(cap("> q"), Some((2, "Q".into())));
+        assert_eq!(cap("ls -f"), None);
+        assert_eq!(cap("-f"), None);
+        assert_eq!(cap("- [ ]t"), None);
+        assert_eq!(capitals("Items:\n- first item\n- Second").len(), 1);
+        assert_eq!(cap("Done.n"), None);
+        assert_eq!(cap("e.g. n"), None);
+        assert_eq!(cap("and so on... n"), None);
+        assert_eq!(cap("run `cargo. b"), None);
+        assert_eq!(cap("```\nl"), None);
+        assert_eq!(cap("é"), Some((0, "É".into())));
+        assert_eq!(cap("ß"), None);
+        // A lone "i", in English only, and not the start of "i.e.".
+        assert_eq!(cap("Then i "), Some((5, "I".into())));
+        assert_eq!(cap("i'"), Some((0, "I".into())));
+        assert_eq!(cap("Hi "), None);
+        assert_eq!(cap("Then i."), None);
+        assert_eq!(capital("Luego i ", 8, false), None);
+    
+        assert_eq!(typed("", "h", 1), Typed::In('h', 1));
+        assert_eq!(typed("helo", "hello", 4), Typed::In('l', 4));
+        assert_eq!(typed("hello", "hell", 4), Typed::Out(4));
+        assert_eq!(typed("hello", "helo", 3), Typed::Out(3));
+        assert_eq!(typed("a long message", "h", 1), Typed::Other);
+        assert_eq!(typed("", "pasted", 6), Typed::Other);
+        // A correction from the menu that adds one letter inside a word
+        // leaves the caret at the word's end, past the letter: not a
+        // keystroke, and once a panic.
+        assert_eq!(typed("mispelled", "misspelled", 10), Typed::Other);
+        assert_eq!(typed("a speling b", "a spelling b", 10), Typed::Other);
+    }
+
+    #[test]
+    fn where_two_texts_differ_is_found_by_blocks_as_by_bytes() {
+        let naive = |a: &str, b: &str| {
+            let s = a.bytes().zip(b.bytes()).take_while(|(x, y)| x == y).count();
+            let t = a[s..].bytes().rev().zip(b[s..].bytes().rev()).take_while(|(x, y)| x == y).count();
+            (s, a.len() - t, b.len() - t)
+        };
+        let base: String = (0..300).map(|i| char::from(b'a' + (i % 26) as u8)).collect();
+        for at in [0, 1, 63, 64, 65, 127, 128, 150, 299, 300] {
+            for put in ["", "x", "xyz", &"q".repeat(70)] {
+                for cut in [0, 1, 64] {
+                    let end = (at + cut).min(base.len());
+                    let new = format!("{}{put}{}", &base[..at], &base[end..]);
+                    assert_eq!(changed(&base, &new), naive(&base, &new), "at {at} put {} cut {cut}", put.len());
+                }
+            }
+        }
     }
 }

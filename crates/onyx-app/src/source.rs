@@ -17,7 +17,7 @@ use gpui_component::input::{AutoPairs, EditorState, InputEvent, TabSize, TextDec
 use gpui_component::ActiveTheme as _;
 use onyx_core::check::Kind;
 
-use crate::editor::Editor;
+use crate::editor::{Capitals, Editor};
 use crate::editor::Look;
 
 /// What a right click in the pane does: the window's menu, at a point.
@@ -36,6 +36,8 @@ pub(crate) struct SourcePane {
     /// the note's editor, a blink of its caret among them.
     marks_for: Option<(u64, u64)>,
     menu: MenuAt,
+    /// A sentence's capital as it is typed here, as in the note.
+    typed: Capitals,
     /// Where the pane was last laid out, for the scroll router.
     bounds: Rc<std::cell::Cell<gpui::Bounds<Pixels>>>,
     /// The room over the words at the last draw (`Shell::render_source`),
@@ -62,14 +64,14 @@ impl SourcePane {
         let menu = menu(&state);
         let mut subs = Vec::new();
         // What is typed here goes to the note.
-        subs.push(cx.subscribe(&state, |me: &mut Self, _, ev: &InputEvent, cx| {
+        subs.push(cx.subscribe_in(&state, window, |me: &mut Self, _, ev: &InputEvent, window, cx| {
             if let InputEvent::Change = ev {
-                me.to_note(cx);
+                me.to_note(window, cx);
             }
         }));
         // What the note's editor changed comes here, and its marks.
         subs.push(cx.observe_in(editor, window, |me: &mut Self, _, window, cx| me.from_note(window, cx)));
-        let mut me = Self { state, editor: editor.downgrade(), look, synced, marks: None, marks_for: None, menu, bounds: Rc::default(), head: std::cell::Cell::new(-1.), _subs: subs };
+        let mut me = Self { state, editor: editor.downgrade(), look, synced, marks: None, marks_for: None, menu, typed: Capitals::default(), bounds: Rc::default(), head: std::cell::Cell::new(-1.), _subs: subs };
         me.set_marks(cx);
         me
     }
@@ -79,16 +81,28 @@ impl SourcePane {
         cx.notify();
     }
 
-    /// The pane's text taken into the note, as one change of the editor's.
-    fn to_note(&mut self, cx: &mut Context<Self>) {
+    /// The pane's text taken into the note, as one change of the editor's;
+    /// then a letter typed where a sentence starts gets its capital, as
+    /// in the note (`Capitals`), which comes back here as a change.
+    fn to_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(editor) = self.editor.upgrade() else { return };
-        let now = self.state.read(cx).value().to_string();
+        let (now, caret, composing) = {
+            let s = self.state.read(cx);
+            (s.value().to_string(), s.cursor(), s.composing())
+        };
         let was = editor.read(cx).text();
         if let Some((range, with)) = diff(&was, &now) {
             editor.update(cx, |e, cx| e.apply_edits(vec![(range, with)], cx));
         }
         self.synced = editor.read(cx).version();
         self.set_marks(cx);
+        let Some(english) = editor.read(cx).capitals().filter(|_| !composing) else { return };
+        let e = editor.read(cx);
+        let fix = self.typed.after(&was, &now, caret, english, |at| e.takes_capital(at));
+        if let Some((range, with)) = fix {
+            let after = caret + with.len() - range.len();
+            self.state.update(cx, |s, cx| s.replace_bytes(range, &with, after, window, cx));
+        }
     }
 
     /// The note's text taken into the pane, where it changed there, the

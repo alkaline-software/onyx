@@ -1,0 +1,29 @@
+PURPOSE AND AUDIENCE
+Onyx is a note-taking app for people who want to keep their notes as plain markdown files they own, not in a database or an online account: students, writers, researchers and developers. A vault is a folder of .md files. Onyx shows the folder in a sidebar and draws each note as it reads while it is written (live preview): headings, lists, tasks, tables, code and pictures. The notes are ordinary files in the user's own iCloud Drive or on the device, so they open in any other app, and the same vault is on the user's iPhone, iPad and Mac (Onyx for Mac is a free download from GitHub).
+
+SETUP AND MAIN FEATURES
+No account, sign-in, demo credentials or sample files are needed.
+1. Launch the app. The first page says "Create a vault to start." Tap New Vault…, keep the name "Notes" or type another, and tap Return.
+2. The vault opens. Tap New Note and write. Markdown such as # Heading, **bold**, - [ ] task or a table is drawn as it reads; the marks show only on the line being written.
+3. Tap the sidebar button at the top left for the vault's files. Folders and notes can be added, renamed, moved and deleted, and a folder can have its own icon and color.
+4. Search across the vault from the search button.
+5. Settings (the gear): light or dark, accent color, typefaces (an extra typeface is downloaded when chosen), text size, language, and spelling and grammar.
+6. With iCloud Drive on, the vault is in Onyx's iCloud folder and a note changed on another device updates in place. Without iCloud it is kept on the device, in Files under On My iPhone, Onyx.
+
+EXTERNAL SERVICES
+- Apple iCloud Drive (the app's own iCloud container), to keep vaults on the user's devices.
+- GitHub: an extra typeface chosen in Settings is downloaded from the project's public releases (github.com/alkaline-software/onyx). No data is sent.
+- A web page the user links in a note: when the user shows that link as a card, Onyx reads the page's title and picture.
+There is no login service, payment processor, analytics, advertising or AI service. Spelling and grammar are checked on the device. The app collects no data.
+
+REGIONAL DIFFERENCES
+None. The app works the same in every region where it is offered.
+
+REGULATED INDUSTRY OR THIRD-PARTY MATERIAL
+Not a regulated industry. The bundled third-party material is open-licensed: typefaces under the SIL Open Font License, Tabler Icons and Catppuccin file icons under the MIT License. The app is open source: https://github.com/alkaline-software/onyx
+
+IN-APP PURCHASE
+None. The app is free, with no purchases, subscriptions or ads.
+
+USER-GENERATED CONTENT
+Notes are private files on the user's devices. There is no account, no sharing with other users and no public content.

@@ -17,7 +17,8 @@
 # language's folder holds name.txt, subtitle.txt, description.txt,
 # keywords.txt, promotional_text.txt, support_url.txt, privacy_url.txt and,
 # from the second version on, release_notes.txt (What's New). The pictures
-# go to the app's first language, and the others show the same ones.
+# go to the app's first language, and the others show the same ones. The
+# notes for the reviewer are review_notes.txt there, in English.
 # What is set once on the store's own pages stays there: the category, the
 # age rating, the price, the countries, the privacy answers, the review's
 # contact (docs/ios.md, In App Store Connect).
@@ -95,6 +96,16 @@ builds <- api("GET", sprintf("/v1/builds?filter[app]=%s&filter[preReleaseVersion
 if (!length(builds)) stop("store-ios: no build of ", version, " is ready there (scripts/release-ios.sh --upload, then a wait)")
 api("PATCH", sprintf("/v1/appStoreVersions/%s/relationships/build", mine$id), list(type = "builds", id = builds[[1]]$id))
 cat("build", builds[[1]]$attributes$version, "\n")
+
+# The notes for the reviewer, in English, which Apple asked to have there for every version.
+notes <- trimws(paste(readLines(file.path(store, "review_notes.txt"), warn = FALSE, encoding = "UTF-8"), collapse = "\n"))
+detail <- tryCatch(api("GET", sprintf("/v1/appStoreVersions/%s/appStoreReviewDetail", mine$id))$data, error = \(e) NULL)
+if (is.null(detail)) {
+  api("POST", "/v1/appStoreReviewDetails", list(type = "appStoreReviewDetails", attributes = list(notes = notes), relationships = list(appStoreVersion = one("appStoreVersions", mine$id))))
+} else {
+  api("PATCH", paste0("/v1/appStoreReviewDetails/", detail$id), list(type = "appStoreReviewDetails", id = detail$id, attributes = list(notes = notes)))
+}
+cat("notes for the reviewer\n")
 
 # The version's words, and the app's (its name, its line and its privacy page), a language at a time.
 info <- api("GET", sprintf("/v1/apps/%s/appInfos", app$id))$data

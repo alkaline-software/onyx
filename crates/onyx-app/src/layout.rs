@@ -790,17 +790,6 @@ impl<'a> Reader<'a> {
         if inclusive { ga <= r.end && gb >= r.start } else { ga < r.end && gb > r.start }
     }
 
-    /// Whether a blank line is the room between two blocks, the short
-    /// height Emaki's view sets them apart by (`rhythm::BLANK`). Of a run
-    /// of blank lines one is, and the others are lines of their own, as
-    /// tall as a line of words: a line made with ↩ is one at once, and a
-    /// word typed on it moves nothing. The room is the run's last, or its
-    /// first while the caret stands on the last, so the caret's line is a
-    /// whole one and the run as tall as before.
-    pub fn blank_room(&self, line: usize) -> bool {
-        blank_room(self.analysis, line, self.sel.filter(|(a, b)| a == b).map(|(a, _)| a.line))
-    }
-
     /// The marks hidden on a line, in the line's bytes, by the mode and
     /// where the caret is.
     pub fn hidden_on(&self, line: usize) -> Vec<Range<usize>> {
@@ -942,7 +931,6 @@ impl<'a> Reader<'a> {
             revealed.hash(&mut h);
             (line == 0).hash(&mut h);
             (line > 0 && matches!(self.analysis.lines[line - 1].kind, LineKind::Heading(_))).hash(&mut h);
-            (matches!(info.kind, LineKind::Blank) && self.blank_room(line)).hash(&mut h);
             // Ranges from the line's own start, as its row reads them: by
             // the whole text's, a letter typed made every line under it new.
             let start = self.analysis.line_starts[line] as i64;
@@ -1366,17 +1354,11 @@ impl<'a> Reader<'a> {
             let (Some(row), Some((_, grid))) = (table.row_of(line), grids.get(&table.first)) else { return Row::Hidden };
             return self.table_row(table, row, grid.clone(), hidden, was, theme, window);
         }
-        // A blank line as Emaki's view sets blocks apart, one height
-        // whether the selection is on it or not, so a drag over it moves
-        // nothing. The others of a run of them are lines of their own, as
-        // tall as a line of words (`blank_room`).
+        // A blank line is a whole line, as tall as a line of words, with
+        // the caret on it or not: a word typed there moves nothing, and a
+        // line made with ↩ is one at once.
         if info.kind == LineKind::Blank {
-            if !self.blank_room(line) {
-                return Row::Pad { lang: None, h: rhythm.line, blank: true };
-            }
-            let after_heading = line > 0 && matches!(self.analysis.lines[line - 1].kind, LineKind::Heading(_));
-            let (heading, other) = rhythm::BLANK;
-            return Row::Pad { lang: None, h: (px_text * if after_heading { heading } else { other }).round(), blank: true };
+            return Row::Pad { lang: None, h: rhythm.line, blank: true };
         }
         // A picture on a line of its own, in markdown or in HTML, stands as
         // a picture whether the caret is on its line or not.
@@ -1819,6 +1801,9 @@ impl<'a> Reader<'a> {
                 pictures.wanted.push(path.clone());
             }
             let (natural, tall) = (w as f32, h as f32);
+            // On a phone the page's width, but never past the picture's own
+            // size: a small one stretched to the room stood blurred.
+            let held = if full { Some(room.min(natural)) } else { held };
             let wide = held.unwrap_or(on.asked.map_or(natural, |a| a.in_room(room)));
             // A width asked for is kept, up to the room; one not asked for
             // keeps the picture within the view's height too.
@@ -1942,27 +1927,6 @@ pub(crate) fn shared(most: &[f32], least: &[f32], room: f32) -> Vec<f32> {
     least.iter().zip(most).map(|(l, m)| (l + (m - l) * k).floor()).collect()
 }
 
-/// Whether blank line `line` is its run's room (`Reader::blank_room`),
-/// with the caret on line `caret`.
-fn blank_room(analysis: &Analysis, line: usize, caret: Option<usize>) -> bool {
-    let blank = |l: usize| analysis.lines.get(l).is_some_and(|i| matches!(i.kind, LineKind::Blank));
-    let (mut first, mut last) = (line, line);
-    while first > 0 && blank(first - 1) {
-        first -= 1;
-    }
-    while blank(last + 1) {
-        last += 1;
-    }
-    // A blank line alone is the room while the caret is off it, and a
-    // whole line while the caret stands on it: there is no other line to
-    // take the room, and the caret's line short, its caret stood into the
-    // line over it and the line grew at the first word typed.
-    if first == last {
-        return caret != Some(line);
-    }
-    line == if caret == Some(last) { first } else { last }
-}
-
 /// The runs that cannot break, by their bytes: a word, with the no-break
 /// spaces beside it (the room around code's plate, `CODE_PAD`); a wide
 /// character breaks anywhere, so it is its own.
@@ -2022,7 +1986,7 @@ impl HashKey for LineKind {
 
 #[cfg(test)]
 mod tests {
-    use super::{blank_room, shared, unbroken, Rhythm};
+    use super::{shared, unbroken, Rhythm};
     use crate::editor::Look;
 
     #[test]
@@ -2034,19 +1998,6 @@ mod tests {
         // Not even for the words: down together, and never past the room.
         let w = shared(&[100., 300.], &[200., 200.], 300.);
         assert!(w.iter().sum::<f32>() <= 300.);
-    }
-
-    #[test]
-    fn one_blank_line_of_a_run_is_the_room() {
-        // Lines 1 to 3 are one run, 5 a run of one.
-        let analysis = crate::markdown::analyze("a\n\n\n\nb\n\nc");
-        let room = |caret: Option<usize>| -> Vec<usize> { (0..analysis.lines.len()).filter(|&l| analysis.lines[l].kind == crate::markdown::LineKind::Blank && blank_room(&analysis, l, caret)).collect() };
-        assert_eq!(room(None), vec![3, 5]);
-        assert_eq!(room(Some(2)), vec![3, 5]);
-        // The caret on the run's last: the room is its first.
-        assert_eq!(room(Some(3)), vec![1, 5]);
-        // The caret on a blank line alone: it is a whole line.
-        assert_eq!(room(Some(5)), vec![3]);
     }
 
     #[test]

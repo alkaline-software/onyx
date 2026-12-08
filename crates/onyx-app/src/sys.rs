@@ -13,25 +13,32 @@ mod status_item;
 #[cfg(target_os = "ios")]
 mod text_touch;
 
-/// A choice of the edit menu a finger's selection brings (`edit_menu`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// A choice of the edit menu a finger's selection brings (`edit_menu`),
+/// or a marked word's: what could stand there, and what settles it.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditChoice {
     Cut,
     Copy,
     Paste,
     Select,
     SelectAll,
+    Fix(String),
+    Learn,
+    Ignore,
 }
 
 impl EditChoice {
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-    pub fn word(self) -> &'static str {
+    pub fn word(&self) -> String {
         match self {
-            EditChoice::Cut => phrase("Cut"),
-            EditChoice::Copy => phrase("Copy"),
-            EditChoice::Paste => phrase("Paste"),
-            EditChoice::Select => phrase("Select"),
-            EditChoice::SelectAll => phrase("Select All"),
+            EditChoice::Cut => crate::i18n::t("Cut").to_string(),
+            EditChoice::Copy => crate::i18n::t("Copy").to_string(),
+            EditChoice::Paste => crate::i18n::t("Paste").to_string(),
+            EditChoice::Select => crate::i18n::t("Select").to_string(),
+            EditChoice::SelectAll => crate::i18n::t("Select All").to_string(),
+            EditChoice::Fix(with) => with.clone(),
+            EditChoice::Learn => crate::i18n::t("Learn Spelling").to_string(),
+            EditChoice::Ignore => crate::i18n::t("Ignore").to_string(),
         }
     }
 }
@@ -1426,10 +1433,14 @@ pub fn keyboard_types(window: &gpui::Window, words: Option<&str>) -> bool {
     // outside any update of gpui's, which the backend's answer to a key
     // has to make one of its own.
     match words {
+        // A key at a time, each in a turn of its own, as the keyboard
+        // sends them: the words in one were a paste, which gets no capital.
         Some(words) if holder.respondsToSelector(sel!(insertText:)) => {
-            let words = objc2_foundation::NSString::from_str(words);
-            // SAFETY: `insertText:` takes one NSString, which the run loop keeps until it is sent; the view says it answers it.
-            let _: () = unsafe { msg_send![&*holder, performSelector: sel!(insertText:), withObject: &*words, afterDelay: 0.0f64] };
+            for (i, c) in words.chars().enumerate() {
+                let key = objc2_foundation::NSString::from_str(&c.to_string());
+                // SAFETY: `insertText:` takes one NSString, which the run loop keeps until it is sent; the view says it answers it.
+                let _: () = unsafe { msg_send![&*holder, performSelector: sel!(insertText:), withObject: &*key, afterDelay: 0.02f64 * i as f64] };
+            }
             true
         }
         None if holder.respondsToSelector(sel!(deleteBackward)) => {
@@ -1690,9 +1701,11 @@ pub fn set_own_language(_code: Option<&str>) {}
 
 /// The words of `text` the system's checker does not know in `language`,
 /// for the languages Harper does not read. The system's checker is the
-/// Mac's (`NSSpellChecker`); Windows and Linux mark nothing. Asked on the
-/// main thread and found off it, by the checker's own request in the
-/// background. What a word would be is asked when its menu opens
+/// Mac's (`NSSpellChecker`) and an iPhone's and an iPad's (`UITextChecker`);
+/// Windows and Linux mark nothing. On a Mac it is asked on the main thread
+/// and finds off it, by the checker's own request in the background;
+/// UIKit's is the main thread's alone, and is given only the blocks it has
+/// not seen (`editor/writing.rs`). What a word would be is asked when its menu opens
 /// (`spelling_fixes`).
 #[cfg(target_os = "macos")]
 pub fn spelling(text: &str, language: &str) -> impl std::future::Future<Output = Vec<onyx_core::check::Issue>> + use<> {
@@ -1744,7 +1757,56 @@ pub fn spelling(text: &str, language: &str) -> impl std::future::Future<Output =
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+pub fn spelling(text: &str, language: &str) -> impl std::future::Future<Output = Vec<onyx_core::check::Issue>> + use<> {
+    use objc2_foundation::{NSRange, NSString};
+    use objc2_ui_kit::UITextChecker;
+    use onyx_core::check::{Issue, Kind};
+    const MOST: usize = 200;
+    let found = (|| {
+        let mtm = objc2::MainThreadMarker::new()?;
+        let language = checker_language(language, mtm)?;
+        let checker = UITextChecker::new(mtm);
+        let string = NSString::from_str(text);
+        let length = text.encode_utf16().count();
+        let mut found = Vec::new();
+        let mut at = 0;
+        while at < length && found.len() < MOST {
+            let r = checker.rangeOfMisspelledWordInString_range_startingAt_wrap_language(&string, NSRange::new(0, length), at as isize, false, &language);
+            if r.length == 0 || r.location >= length {
+                break;
+            }
+            found.push((r.location, r.length));
+            at = r.location + r.length;
+        }
+        Some(found)
+    })()
+    .unwrap_or_default();
+    // The checker counts UTF-16 units; the window counts bytes.
+    let mut bytes = Vec::with_capacity(text.len() + 1);
+    for (i, c) in text.char_indices() {
+        bytes.extend(std::iter::repeat_n(i, c.len_utf16()));
+    }
+    bytes.push(text.len());
+    let issues = found
+        .into_iter()
+        .filter_map(|(at, len)| Some((*bytes.get(at)?, *bytes.get(at + len)?)))
+        .filter(|(start, end)| start < end)
+        .map(|(start, end)| Issue { range: start..end, kind: Kind::Spelling, message: String::new(), fixes: Vec::new(), rule: String::new() })
+        .collect();
+    std::future::ready(issues)
+}
+
+/// UIKit's name for a language of the settings' (`es`, `fr`, `de`): its
+/// own are a region's (`es_ES`).
+#[cfg(target_os = "ios")]
+fn checker_language(language: &str, mtm: objc2::MainThreadMarker) -> Option<objc2::rc::Retained<objc2_foundation::NSString>> {
+    let known = objc2_ui_kit::UITextChecker::availableLanguages(mtm);
+    let fits = |name: &str| name == language || name.strip_prefix(language).is_some_and(|rest| rest.starts_with(['_', '-']));
+    known.iter().find(|l| fits(&l.to_string()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn spelling(_text: &str, _language: &str) -> impl std::future::Future<Output = Vec<onyx_core::check::Issue>> + use<> {
     std::future::ready(Vec::new())
 }
@@ -1761,7 +1823,17 @@ pub fn spelling_fixes(word: &str, language: &str) -> Vec<String> {
     checker.guessesForWordRange_inString_language_inSpellDocumentWithTag(range, &string, Some(&NSString::from_str(language)), 0).map(|guesses| guesses.iter().take(5).map(|g| g.to_string()).collect()).unwrap_or_default()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+pub fn spelling_fixes(word: &str, language: &str) -> Vec<String> {
+    use objc2_foundation::{NSRange, NSString};
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return Vec::new() };
+    let Some(language) = checker_language(language, mtm) else { return Vec::new() };
+    let checker = objc2_ui_kit::UITextChecker::new(mtm);
+    let range = NSRange::new(0, word.encode_utf16().count());
+    checker.guessesForWordRange_inString_language(range, &NSString::from_str(word), &language).map(|guesses| guesses.iter().take(5).map(|g| g.to_string()).collect()).unwrap_or_default()
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn spelling_fixes(_word: &str, _language: &str) -> Vec<String> {
     Vec::new()
 }

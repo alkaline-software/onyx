@@ -790,7 +790,8 @@ fn span_of(style: Style) -> SpanKind {
 
 /// A run of a note's prose, for the check: where it starts in the text,
 /// its words with everything that is not prose blanked, byte for byte,
-/// and whether it is a paragraph, which has sentences.
+/// and whether it has sentences: a paragraph and a list item do, a heading
+/// and a cell do not.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Prose {
     pub start: usize,
@@ -874,7 +875,9 @@ pub fn prose(text: &str, a: &Analysis) -> (String, Vec<Prose>) {
                 i = table.last;
             }
             LineKind::Text => {
-                let sentences = info.list.is_none();
+                // A list item's first word starts a sentence, after its mark
+                // (`check::capitals` reads the line as written).
+                let sentences = true;
                 let start = i;
                 while i + 1 < n && a.lines[i + 1].kind == LineKind::Text && a.lines[i + 1].list.is_none() && a.lines[i + 1].quote_depth == info.quote_depth {
                     i += 1;
@@ -1371,7 +1374,7 @@ mod tests {
         let (whole, runs) = prose(text, &a);
         assert_eq!(whole.len(), text.len());
         let words: Vec<(String, bool)> = runs.iter().map(|r| (r.text.split_whitespace().collect::<Vec<_>>().join(" "), r.sentences)).collect();
-        let want = [("Heading bold", false), ("One word and two", true), ("item", false), ("more", false), ("cell", false), ("two", false), ("three", false), ("four", false)];
+        let want = [("Heading bold", false), ("One word and two", true), ("item", true), ("more", true), ("cell", false), ("two", false), ("three", false), ("four", false)];
         assert_eq!(words, want.iter().map(|(w, s)| (w.to_string(), *s)).collect::<Vec<_>>());
         for r in &runs {
             assert_eq!(whole.get(r.start..r.start + r.text.len()), Some(r.text.as_str()));
