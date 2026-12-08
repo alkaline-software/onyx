@@ -8,10 +8,13 @@
 4. **The menu bar note.** A click anywhere outside it, the menu bar included, puts it away unless it is pinned.
 5. **iPad.** Every button, row and word is sized for a finger, Settings' close button sits in its corner, and the folded sidebar starts at the top.
 6. **Liquid Glass.** Single buttons on iPhone and iPad stand on the system's glass.
+7. **Writing, as in Emaki.** A sentence starts with a capital as you type, a lone "i" becomes "I", and a capital you take back stays small and marked; on iPhone and iPad corrections are in the edit menu, and Auto-capitalization can be turned off in Settings.
+8. **Keyboards on iPad.** A hardware keyboard's shortcuts work, Return continues a list on any keyboard, and More sits at the end of the tabs.
 
 **Fixes**
 
 - The caret on an empty line is as tall as on a line of words, and the line keeps its height when you type on it.
+- Onyx no longer wakes many times a second while nothing happens, which saves battery.
 
 ## v0.6.2
 
