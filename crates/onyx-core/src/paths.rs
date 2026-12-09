@@ -101,7 +101,7 @@ fn other_copy_running() -> bool {
         return false;
     }
     let args: &[&str] = if cfg!(target_os = "macos") { &["-a", "-i", "-x", "Onyx"] } else { &["-i", "-x", "Onyx"] };
-    let Ok(out) = std::process::Command::new("pgrep").args(args).output() else { return false };
+    let Ok(out) = crate::process::command("pgrep").args(args).output() else { return false };
     let own = std::process::id();
     String::from_utf8_lossy(&out.stdout).lines().filter_map(|l| l.split_whitespace().next()?.parse::<u32>().ok()).any(|pid| pid != own)
 }
