@@ -2077,7 +2077,14 @@ impl TermPanel {
                 swallow_click(window, cx);
                 this.find_close(window, cx)
             })));
+        // In and out off the card's own clock (`Find::since`), with no id
+        // over it: one keyed on the way it went gave the field and its
+        // buttons new ids as it turned (`docs/design.md`, A motion keeps
+        // no id).
         let length = if open { crate::widgets::MENU_IN } else { crate::widgets::MENU_OUT };
+        let run = find.since.elapsed().as_secs_f32() / length.as_secs_f32();
+        let t = ease_out_quint()(run.min(1.));
+        let t = if open { t } else { 1. - t };
         Some(
             div()
                 .absolute()
@@ -2086,11 +2093,10 @@ impl TermPanel {
                 .left(px(14.))
                 .flex()
                 .justify_end()
+                .opacity(t)
+                .mt(px(-6. * (1. - t)))
                 .child(card)
-                .with_animation(ElementId::Name(format!("term-find-{open}").into()), Animation::new(length).with_easing(ease_out_quint()), move |d, t| {
-                    let t = if open { t } else { 1. - t };
-                    d.opacity(t).mt(px(-6. * (1. - t)))
-                })
+                .when(run < 1., |d| d.child(crate::widgets::next_frame()))
                 .into_any_element(),
         )
     }

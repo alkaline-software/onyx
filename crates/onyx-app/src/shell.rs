@@ -38,7 +38,7 @@ use crate::scroll::Scrollers;
 use crate::settings::Said;
 use crate::tabs::{Item as TabItem, Tabs};
 use crate::ui_state::{Rect, UiState};
-use crate::widgets::{choice_pill, float_shadow, hand, kbd_hint, key_text, page_in, small_pill, swallow_click, tip, Fig, Motion, Press, FOLD_ANIM, SLIDE};
+use crate::widgets::{choice_pill, float_shadow, hand, kbd_hint, key_text, page_in, small_pill, swallow_click, tip, Fig, Motion, Press, SLIDE};
 
 actions!(onyx, [ExportPdf, PrintNote, GoHome, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, CloseVault, ChooseContainer, ToggleSource, ToggleTerminal, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
 
@@ -531,7 +531,8 @@ pub struct Shell {
     /// The settings window's own focus, given back when its list closes.
     pub(crate) settings_focus: Option<FocusHandle>,
     pub(crate) settings_scroll: ScrollHandle,
-    pub(crate) lang_serial: u32,
+    /// When the language was last changed: the settings fade into it.
+    pub(crate) lang_at: Option<Instant>,
     pub(crate) update: UpdateRow,
 }
 
@@ -650,9 +651,9 @@ enum Piece<'a> {
     Row(&'a vault::Entry, usize),
     /// A note or a folder being named, first in its folder (`making`).
     Making(usize),
-    /// A folder's children on their way in or out: whether in, the
-    /// change's number, and how far along, as a share of their height.
-    Fold { folder: &'a vault::Entry, inside: Vec<Piece<'a>>, opening: bool, serial: u32, at: f32 },
+    /// A folder's children on their way in or out, and how far in they
+    /// stand, as a share of their height.
+    Fold { inside: Vec<Piece<'a>>, at: f32 },
 }
 
 impl Piece<'_> {
@@ -994,7 +995,7 @@ impl Shell {
             settings_in: false,
             settings_own: cx.focus_handle(),
             settings_scroll: ScrollHandle::new(),
-            lang_serial: 0,
+            lang_at: None,
             update: UpdateRow::default(),
         };
         shell.user_name = Self::name_of(&shell.cfg);
@@ -3246,12 +3247,11 @@ impl Shell {
             }
             let open = unfolded.is_some_and(|f| f.contains(&e.path));
             let key = fold_key(&e.path);
-            match self.motion.presence(&key, open, cx) {
-                Some((opening, serial)) => {
+            match self.motion.amount(&key, open, cx) {
+                Some(at) => {
                     let mut inside = Vec::new();
                     self.tree_pieces(&e.path, &e.children, depth + 1, cx, &mut inside);
-                    let t = self.motion.progress(&key);
-                    out.push(Piece::Fold { folder: e, inside, opening, serial, at: if opening { t } else { 1. - t } });
+                    out.push(Piece::Fold { inside, at });
                 }
                 None if open => self.tree_pieces(&e.path, &e.children, depth + 1, cx, out),
                 None => {}
@@ -3267,21 +3267,20 @@ impl Shell {
             Piece::Row(e, depth) => self.render_row(e, *depth, theme, cx),
             Piece::Making(depth) => self.render_making(*depth, theme, cx),
             // A folder's children under its row, in a box that runs up to
-            // their height and back, the content fading with it, keyed on
-            // the folder's path so each change plays once and the first
-            // sight plays nothing (`Motion::presence`).
-            Piece::Fold { folder, inside, opening, serial, .. } => {
+            // their height and back, the content fading with it, on the
+            // folder's presence, so each change plays once and the first
+            // sight plays nothing (`Motion::amount`).
+            Piece::Fold { inside, at } => {
                 let full = inside.iter().map(Piece::rows).sum::<usize>() as f32 * tree_row_h();
-                let opening = *opening;
                 let children: Vec<AnyElement> = inside.iter().map(|p| self.render_piece(p, theme, cx)).collect();
+                // No id on the box: the rows in it keep theirs when it goes.
                 v_flex()
                     .flex_shrink_0()
                     .overflow_hidden()
+                    .h(px(full * at))
+                    .opacity(*at)
                     .child(v_flex().flex_shrink_0().children(children))
-                    .with_animation(ElementId::NamedInteger(SharedString::from(fold_key(&folder.path)), *serial as u64), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| {
-                        let t = if opening { t } else { 1. - t };
-                        d.h(px(full * t)).opacity(t)
-                    })
+                    .child(crate::widgets::next_frame())
                     .into_any_element()
             }
         }
@@ -4670,7 +4669,7 @@ impl Shell {
     /// opened under the strip moved the whole note down.
     fn render_notice(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         const NOTICE_H: f32 = 30.;
-        let moving = self.motion.presence("notice", self.notice.is_some(), cx);
+        let moving = self.motion.amount("notice", self.notice.is_some(), cx);
         let n = self.notice.clone().or_else(|| moving.and_then(|_| self.last_notice.clone()))?;
         let done = n.done.clone();
         let quiet = done.is_some() || n.icon.is_some();
@@ -4699,14 +4698,8 @@ impl Shell {
                 })
             })
             .child(div().min_w_0().truncate().child(n.words));
-        let hung = div().absolute().top(px(8.)).left_0().right_0().flex().justify_center().child(pill);
-        Some(match moving {
-            Some((coming, serial)) => hung.with_animation(ElementId::NamedInteger("notice".into(), serial as u64), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| {
-                let k = if coming { t } else { 1. - t };
-                d.top(px(8. - 6. * (1. - k))).opacity(k)
-            }).into_any_element(),
-            None => hung.into_any_element(),
-        })
+        let k = moving.unwrap_or(1.);
+        Some(div().absolute().top(px(8. - 6. * (1. - k))).left_0().right_0().flex().justify_center().opacity(k).child(pill).children(moving.map(|_| crate::widgets::next_frame())).into_any_element())
     }
 
     /// What the editor holds of a note open in a tab, changes and all.
@@ -4855,15 +4848,11 @@ impl Shell {
             })))
             .child(canvas(move |b, _, _| place.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
             .into_any_element();
-        let bar = match self.motion.presence("foot-bar", on, cx) {
-            Some((coming, serial)) => div()
-                .child(bar)
-                .with_animation(("foot-bar", serial as u64), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| {
-                    let shown = if coming { t } else { 1. - t };
-                    crate::glass::show("foot", shown);
-                    d.opacity(shown)
-                })
-                .into_any_element(),
+        let bar = match self.motion.amount("foot-bar", on, cx) {
+            Some(shown) => {
+                crate::glass::show("foot", shown);
+                div().opacity(shown).child(bar).child(crate::widgets::next_frame()).into_any_element()
+            }
             None if on => bar,
             None => return None,
         };
@@ -4964,16 +4953,12 @@ impl Shell {
                 cx.notify();
             }));
         let bar = h_flex().gap(px(KEYS_BAR_GAP)).child(tools).child(away).into_any_element();
-        let bar = match self.motion.presence("keys-bar", on, cx) {
-            Some((coming, serial)) => div()
-                .child(bar)
-                .with_animation(("keys-bar", serial as u64), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| {
-                    let shown = if coming { t } else { 1. - t };
-                    crate::glass::show("keys", shown);
-                    crate::glass::show("keys-away", shown);
-                    d.opacity(shown)
-                })
-                .into_any_element(),
+        let bar = match self.motion.amount("keys-bar", on, cx) {
+            Some(shown) => {
+                crate::glass::show("keys", shown);
+                crate::glass::show("keys-away", shown);
+                div().opacity(shown).child(bar).child(crate::widgets::next_frame()).into_any_element()
+            }
             None if on => bar,
             None => return None,
         };
@@ -5195,8 +5180,8 @@ impl Shell {
     fn render_strip_ends(&self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
         let note = self.shown_tab().is_some_and(|t| t.asset.is_none());
         let end = |id: &'static str, on: bool, button: AnyElement, cx: &mut Context<Self>| -> Option<AnyElement> {
-            match self.motion.presence(id, on, cx) {
-                Some((coming, serial)) => Some(div().child(button).with_animation((id, serial as u64), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element()),
+            match self.motion.amount(id, on, cx) {
+                Some(shown) => Some(div().opacity(shown).child(button).child(crate::widgets::next_frame()).into_any_element()),
                 None => on.then_some(button),
             }
         };

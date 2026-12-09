@@ -34,6 +34,9 @@ use crate::menu::Entry;
 use crate::shell::{Escape, Installing, OpenSettings, Outcome, Shell};
 use crate::widgets::{choice_pill, hand, page_in, small_pill, swallow_click, tip, wordmark, Press};
 
+/// How long the settings take to fade into a new language.
+const LANG_FADE: Duration = Duration::from_millis(240);
+
 /// A pack's size as its tile's tip says it.
 fn size_of_pack(bytes: u64) -> String {
     if bytes >= 1_000_000 { format!("{:.1} MB", bytes as f64 / 1e6) } else { format!("{} KB", bytes.div_ceil(1000)) }
@@ -440,6 +443,7 @@ impl Shell {
         let section = self.settings_section;
         // A compact window's: the page's width is the rows' measure.
         let narrow = self.settings_in && self.is_compact();
+        let lang_fade = self.lang_at.map(|at| at.elapsed().as_secs_f32() / LANG_FADE.as_secs_f32()).filter(|run| *run < 1.).map(|run| ease_out_quint()(run));
         let page_x = if narrow { px(16.) } else { PAGE_X };
         // A compact window's controls are as wide as the card's inside.
         NARROW.set(narrow.then(|| self.room_size().width - page_x * 2. - px(30.)));
@@ -553,8 +557,12 @@ impl Shell {
                     .when(narrow, |d| d.flex_col())
                     .size_full()
                     .items_stretch()
-                    // A new language is faded into, rail and page alike.
-                    .with_animation(ElementId::NamedInteger("settings-lang".into(), self.lang_serial as u64), Animation::new(Duration::from_millis(240)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
+                    // A new language is faded into, rail and page alike, off
+                    // the change's own clock: an animation keyed on it gave
+                    // every element of the settings a new id, and the page's
+                    // own coming played again under the fade (`docs/design.md`,
+                    // A motion keeps no id).
+                    .when_some(lang_fade, |d, t| d.opacity(t).child(crate::widgets::next_frame()))
                     .when(!narrow, |d| d.child(self.settings_rail(round, top_h, cx)))
                     .child(
                         v_flex()
@@ -1087,11 +1095,10 @@ impl Shell {
         let ground = if theme.mode.is_dark() { theme.muted } else { theme.popover };
         let lit = active || open;
         let clear_key = format!("font-clear-{slot:?}");
-        let moving = self.motion.presence(&clear_key, !none, cx);
+        let moving = self.motion.amount(&clear_key, !none, cx);
         let clear = (!none || moving.is_some()).then(|| {
             let over = if theme.mode.is_dark() { theme.foreground.opacity(0.12) } else { theme.muted };
             let ink = theme.foreground;
-            let shown = moving.is_none_or(|(on, _)| on);
             div()
                 .id(SharedString::from(format!("{clear_key}-x")))
                 .absolute()
@@ -1116,7 +1123,7 @@ impl Shell {
                     }
                 }))
                 .child(Icon::default().path("icons/close.svg").with_size(px(hand(10.))))
-                .with_animation(ElementId::Name(format!("{clear_key}-{}", moving.map(|(_, n)| n).unwrap_or(0)).into()), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if moving.is_none() { 1. } else if shown { t } else { 1. - t }))
+                .when_some(moving, |d, k| d.opacity(k).child(crate::widgets::next_frame()))
         });
         let mark = Icon::default().path("icons/chevrons-up-down.svg").with_size(px(hand(12.))).text_color(quiet);
         let tiles = self.font_tiles.clone();
@@ -1504,7 +1511,7 @@ impl Shell {
         use onyx_core::config::TextSizes;
         let shown = sizes != TextSizes::MEDIUM;
         let id = "size-reset";
-        let moving = self.motion.presence(id, shown, cx);
+        let moving = self.motion.amount(id, shown, cx);
         // Its place is kept while it is away, so the sizes beside it never
         // move as it comes and goes.
         if !shown && moving.is_none() {
@@ -1529,10 +1536,7 @@ impl Shell {
             })
             .managed_tooltip(move |window, cx| crate::widgets::tip(tip.clone(), window, cx))
             .child(Icon::default().path("icons/rotate.svg").with_size(px(hand(14.))).text_color(theme.muted_foreground));
-        Some(match moving {
-            Some((coming, n)) => button.with_animation(ElementId::Name(format!("{id}-{n}").into()), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element(),
-            None => button.into_any_element(),
-        })
+        Some(button.when_some(moving, |d, k| d.opacity(k).child(crate::widgets::next_frame())).into_any_element())
     }
 
     /// A size in points: a step down, the number with "pt" after it, and
@@ -2323,7 +2327,7 @@ impl Shell {
             crate::i18n::set(&code);
             cx.set_menus(crate::app_menus());
             crate::menu_bar_lines();
-            self.lang_serial += 1;
+            self.lang_at = Some(Instant::now());
             let _ = window;
         }
         self.menus.close(cx);

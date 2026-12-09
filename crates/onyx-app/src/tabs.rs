@@ -79,6 +79,8 @@ pub const STRIP_GAP: f32 = 14.;
 /// between two pills.
 pub const TAB_H: f32 = 24.;
 pub const PILL_PAD: f32 = 3.;
+/// A pill's corners, and the plus's.
+pub const PILL_RADIUS: f32 = 9.;
 const PILL_HANDLE: f32 = 20.;
 const PILL_GAP: f32 = 6.;
 /// Where a pill's first tab starts.
@@ -217,6 +219,9 @@ pub struct Tabs {
     /// plus after them, as the menu bar note's small row has them: a note
     /// is made there from its tree or its landing page.
     start: bool,
+    /// The least a tab is wide in place of `TAB_LEAST`: the menu bar note's, set
+    /// so its first pill ends on the tree's column.
+    least: Option<f32>,
     /// The row's scroll on its way to the showing tab.
     glide: Option<Width>,
     /// How many tabs the widths were last set for.
@@ -242,9 +247,9 @@ pub struct Tabs {
 
 impl Tabs {
     /// A row whose pills stand from its left, not in its middle, with no
-    /// plus.
-    pub fn from_start() -> Self {
-        Self { start: true, ..Self::default() }
+    /// plus, and a pill of one tab with a short name `pill` wide.
+    pub fn from_start(pill: f32) -> Self {
+        Self { start: true, least: Some(pill - pill_chrome(1)), ..Self::default() }
     }
 
     /// The pills: one folder's tabs together, the pills in the order
@@ -275,7 +280,7 @@ impl Tabs {
         let font = Font { family: cx.theme().font_family.clone(), weight: FontWeight::MEDIUM, ..Default::default() };
         let run = TextRun { len: title.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
         let text = f32::from(window.text_system().shape_line(SharedString::from(title.to_string()), px(sz(TAB_TEXT)), &[run], None).width());
-        let w = (text + sz(TAB_ROOM)).ceil().clamp(sz(TAB_LEAST), sz(TAB_MAX));
+        let w = (text + sz(TAB_ROOM)).ceil().clamp(self.least.unwrap_or(sz(TAB_LEAST)), sz(TAB_MAX));
         self.fit.insert(title.to_string(), w);
         w
     }
@@ -665,13 +670,15 @@ impl Tabs {
                 .on_drag(DragPill(folder.clone()), move |_, _, _, cx| cx.new(|_| Ghost(ghost.clone())))
                 .managed_tooltip(move |window, cx| tip(name.clone(), window, cx))
                 .child(crate::folder_look::mark(folder, cx));
-            let born = self.born.get(folder).is_some_and(|at| at.elapsed() < TAB_ANIM);
+            // How far a new pill's track is let out, eased, on the row's
+            // clock; nothing once it is.
+            let born = self.born.get(folder).map(|at| at.elapsed().as_secs_f32() / TAB_ANIM.as_secs_f32()).filter(|t| *t < 1.).map(|t| ease_out_quint()(t));
             let mut pill = h_flex()
                 .relative()
                 .flex_shrink_0()
                 .p(px(sz(PILL_PAD)))
                 .gap(px(sz(TAB_GAP)))
-                .rounded(px(sz(9.)))
+                .rounded(px(sz(PILL_RADIUS)))
                 .bg(track_bg)
                 .when(self.drag_pill.as_deref() == Some(folder.as_path()), |d| d.opacity(0.45))
                 .when_some(self.pill_shift.get(folder), |d, s| d.left(px(s.now())))
@@ -764,18 +771,16 @@ impl Tabs {
                 }));
             }
             // A new pill's track is let out with its tab, in a wrapper
-            // that clips it. The pill being moved passes over the ones it
-            // changes places with, not under them: painted after the row.
+            // that clips it, drawn off the row's clock (`moving` asks for
+            // the frames). The wrapper has no id: one that went as the
+            // motion ended took its id out of everything in the pill, and
+            // the plate's fade, its state lost, played again in a blink
+            // (`docs/design.md`, A motion keeps no id). The pill being moved
+            // passes over the ones it changes places with, not under
+            // them: painted after the row.
             let pill_w = pill_chrome(keys.len()) + widths.iter().map(|w| w.now()).sum::<f32>();
-            let wrap = div().flex_shrink_0().when(born, |d| d.overflow_hidden()).child(pill);
-            row = row.child(if born {
-                wrap.with_animation(ElementId::Name(format!("pill-born-{}", folder.display()).into()), Animation::new(TAB_ANIM).with_easing(ease_out_quint()), move |d, t| d.w(px(pill_w * t)).opacity(t))
-                .into_any_element()
-            } else if self.pill_top.as_deref() == Some(folder.as_path()) {
-                deferred(wrap).into_any_element()
-            } else {
-                wrap.into_any_element()
-            });
+            let wrap = div().flex_shrink_0().when_some(born, |d, t| d.overflow_hidden().w(px(pill_w * t)).opacity(t)).child(pill);
+            row = row.child(if self.pill_top.as_deref() == Some(folder.as_path()) { deferred(wrap).into_any_element() } else { wrap.into_any_element() });
         }
         // The plus after the last tab: a new note, in the folder of the
         // note showing, its name asked first.
@@ -785,7 +790,7 @@ impl Tabs {
                 .size(px(sz(PLUS_W)))
                 .flex_shrink_0()
                 .p(px(sz(PILL_PAD)))
-                .rounded(px(9.))
+                .rounded(px(PILL_RADIUS))
                 .bg(track_bg)
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.tab_press()))

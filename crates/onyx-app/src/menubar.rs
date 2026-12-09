@@ -55,7 +55,7 @@ use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
 use crate::shell::{Shell, ROW_BREATH, TREE_ROW_H};
 use crate::ui_state::UiState;
-use crate::widgets::{choice_pill, kbd_hint, swallow_click, tip, Fig, Motion, Press, FOLD_ANIM, SLIDE};
+use crate::widgets::{choice_pill, kbd_hint, swallow_click, tip, Fig, Motion, Press, SLIDE};
 
 /// MiniNotes' size, the card's.
 pub(crate) const NOTE_W: f32 = 620.;
@@ -73,7 +73,14 @@ const RADIUS: f32 = 12.;
 /// casts, which it draws itself: the system's shadow for a window with
 /// the keyboard is a deep one, and MiniNotes' popover cast a light one.
 const SHADE: f32 = 32.;
-const HEAD_H: f32 = 40.;
+/// The room the head's buttons, the tree's rows and the vault's switch
+/// keep from the card's sides and the tree's, one column's edges for all.
+const INSET: f32 = 6.;
+/// The head's buttons, each as tall as a pill of tabs (`tabs::PLUS_W`)
+/// and as round, with `INSET` over and under them and the line under the
+/// head.
+const HEAD_BUTTON: f32 = crate::tabs::PLUS_W;
+const HEAD_H: f32 = HEAD_BUTTON + 2. * INSET + 1.;
 /// The gap between the row's parts.
 const HEAD_GAP: f32 = 6.;
 /// The room each side of the words, a little under the main window's
@@ -84,6 +91,11 @@ const GUTTER: f32 = 28.;
 /// name beside its three tools. A name cut short says itself whole
 /// under the pointer (`tree_row`).
 const TREE_W: f32 = 190.;
+/// A pill of one tab with a short name ends where the tree ends, on the
+/// line at its right: from after the tree's button to the tree's width.
+/// A second pill starts the pills' gap past it, and a longer name makes
+/// its tab wider.
+const FIRST_PILL: f32 = TREE_W - (INSET + HEAD_BUTTON + HEAD_GAP);
 use crate::tabs::{Item, TabHost, Tabs};
 /// A note written this long after its first change, as a tab's is.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
@@ -258,7 +270,7 @@ impl MenuNote {
             tabs: Vec::new(),
             shown: None,
             closed: Vec::new(),
-            tabs_row: Tabs::from_start(),
+            tabs_row: Tabs::from_start(FIRST_PILL),
             folder_look: None,
             home_fig: Rc::default(),
             user_name: Shell::name_of(&cfg),
@@ -990,7 +1002,7 @@ impl MenuNote {
 
     /// The notice hung over the note's top, in and out as the main window's.
     fn render_notice(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let moving = self.motion.presence("notice", self.notice.is_some(), cx);
+        let moving = self.motion.amount("notice", self.notice.is_some(), cx);
         let words = self.notice.as_ref().map(|(w, _)| w.clone()).or_else(|| moving.and_then(|_| self.last_notice.clone()))?;
         let pill = h_flex()
             .id("menu-note-notice")
@@ -1008,16 +1020,8 @@ impl MenuNote {
             .text_size(px(12.5))
             .text_color(theme.danger)
             .child(div().min_w_0().truncate().child(words));
-        let hung = div().absolute().top(px(8.)).left_0().right_0().flex().justify_center().child(pill);
-        Some(match moving {
-            Some((coming, serial)) => hung
-                .with_animation(ElementId::NamedInteger("menu-note-notice".into(), serial as u64), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| {
-                    let k = if coming { t } else { 1. - t };
-                    d.top(px(8. - 6. * (1. - k))).opacity(k)
-                })
-                .into_any_element(),
-            None => hung.into_any_element(),
-        })
+        let k = moving.unwrap_or(1.);
+        Some(div().absolute().top(px(8. - 6. * (1. - k))).left_0().right_0().flex().justify_center().opacity(k).child(pill).children(moving.map(|_| crate::widgets::next_frame())).into_any_element())
     }
 
     /// The field found by what it is, never by the tab showing, which may
@@ -1643,12 +1647,12 @@ impl MenuNote {
         let icon_button = |id: &'static str, icon: &'static str, ink: Hsla, label: SharedString| {
             div()
                 .id(id)
-                .size(px(28.))
+                .size(px(HEAD_BUTTON))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
                 .justify_center()
-                .rounded(px(7.))
+                .rounded(px(crate::tabs::PILL_RADIUS))
                 .cursor_pointer()
                 .hover(move |s| s.bg(hover))
                 .managed_tooltip(move |window, cx| tip(label.clone(), window, cx))
@@ -1658,7 +1662,7 @@ impl MenuNote {
         h_flex()
             .h(px(HEAD_H))
             .flex_shrink_0()
-            .px(px(8.))
+            .px(px(INSET))
             .gap(px(HEAD_GAP))
             .items_center()
             .border_b_1()
@@ -1697,7 +1701,7 @@ impl MenuNote {
         let items: Vec<Item> = self.tabs.iter().map(|h| Item { path: h.path.clone(), title: vault::title(&h.path) }).collect();
         // The card less its rim and the row's ends, less the three buttons,
         // the tree's, Open in Onyx and the pin, with the gaps between.
-        let row = NOTE_W - 2. - 2. * 8. - 3. * (28. + HEAD_GAP);
+        let row = NOTE_W - 2. - 2. * INSET - 3. * (HEAD_BUTTON + HEAD_GAP);
         let shown = self.path().map(Path::to_path_buf);
         let root = self.browse.vault.clone();
         // From the left the row has no margins: the head's gap is all.
@@ -1762,14 +1766,14 @@ impl MenuNote {
         let theme = cx.theme().clone();
         let root = self.browse.vault.clone()?;
         if self.browse.naming.as_ref().is_some_and(|n| n.vault) {
-            return Some(self.vault_naming(ground, &theme).mx(px(6.)).mt(px(4.)).mb(px(6.)).into_any_element());
+            return Some(self.vault_naming(ground, &theme).mx(px(INSET)).mt(px(4.)).mb(px(6.)).into_any_element());
         }
         let name = vault_name(&root);
         let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
         let place = self.vault_at.clone();
         Some(
             vault_switch("menu-note-vault", &root, &name, None, block_grounds(ground, &theme).0, listed, &theme, cx)
-                .mx(px(6.))
+                .mx(px(INSET))
                 .mt(px(4.))
                 .mb(px(6.))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1923,7 +1927,7 @@ impl MenuNote {
                     .flex_1()
                     .min_h_0()
                     .relative()
-                    .child(div().id("menu-note-vaults").size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().px(px(6.)).pt(px(4.)).pb(px(10.)).gap(px(6.)).children(rows)))
+                    .child(div().id("menu-note-vaults").size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().px(px(INSET)).pt(px(4.)).pb(px(10.)).gap(px(6.)).children(rows)))
                     .child(crate::shell::edge_fade(&scroll, ground, true, px(0.)))
                     .child(crate::shell::edge_fade_at(&scroll, ground, false, Corners { bottom_left: px(RADIUS - 1.), ..Default::default() }))
                     .vertical_scrollbar(&scroll),
@@ -2023,7 +2027,7 @@ impl MenuNote {
             .flex_1()
             .min_h_0()
             .relative()
-            .child(div().id("menu-note-tree").size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().px(px(6.)).pt(px(4.)).pb(px(10.)).children(rows)))
+            .child(div().id("menu-note-tree").size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().px(px(INSET)).pt(px(4.)).pb(px(10.)).children(rows)))
             .child(crate::shell::edge_fade(&scroll, ground, true, px(0.)))
             // Its foot is over the vault's block, not at the card's corner.
             .child(crate::shell::edge_fade(&scroll, ground, false, px(0.)))
@@ -2054,26 +2058,17 @@ impl MenuNote {
             }
             let open = self.browse.open.contains(&e.path);
             let key = format!("menu-fold-{}", e.path.display());
-            let moving = self.motion.presence(&key, open, cx);
+            let moving = self.motion.amount(&key, open, cx);
             if !open && moving.is_none() {
                 continue;
             }
             let mut inside = Vec::new();
             self.tree_rows(&e.path, &e.children, depth + 1, theme, window, cx, &mut inside);
             match moving {
-                Some((opening, serial)) => {
+                // No id on the box: the rows in it keep theirs when it goes.
+                Some(at) => {
                     let full = self.rows_in(e) as f32 * TREE_ROW_H;
-                    out.push(
-                        v_flex()
-                            .flex_shrink_0()
-                            .overflow_hidden()
-                            .child(v_flex().flex_shrink_0().children(inside))
-                            .with_animation(ElementId::NamedInteger(key.into(), serial as u64), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| {
-                                let t = if opening { t } else { 1. - t };
-                                d.h(px(full * t)).opacity(t)
-                            })
-                            .into_any_element(),
-                    );
+                    out.push(v_flex().flex_shrink_0().overflow_hidden().h(px(full * at)).opacity(at).child(v_flex().flex_shrink_0().children(inside)).child(crate::widgets::next_frame()).into_any_element());
                 }
                 None => out.extend(inside),
             }

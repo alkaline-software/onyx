@@ -121,6 +121,14 @@ pub fn wordmark(name: &'static str, size: f32, color: Hsla, cx: &App) -> Div {
         .child(word(0.5))
 }
 
+/// Asks for the next frame while it is drawn, and takes no room: what a
+/// motion drawn off our own clock puts in what it moves while it runs,
+/// where `with_animation` would have asked for the frames. It has no id,
+/// so whether it is there changes the id of nothing near it.
+pub fn next_frame() -> AnyElement {
+    canvas(|_, window, _| window.request_animation_frame(), |_, _, _, _| ()).absolute().size_0().into_any_element()
+}
+
 /// The dot on the gear while a newer version waits, at its top right, so
 /// it is seen with the settings shut: `moving` from `Motion::presence`.
 pub fn waiting_dot(on: bool, moving: Option<(bool, u32)>, color: Hsla) -> Option<AnyElement> {
@@ -556,6 +564,17 @@ impl Motion {
     /// once it is over or was never asked.
     pub fn progress(&self, id: &str) -> f32 {
         self.presences.borrow().get(id).map(|p| ease_out_quint()((p.1.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()).min(1.))).unwrap_or(1.)
+    }
+
+    /// How far in something that comes and goes stands while it moves,
+    /// eased, from 0, away, to 1, there; nothing at rest (`presence`).
+    /// Drawn on the thing itself or on a box with no id, with
+    /// `next_frame` in it while it moves, never with `with_animation`
+    /// around what has an id (`docs/design.md`, A motion keeps no id).
+    pub fn amount<V: 'static>(&self, id: &str, on: bool, cx: &mut Context<V>) -> Option<f32> {
+        let (coming, _) = self.presence(id, on, cx)?;
+        let t = self.progress(id);
+        Some(if coming { t } else { 1. - t })
     }
 
     /// A switch, for what is on or off: the track fills with the accent

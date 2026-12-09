@@ -385,6 +385,8 @@ upstream revision finds them.
 
 83. `crates/ui/src/notification.rs` (`NotificationList::new`, `tick`, `push`): the clock that moves the notifications in, on and out runs from a push until none is left (`ticking`). Upstream started it with the list, which every window's `Root` makes, and never stopped it: every window woke 20 times a second for the life of the app with no notification to show, 400 idle wakeups in 20 seconds and 0.23% of a core on an iPad at rest. Marked `(Studio addition.)` and `(Studio change.)`.
 
+84. `crates/ui/src/input/search.rs` (`SearchPanel::render`): the panel keeps one animation id from its opening to the end of its close (`search-panel-{opened}`), and its close is drawn off `SearchSession::closed_at`; the replace row's turn is drawn off `replace_turn`'s time on a box with no id; the frames for both are asked for in `render`. Keyed on the way it went, the panel's id changed as it began to close, every element in it had a new one and lost its state, and a chevron turned in the session played its turn again as the panel went (Onyx's `docs/design.md`, A motion keeps no id). Marked `(Studio addition.)`.
+
 ## Updating
 
 Check out the new upstream revision, copy the four crates over these, re-apply

@@ -8,8 +8,9 @@
 //!
 //! It comes in over `MENU_IN`, rising a few pixels into place as it fades
 //! in, and goes out over `MENU_OUT`, fading where it was: what was closed
-//! is kept for that moment and drawn once more, taking no click. Each
-//! opening has a serial in its animation's name, so it plays once. The
+//! is kept for that moment and drawn once more, taking no click. Both are
+//! drawn off the menu's own clock (`Menu::born`, `Menus::gone`), on the
+//! card itself, so a row keeps its id from coming to going. The
 //! toolkit's own popover has no way out but at once, which is why this
 //! is the app's.
 
@@ -117,7 +118,9 @@ pub struct Menu {
     /// control, or its rows' where they are wider.
     pub least: Option<Pixels>,
     pub entries: Vec<Entry>,
-    pub serial: u32,
+    /// When it was first drawn: its coming is drawn off this, from the
+    /// frame it first shows, as an animation's would be.
+    pub born: std::cell::Cell<Option<Instant>>,
 }
 
 /// A view's menu: the one open, and the one going out.
@@ -125,7 +128,6 @@ pub struct Menu {
 pub struct Menus {
     pub open: Option<Menu>,
     pub gone: Option<(Menu, Instant)>,
-    serial: u32,
 }
 
 /// The choices an iPhone and an iPad have no way to answer, by what
@@ -156,8 +158,7 @@ fn here(entries: Vec<Entry>) -> Vec<Entry> {
 
 impl Menus {
     pub fn show(&mut self, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
-        self.serial += 1;
-        self.open = Some(Menu { what, at, corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), serial: self.serial });
+        self.open = Some(Menu { what, at, corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), born: Default::default() });
     }
 
     /// The same, dropped from under a control that stands at `under`:
@@ -316,15 +317,26 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
         .occlude()
         .children(crate::glass::cover("menu"))
         .children(rows);
+    // Both ways drawn off the menu's own clock on the card, never in an
+    // animation's box with an id, which would give every row a new id as
+    // the menu came to rest or began to go (`docs/design.md`, A motion
+    // keeps no id).
     let body = match going {
         // It comes in from the side it opens toward: down, or up when it rises.
         None => {
             let from = if matches!(m.corner, Anchor::BottomLeft | Anchor::BottomRight) { 4. } else { -4. };
-            body.with_animation(ElementId::NamedInteger("menu-in".into(), m.serial as u64), Animation::new(MENU_IN).with_easing(ease_out_quint()), move |d, t| d.opacity(t).mt(px(from * (1. - t)))).into_any_element()
+            let born = m.born.get().unwrap_or_else(|| {
+                let now = Instant::now();
+                m.born.set(Some(now));
+                now
+            });
+            let run = born.elapsed().as_secs_f32() / MENU_IN.as_secs_f32();
+            let t = ease_out_quint()(run.min(1.));
+            body.opacity(t).mt(px(from * (1. - t))).when(run < 1., |d| d.child(crate::widgets::next_frame())).into_any_element()
         }
         Some(gone) => {
             let left = 1. - (gone.as_secs_f32() / MENU_OUT.as_secs_f32()).min(1.);
-            body.opacity(ease_out_quint()(left)).into_any_element()
+            body.opacity(ease_out_quint()(left)).when(left > 0., |d| d.child(crate::widgets::next_frame())).into_any_element()
         }
     };
     let sheet = div().absolute().inset_0();
