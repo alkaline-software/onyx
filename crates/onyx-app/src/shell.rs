@@ -35,6 +35,7 @@ use crate::terminal::{TermEvent, TermPanel};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
+use crate::settings::Said;
 use crate::tabs::{Item as TabItem, Tabs};
 use crate::ui_state::{Rect, UiState};
 use crate::widgets::{choice_pill, float_shadow, hand, kbd_hint, key_text, page_in, small_pill, swallow_click, tip, Fig, Motion, Press, FOLD_ANIM, SLIDE};
@@ -500,10 +501,10 @@ pub struct Shell {
     pub(crate) recording: bool,
     pub(crate) record_said: Option<SharedString>,
     /// Why the system would not put Onyx in Login Items, at the last try:
-    /// a mark before the switch, the reason in its tooltip, and when it
-    /// was first drawn, for the time it stands (`settings::passing`).
+    /// a mark before the switch, the reason in its tooltip, and where it
+    /// is in the time it stands (`settings::passing`).
     pub(crate) login_said: Option<SharedString>,
-    pub(crate) login_said_at: Cell<Option<Instant>>,
+    pub(crate) login_said_at: Cell<Said>,
     pub(crate) at_login: bool,
     /// The list of the system's faces a Custom tile opens (Settings,
     /// Fonts): its search field, made with the settings window; which
@@ -546,16 +547,16 @@ pub(crate) struct UpdateRow {
     /// How the last check the person asked for, or the last install,
     /// ended, until the next.
     pub outcome: Option<Outcome>,
-    /// When the note beside "Updates" was first drawn, for the time it
-    /// stands (`settings::UPDATE_NOTE_FOR`); none again at each change.
-    pub said: Cell<Option<Instant>>,
+    /// Where the note beside "Updates" is in the time it stands
+    /// (`settings::passing`); `New` again at each change.
+    pub said: Cell<Said>,
 }
 
 impl UpdateRow {
     /// What the note says changed: it stands its time again from when it
     /// is drawn.
     fn changed(&self) {
-        self.said.set(None);
+        self.said.set(Said::New);
     }
 }
 
@@ -976,7 +977,7 @@ impl Shell {
             recording: false,
             record_said: None,
             login_said: None,
-            login_said_at: Cell::new(None),
+            login_said_at: Cell::new(Said::New),
             at_login: false,
             font_query: None,
             font_list: None,
@@ -7666,7 +7667,7 @@ impl Shell {
                 // keys refused, as their presses leave them.
                 "loginrefused" => {
                     self.login_said = Some("Operation not permitted".into());
-                    self.login_said_at.set(None);
+                    self.login_said_at.set(Said::New);
                 }
                 // A notice, as a failure says one: over the page, moving nothing.
                 "notice" => self.say(tf("The note could not be written: {why}", &[("why", &"Permission denied (os error 13)")]), cx),

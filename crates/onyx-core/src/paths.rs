@@ -75,9 +75,13 @@ pub fn root() -> PathBuf {
     static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     ROOT.get_or_init(|| {
         let (new, old) = (studio().join("onyx"), legacy_roots());
-        if !new.exists() && other_copy_running() {
+        // Another copy is asked of only when there is a folder to move:
+        // `pgrep` is a process of its own, 27 ms at a fresh install's launch.
+        if !new.exists() {
             if let Some(from) = old.iter().find(|p| p.is_dir()) {
-                return from.clone();
+                if other_copy_running() {
+                    return from.clone();
+                }
             }
         }
         settle(&new, &old)

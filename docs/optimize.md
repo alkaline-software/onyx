@@ -39,6 +39,41 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### v1.0.1, 2026-12-09
+
+Covers `d87f74f` to the commit that adds this entry: v1.0.0, the data folder moved to `~/.alkaline/onyx` on the desktop (`paths::root`, `settle`, `other_copy_running`, `relocate_legacy` in `Config::load`), the note beside a settings row's name that passes (`settings::passing`, `line_noted`: Updates' note, the mark of a refused Open at login), Updates' states (`Installing`, a check the person asked for told from the daily one), and a notice standing eight seconds on the desktop (`NOTICE_FOR`). The paths were timed in a throwaway test of the core's release build, 7 runs of each and the median; the note's fade from a trace in a dev copy; idle cost from release builds, each a probe copy in the app's bundle with a scratch home (automatic checks off where a state was drawn, since the launch's own check clears it) on the sample vault, from 10 seconds after launch for 20, the runs of the two builds taken in turn. Five other passes ran on the machine at the same time (a load of 13 to 57 on 14 cores), so each figure is a median of several runs.
+
+| | Before | After |
+|---|---|---|
+| `paths::root()`, a call | 138 ns (v1.0.0's body) | 60 ns, the folder kept once a run; 69 with `ONYX_HOME` |
+| `paths::root()`, a run's first call at a fresh install (no `~/.onyx`), the installed Onyx running | 27.7 ms (26.6 to 31.3), a `pgrep` | 0.019 ms (0.013 to 0.027) |
+| The same with a `~/.onyx` to move | 27.4 ms | 28.9 ms, the `pgrep` kept: the move waits for no other copy |
+| A passing note's fade out (Updates' "Up to date.", the refused mark) | 32 to 66 ms, 2 to 4 frames, in 5 of 6 runs; 400 ms in the other | 400 ms, 25 frames, in 8 of 9 runs |
+
+| Idle from 10 s for 20, release builds | v1.0.0 as installed | This pass |
+|---|---|---|
+| A vault open, nothing open | 0.05% of a core, 136 to 254 MB | 0.00%, 136 to 137 MB |
+| Settings, About, after "Up to date." (passed by then in this pass) | 0.00%, 149 to 168 MB | 0.00%, 168 MB |
+| Settings, Menu Bar, Open at login refused (the mark passed by then in this pass) | 0.00%, 163 to 164 MB | 0.00%, 163 to 164 MB |
+| A notice (gone by then in both) | 0.00 to 0.10%, median 0.03; 136 to 137 MB | 0.00 to 0.35%, median 0.05; 136 to 141 MB |
+| A note named to open | 0.15%, 136 to 140 MB | 0.10%, 137 MB |
+
+No run of either build had an idle wakeup in its 20 seconds. The differences in CPU are within the runs' spread under the load, and `ps` counts CPU in hundredths of a second, 0.05% of a core over 20 seconds.
+
+Found and fixed:
+- `root()` asked whether another Onyx runs, a `pgrep` of 27 ms, whenever `~/.alkaline/onyx` was missing, even with no `~/.onyx` to move: every fresh install's first launch. It looks for the old folder first and asks only then, as Kotoba and Tabflip do.
+- A passing note's fade out was cut to a frame or two: in five runs of six macOS woke the six-second timer 340 to 380 ms late to gather wakeups, and the fade, timed from the note's first drawing, began at 6.34 to 6.38 s and the note went at 6.40 to 6.43. Where a note is in its time is now `Said` (`New`, `Since`, `Going`), after Mado: one timer at six seconds, and the first frame past it starts the fade and a timer of 400 ms, so the fade runs whole from the frame that starts it (`docs/design.md`, A press moves nothing). In the one run of nine that drew 13 frames, the window drew nothing after 6.54 s, not even the frame the fade's timer asks for. Neither note is drawn on an iPhone or an iPad (no Updates row, no Menu Bar section there).
+
+Looked at and left as they are:
+- `root()` after its first call is a lookup in memory and a copy of the path, faster than v1.0.0's; it is not called while a frame is built (the settings file, the words learned and ignored, the faces' folder, the person's picture, all on an event). Its first call is one `stat` once the folder is there.
+- `relocate_legacy` runs at every `Config::load`: 0.10 µs for an empty path, 0.12 for one elsewhere, 2.2 to 2.5 µs (two `stat`s) for a picture recorded under `~/.onyx`, until the next change to the settings writes the new path. `Config::load` is 15.5 µs, 18.0 with such a picture. It is read while a frame is built only through `container_now`, at most every half second, so it was left.
+- A passing note starts two one-shot timers, and only once it is drawn: none while the settings are closed or another section shows, and none after it has gone.
+- An install's progress is a message at each chunk of the download, now also when its size is unknown, read every 200 ms, and the page is redrawn only when it changed (it was redrawn at every reading). The About page no longer copies the Updates row at each frame.
+- A notice of eight seconds is one timer; it goes over the presence motion from the frame that takes it away, so a late timer delays it and does not cut it.
+
+Left for later:
+- A key in a note of 20,000 lines reads the whole note again (the entry below), still the first thing to take up if notes that long are met.
+
 ### An iPad and an iPhone in the hand, 2026-12-08
 
 Covers `e439cc5` to the commit that adds this entry, and what the entries below left for later on a device: the iPad Pro 11-inch (M5) and the iPhone 17 Pro, the release build put on each (`scripts/ios-app.sh --device`), a copy of the QA vault in the app's own folder (`tmp/m`), never its owner's iCloud. Their frames and keys from `ONYX_TRACE='~/tmp/m/<file>'` brought back with `devicectl`; their idle cost from Instruments' Activity Monitor (`scripts/activity.R`, `docs/ios.md`, Checking), the note of 120 lines open, from 10 seconds after launch for 20.

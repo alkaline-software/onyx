@@ -15,8 +15,9 @@
 //! are on a Mac; in a compact window the whole of it, the sections in a
 //! row over the page and each row's control under its name.
 
+use std::cell::Cell;
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -294,28 +295,48 @@ fn line_of(title: SharedString, detail: Option<AnyElement>, control: AnyElement)
 const UPDATE_NOTE_FOR: Duration = Duration::from_secs(6);
 const NOTE_FADE: Duration = Duration::from_millis(400);
 
-/// A note a press left, for its time: it stands `UPDATE_NOTE_FOR` from
-/// when it is first drawn (`said`, none again at each new thing to say),
-/// fading in and out over `NOTE_FADE` where it stands, and is gone after.
-/// A frame is asked for at each end, since nothing else moves.
-fn passing(id: &str, note: impl IntoElement, said: &std::cell::Cell<Option<std::time::Instant>>, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    let since = said.get().unwrap_or_else(|| {
-        let now = std::time::Instant::now();
-        said.set(Some(now));
-        for wait in [UPDATE_NOTE_FOR, UPDATE_NOTE_FOR + NOTE_FADE] {
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(wait).await;
-                this.update(cx, |_, cx| cx.notify()).ok();
-            })
-            .detach();
-        }
-        now
-    });
-    let shown = since.elapsed();
-    if shown >= UPDATE_NOTE_FOR + NOTE_FADE {
-        return None;
+/// Where a note a press left is in its time (`passing`): not drawn yet,
+/// drawn since an instant, or fading out since one. `New` again at each
+/// new thing to say.
+#[derive(Clone, Copy, Default)]
+pub(crate) enum Said {
+    #[default]
+    New,
+    Since(Instant),
+    Going(Instant),
+}
+
+/// A note a press left, fading in where it stands as it is first drawn,
+/// standing `UPDATE_NOTE_FOR`, then fading out over `NOTE_FADE` from the
+/// first frame after that; none once it has gone. A frame is asked for at
+/// each end, since nothing else moves. The fade out is timed from the
+/// frame that starts it: the system wakes a timer of six seconds up to a
+/// tenth of its wait late, to gather wakeups, and a fade timed from the
+/// note's first drawing was cut to a frame or two.
+fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    fn wake(wait: Duration, cx: &mut Context<Shell>) {
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(wait).await;
+            this.update(cx, |_, cx| cx.notify()).ok();
+        })
+        .detach();
     }
-    let out = shown >= UPDATE_NOTE_FOR;
+    let now = Instant::now();
+    let out = match said.get() {
+        Said::New => {
+            said.set(Said::Since(now));
+            wake(UPDATE_NOTE_FOR, cx);
+            false
+        }
+        Said::Since(at) if now.duration_since(at) < UPDATE_NOTE_FOR => false,
+        Said::Since(_) => {
+            said.set(Said::Going(now));
+            wake(NOTE_FADE, cx);
+            true
+        }
+        Said::Going(at) if now.duration_since(at) < NOTE_FADE => true,
+        Said::Going(_) => return None,
+    };
     let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
     Some(div().min_w_0().flex().child(note).with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| d.opacity(if out { 1. - t } else { t })).into_any_element())
 }
@@ -2126,7 +2147,7 @@ impl Shell {
                     Err(e) => {
                         this.at_login = !on;
                         this.login_said = Some(tf("Login Items did not take Onyx: {why}", &[("why", &e)]).into());
-                        this.login_said_at.set(None);
+                        this.login_said_at.set(Said::New);
                     }
                 }
                 cx.notify();
