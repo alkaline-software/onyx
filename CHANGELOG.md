@@ -1,5 +1,12 @@
 # Changelog
 
+## v1.0.1
+
+1. **Nothing moves when you press.** Checking for updates answers beside the Updates row's name and the words fade after a few seconds, and a refused Open at login passes the same way while the switch goes back off.
+2. **Notices stay a little longer.** A notice over the window stays eight seconds on the Mac, Windows and Linux, enough to read it.
+3. **Failed checks are told.** When the daily check for updates cannot reach GitHub, About says so, and the words go once a later check gets through.
+4. **One folder for the studio's apps.** On the Mac, Windows and Linux, Onyx keeps its settings, fonts and dictionary in `~/.alkaline/onyx`, beside the studio's other apps, and moves them there by itself at its first launch; your notes stay where they are.
+
 ## v1.0.0
 
 1. **Fonts when you want them.** Onyx carries the faces a new note uses, and each other face downloads from its tile in Settings, Font, or all at once with Download All; a face chosen before comes back by itself.
