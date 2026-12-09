@@ -500,8 +500,10 @@ pub struct Shell {
     pub(crate) recording: bool,
     pub(crate) record_said: Option<SharedString>,
     /// Why the system would not put Onyx in Login Items, at the last try:
-    /// a mark before the switch, the reason in its tooltip.
+    /// a mark before the switch, the reason in its tooltip, and when it
+    /// was first drawn, for the time it stands (`settings::passing`).
     pub(crate) login_said: Option<SharedString>,
+    pub(crate) login_said_at: Cell<Option<Instant>>,
     pub(crate) at_login: bool,
     /// The list of the system's faces a Custom tile opens (Settings,
     /// Fonts): its search field, made with the settings window; which
@@ -532,20 +534,46 @@ pub struct Shell {
     pub(crate) update: UpdateRow,
 }
 
-/// What the Updates row says and does. Every state is said on the one
-/// button, in its fixed width: nothing is added under the row.
-#[derive(Default, Clone)]
+/// What the Updates row says and does: the button's words, in its fixed
+/// width, and a note beside the row's name, in room the row has in every
+/// state, that stands a while and goes (`settings::line_noted`).
+#[derive(Default)]
 pub(crate) struct UpdateRow {
     pub checking: bool,
     pub found: Option<String>,
-    /// While a download runs: how far, from 0 to 100.
-    pub downloading: Option<u32>,
-    /// How the last check or install ended, until the next press.
+    /// While an update is fetched and put in place.
+    pub installing: Option<Installing>,
+    /// How the last check the person asked for, or the last install,
+    /// ended, until the next.
     pub outcome: Option<Outcome>,
+    /// When the note beside "Updates" was first drawn, for the time it
+    /// stands (`settings::UPDATE_NOTE_FOR`); none again at each change.
+    pub said: Cell<Option<Instant>>,
 }
 
-/// How a check or an install ended: the button's label, and on a failure
-/// the reason, in its tooltip.
+impl UpdateRow {
+    /// What the note says changed: it stands its time again from when it
+    /// is drawn.
+    fn changed(&self) {
+        self.said.set(None);
+    }
+}
+
+/// How far an install is: the download, from 0 to 100 when its size is
+/// known, then the new version put in place.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Installing {
+    Downloading(Option<u32>),
+    Placing,
+}
+
+/// How long a notice stands over the page before it goes: eight seconds,
+/// as Emaki's (`NOTICE_SECS`). Six on an iPhone and an iPad, whose
+/// version in review is left as it is.
+pub(crate) const NOTICE_FOR: Duration = Duration::from_secs(if cfg!(target_os = "ios") { 6 } else { 8 });
+
+/// How a check or an install ended, said beside the row's name: a
+/// failure's reason in its tooltip.
 #[derive(Clone)]
 pub(crate) enum Outcome {
     UpToDate,
@@ -948,6 +976,7 @@ impl Shell {
             recording: false,
             record_said: None,
             login_said: None,
+            login_said_at: Cell::new(None),
             at_login: false,
             font_query: None,
             font_list: None,
@@ -2142,9 +2171,9 @@ impl Shell {
         self.last_notice = Some(notice.clone());
         self.notice = Some(notice);
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
+            cx.background_executor().timer(NOTICE_FOR).await;
             let _ = this.update(cx, |s, cx| {
-                if s.notice.as_ref().is_some_and(|n| n.at.elapsed() >= Duration::from_secs(6)) {
+                if s.notice.as_ref().is_some_and(|n| n.at.elapsed() >= NOTICE_FOR) {
                     s.notice = None;
                     cx.notify();
                 }
@@ -6184,15 +6213,21 @@ impl Shell {
             return;
         }
         cx.spawn(async move |this, cx| {
-            let _ = this.update(cx, |this, cx| this.check_updates(cx));
+            let _ = this.update(cx, |this, cx| this.check_updates(false, cx));
         })
         .detach();
     }
 
-    /// Ask for the newest version, off the main thread.
-    pub(crate) fn check_updates(&mut self, cx: &mut Context<Self>) {
+    /// Ask for the newest version, off the main thread. A check the
+    /// person `asked` for says what it found, "Up to date." or a failure;
+    /// the daily one says only a newer version, or a failure.
+    pub(crate) fn check_updates(&mut self, asked: bool, cx: &mut Context<Self>) {
+        if self.update.installing.is_some() {
+            return;
+        }
         self.update.checking = true;
         self.update.outcome = None;
+        self.update.changed();
         cx.notify();
         let task = cx.background_executor().spawn(async { update::latest() });
         cx.spawn(async move |this, cx| {
@@ -6207,11 +6242,12 @@ impl Shell {
                             this.update.found = Some(latest);
                         } else {
                             this.update.found = None;
-                            this.update.outcome = Some(Outcome::UpToDate);
+                            this.update.outcome = asked.then_some(Outcome::UpToDate);
                         }
                     }
                     Err(e) => this.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &e)]))),
                 }
+                this.update.changed();
                 cx.notify();
             });
         })
@@ -6222,17 +6258,19 @@ impl Shell {
     /// app opens once this one has gone.
     pub(crate) fn install_update(&mut self, cx: &mut Context<Self>) {
         let Some(version) = self.update.found.clone() else { return };
-        self.update.downloading = Some(0);
+        self.update.installing = Some(Installing::Downloading(None));
         self.update.outcome = None;
+        self.update.changed();
         cx.notify();
-        let (tx, rx) = std::sync::mpsc::channel::<u32>();
+        let (tx, rx) = std::sync::mpsc::channel::<Installing>();
         let task = cx.background_executor().spawn(async move {
             update::download(&version, &|done, total| {
-                if let Some(total) = total.filter(|t| *t > 0) {
-                    let _ = tx.send((done * 100 / total) as u32);
-                }
+                let _ = tx.send(Installing::Downloading(total.filter(|t| *t > 0).map(|total| (done * 100 / total) as u32)));
             })
-            .and_then(|file| update::install(&file))
+            .and_then(|file| {
+                let _ = tx.send(Installing::Placing);
+                update::install(&file)
+            })
         });
         cx.spawn(async move |this, cx| {
             let ticker = async {
@@ -6240,8 +6278,8 @@ impl Shell {
                     cx.background_executor().timer(Duration::from_millis(200)).await;
                     let p = rx.try_iter().last();
                     if this.update(cx, |this, cx| {
-                        if let Some(p) = p {
-                            this.update.downloading = Some(p);
+                        if p.is_some() && p != this.update.installing {
+                            this.update.installing = p;
                             cx.notify();
                         }
                     }).is_err() {
@@ -6251,7 +6289,7 @@ impl Shell {
             };
             let done = futures_lite_select(task, ticker).await;
             let _ = this.update(cx, |this, cx| {
-                this.update.downloading = None;
+                this.update.installing = None;
                 match done {
                     Ok(()) => {
                         this.save_all(cx);
@@ -6259,6 +6297,7 @@ impl Shell {
                     }
                     Err(e) => this.update.outcome = Some(Outcome::InstallFailed(tf("The update did not go through: {e}", &[("e", &e)]))),
                 }
+                this.update.changed();
                 cx.notify();
             });
         })
@@ -7607,13 +7646,17 @@ impl Shell {
                 "updatefound" => self.update.found = Some("9.9.9".into()),
                 // Each state the Updates button comes to, drawn with nothing
                 // fetched; `check` is the button's own press, fetched.
-                "check" => self.check_updates(cx),
+                "check" => self.check_updates(true, cx),
                 "checking" => self.update.checking = true,
                 "uptodate" => self.update.outcome = Some(Outcome::UpToDate),
                 "checkfailed" => self.update.outcome = Some(Outcome::CheckFailed(tf("The check did not go through: {why}", &[("why", &"GitHub answered 404")]))),
                 "downloading" => {
                     self.update.found = Some("9.9.9".into());
-                    self.update.downloading = Some(100);
+                    self.update.installing = Some(Installing::Downloading(Some(100)));
+                }
+                "installing" => {
+                    self.update.found = Some("9.9.9".into());
+                    self.update.installing = Some(Installing::Placing);
                 }
                 "installfailed" => {
                     self.update.found = Some("9.9.9".into());
@@ -7621,7 +7664,10 @@ impl Shell {
                 }
                 // Open at login refused by the system, and a shortcut's
                 // keys refused, as their presses leave them.
-                "loginrefused" => self.login_said = Some("Operation not permitted".into()),
+                "loginrefused" => {
+                    self.login_said = Some("Operation not permitted".into());
+                    self.login_said_at.set(None);
+                }
                 // A notice, as a failure says one: over the page, moving nothing.
                 "notice" => self.say(tf("The note could not be written: {why}", &[("why", &"Permission denied (os error 13)")]), cx),
                 "shortcutwrong" => self.record_said = Some(t(onyx_core::shortcut::Invalid::NoModifier.said()).into()),

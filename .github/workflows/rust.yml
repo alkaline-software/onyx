@@ -49,7 +49,7 @@ jobs:
       - name: Tests
         run: cargo test -p onyx-core --locked
         env:
-          # Never let a CI run touch a real ~/.onyx.
+          # Never let a CI run touch a real ~/.alkaline/onyx.
           ONYX_HOME: ${{ runner.temp }}/onyx-home
 
       # Every phrase in every language, every icon named is carried.

@@ -976,9 +976,9 @@ impl MenuNote {
         self.last_notice = Some(words.clone());
         self.notice = Some((words, Instant::now()));
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_secs(6)).await;
+            cx.background_executor().timer(crate::shell::NOTICE_FOR).await;
             let _ = this.update(cx, |n, cx| {
-                if n.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= Duration::from_secs(6)) {
+                if n.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= crate::shell::NOTICE_FOR) {
                     n.notice = None;
                     cx.notify();
                 }

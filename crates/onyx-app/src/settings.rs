@@ -30,7 +30,7 @@ use onyx_core::update;
 
 use crate::i18n::{phrase, t, tf, weave};
 use crate::menu::Entry;
-use crate::shell::{Escape, OpenSettings, Outcome, Shell};
+use crate::shell::{Escape, Installing, OpenSettings, Outcome, Shell};
 use crate::widgets::{choice_pill, hand, page_in, small_pill, swallow_click, tip, wordmark, Press};
 
 /// A pack's size as its tile's tip says it.
@@ -77,7 +77,7 @@ const CARD_R: Pixels = px(12.);
 /// the longest of its words in every language with room to spare,
 /// measured with the text system: a press changes the words, never the
 /// control's edges or anything beside it. The Updates button holds
-/// Japanese's "Update failed", the longest (201); the window's language
+/// French's "Check for updates", the longest; the window's language
 /// pill French's "System" (120); the writing language's pill French's
 /// "English (UK)" (204).
 const UPDATE_W: Pixels = px(216.);
@@ -285,6 +285,63 @@ fn line_of(title: SharedString, detail: Option<AnyElement>, control: AnyElement)
         .gap(px(16.))
         .items_center()
         .child(v_flex().flex_1().min_w_0().gap(px(1.)).child(div().text_size(px(hand(13.))).child(title)).children(detail))
+        .child(div().flex_shrink_0().child(control))
+        .into_any_element()
+}
+
+/// How long a note beside a row's name stands before it goes, and how
+/// long it takes to come and go (`line_noted`).
+const UPDATE_NOTE_FOR: Duration = Duration::from_secs(6);
+const NOTE_FADE: Duration = Duration::from_millis(400);
+
+/// A note a press left, for its time: it stands `UPDATE_NOTE_FOR` from
+/// when it is first drawn (`said`, none again at each new thing to say),
+/// fading in and out over `NOTE_FADE` where it stands, and is gone after.
+/// A frame is asked for at each end, since nothing else moves.
+fn passing(id: &str, note: impl IntoElement, said: &std::cell::Cell<Option<std::time::Instant>>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let since = said.get().unwrap_or_else(|| {
+        let now = std::time::Instant::now();
+        said.set(Some(now));
+        for wait in [UPDATE_NOTE_FOR, UPDATE_NOTE_FOR + NOTE_FADE] {
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(wait).await;
+                this.update(cx, |_, cx| cx.notify()).ok();
+            })
+            .detach();
+        }
+        now
+    });
+    let shown = since.elapsed();
+    if shown >= UPDATE_NOTE_FOR + NOTE_FADE {
+        return None;
+    }
+    let out = shown >= UPDATE_NOTE_FOR;
+    let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
+    Some(div().min_w_0().flex().child(note).with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| d.opacity(if out { 1. - t } else { t })).into_any_element())
+}
+
+/// A row whose name has a passing note beside it, on the name's own line,
+/// in room the row has in every state: the row is one height with the
+/// note or without it.
+fn line_noted(title: SharedString, note: Option<AnyElement>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
+    let name = h_flex()
+        .flex_1()
+        .min_w_0()
+        .gap(px(10.))
+        .items_baseline()
+        .child(div().flex_shrink_0().text_size(px(hand(13.))).child(title))
+        .children(note.map(|n| div().min_w_0().flex().text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(n)));
+    // In a compact window the control stands under the name, at the row's left.
+    if NARROW.get().is_some() {
+        return v_flex().px(px(14.)).py(px(10.)).gap(px(8.)).child(name).child(control).into_any_element();
+    }
+    h_flex()
+        .min_h(px(hand(46.)))
+        .px(px(14.))
+        .py(px(8.))
+        .gap(px(16.))
+        .items_center()
+        .child(name)
         .child(div().flex_shrink_0().child(control))
         .into_any_element()
 }
@@ -1723,32 +1780,8 @@ impl Shell {
             .gap(px(8.))
             .child(small_pill("about-source", "icons/github.svg", "GitHub", Press::Quiet, false, &theme).h(px(hand(28.))).on_click(|_, _, _| crate::sys::open(&update::repo_page())))
             .child(small_pill("about-notes", "icons/file-text.svg", t("Release Notes"), Press::Quiet, false, &theme).h(px(hand(28.))).on_click(|_, _, _| crate::sys::open(&update::release_page(update::current_version()))));
-        let u = self.update.clone();
-        // Every state on the one button, at one width: a check's answer
-        // is the button's words, a failure's reason its tooltip.
-        let (icon, words, kind) = match (&u.found, u.downloading, u.checking, &u.outcome) {
-            (_, Some(p), _, _) => ("icons/download.svg", tf("Downloading… {percent}%", &[("percent", &p)]), Press::Primary),
-            (_, None, true, _) => ("icons/refresh.svg", t("Checking…").to_string(), Press::Quiet),
-            (Some(_), None, false, Some(Outcome::InstallFailed(_))) => ("icons/triangle-alert.svg", t("Update failed").to_string(), Press::Primary),
-            (Some(v), None, false, _) => ("icons/download.svg", tf("Update to {version}", &[("version", v)]), Press::Primary),
-            (None, None, false, Some(Outcome::UpToDate)) => ("icons/check.svg", t("Up to date").to_string(), Press::Quiet),
-            (None, None, false, Some(Outcome::CheckFailed(_))) => ("icons/triangle-alert.svg", t("Check failed").to_string(), Press::Quiet),
-            (None, None, false, _) => ("icons/refresh.svg", t("Check for updates").to_string(), Press::Quiet),
-        };
-        let reason = match &u.outcome {
-            Some(Outcome::CheckFailed(why) | Outcome::InstallFailed(why)) if !u.checking && u.downloading.is_none() => Some(SharedString::from(why.clone())),
-            _ => None,
-        };
-        let busy = u.checking || u.downloading.is_some();
-        let button = small_pill("update", icon, words, kind, busy, &theme).h(control_h()).w(UPDATE_W).justify_center().when_some(reason, |d, why| d.managed_tooltip(move |window, cx| tip(why.clone(), window, cx))).when(!busy, |d| {
-            d.on_click(cx.listener(|this, _, _, cx| {
-                if this.update.found.is_some() {
-                    this.install_update(cx);
-                } else {
-                    this.check_updates(cx);
-                }
-            }))
-        });
+        let button = self.update_button(cx);
+        let note = self.update_note(&theme, cx);
         let check = self.motion.switch(
             "check-updates",
             self.cfg.app.check_updates,
@@ -1761,9 +1794,83 @@ impl Shell {
         );
         let mut rows = vec![group(None, None, vec![title.into_any_element()], &theme), pills.into_any_element()];
         if !update::from_store() {
-            rows.push(div().w_full().pt(px(12.)).child(group(None, None, vec![line(t("Updates").into(), None, button.into_any_element(), &theme), line(t("Check automatically").into(), None, check, &theme)], &theme)).into_any_element());
+            rows.push(div().w_full().pt(px(12.)).child(group(None, None, vec![line_noted(t("Updates").into(), note, button, &theme), line(t("Check automatically").into(), None, check, &theme)], &theme)).into_any_element());
         }
         rows
+    }
+
+    /// Updates' one button, at one width in every state: "Check for
+    /// updates", "Checking…" while a check runs, "Update to x" once a
+    /// newer version waits, "Updating…" while it comes. What a check or
+    /// an install ended in is said beside the row's name (`update_note`).
+    fn update_button(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = cx.theme().clone();
+        let u = &self.update;
+        let (icon, words, kind, busy) = match (&u.found, u.installing, u.checking) {
+            (_, Some(_), _) => ("icons/download.svg", t("Updating…").to_string(), Press::Quiet, true),
+            (_, None, true) => ("icons/refresh.svg", t("Checking…").to_string(), Press::Quiet, true),
+            (Some(v), None, false) => ("icons/download.svg", tf("Update to {version}", &[("version", v)]), Press::Primary, false),
+            (None, None, false) => ("icons/refresh.svg", t("Check for updates").to_string(), Press::Quiet, false),
+        };
+        small_pill("update", icon, words, kind, busy, &theme)
+            .h(control_h())
+            .w(UPDATE_W)
+            .justify_center()
+            .when(!busy, |d| {
+                d.on_click(cx.listener(|this, _, _, cx| {
+                    if this.update.found.is_some() {
+                        this.install_update(cx);
+                    } else {
+                        this.check_updates(true, cx);
+                    }
+                }))
+            })
+            .into_any_element()
+    }
+
+    /// The note beside "Updates": an install's progress while it runs;
+    /// else what the last check the person asked for, or the last
+    /// install, ended in, or a link to the waiting version's notes. It
+    /// stands `UPDATE_NOTE_FOR` from when it is first drawn, fading in and
+    /// out where it stands, since a line under the name grew the row and
+    /// moved the card under it (`docs/design.md`, A press moves nothing).
+    /// The progress stays while the install runs.
+    fn update_note(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let u = &self.update;
+        let said = |words: SharedString, whole: SharedString| div().id("update-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(words).into_any_element();
+        let lasting = u.installing.is_some();
+        let note = match (u.installing, &u.outcome, &u.found) {
+            (Some(Installing::Downloading(Some(p))), _, _) => {
+                let w: SharedString = tf("Downloading… {percent}%", &[("percent", &p)]).into();
+                said(w.clone(), w)
+            }
+            (Some(Installing::Downloading(None)), _, _) => said(t("Downloading…").into(), t("Downloading…").into()),
+            (Some(Installing::Placing), _, _) => said(t("Installing… Onyx restarts by itself.").into(), t("Installing… Onyx restarts by itself.").into()),
+            (None, Some(Outcome::InstallFailed(why)), _) => said(why.clone().into(), why.clone().into()),
+            // The reason a check failed is in its tooltip.
+            (None, Some(Outcome::CheckFailed(why)), _) => said(t("Could not reach GitHub.").into(), why.clone().into()),
+            (None, Some(Outcome::UpToDate), _) => said(t("Up to date.").into(), t("Up to date.").into()),
+            (None, None, Some(v)) => {
+                let url = update::release_page(v);
+                let (ink, hover) = (theme.muted_foreground, theme.link);
+                div()
+                    .id("update-notes")
+                    .flex_shrink_0()
+                    .cursor_pointer()
+                    .text_color(ink)
+                    .text_decoration_1()
+                    .text_decoration_color(ink.opacity(0.6))
+                    .hover(move |s| s.text_color(hover).text_decoration_color(hover))
+                    .on_click(move |_, _, _| crate::sys::open(&url))
+                    .child(t("Release Notes"))
+                    .into_any_element()
+            }
+            (None, None, None) => return None,
+        };
+        if lasting {
+            return Some(note);
+        }
+        passing("update-note", note, &u.said, cx)
     }
 
     /// The window's language, at the right of General's name: the
@@ -1969,15 +2076,11 @@ impl Shell {
         }), cx);
         let login = self.motion.switch("bar-login", self.at_login, Rc::new(|this: &mut Self, on, _, cx| this.set_at_login(on, cx)), cx);
         // Refused by the system, a mark in the room before the switch,
-        // the reason in its tooltip: nothing is added under the row.
-        let refused = self.login_said.clone().map(|why| {
-            div()
-                .id("bar-login-refused")
-                .flex()
-                .items_center()
-                .managed_tooltip(move |window, cx| tip(why.clone(), window, cx))
-                .child(Icon::default().path("icons/triangle-alert.svg").with_size(px(hand(15.))).text_color(theme.warning))
-                .with_animation("bar-login-refused-in", Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), |d, t| d.opacity(t))
+        // the reason in its tooltip: nothing is added under the row. It
+        // passes as a press's note does; the switch, back off, stays.
+        let refused = self.login_said.clone().and_then(|why| {
+            let mark = div().id("bar-login-refused").flex().items_center().managed_tooltip(move |window, cx| tip(why.clone(), window, cx)).child(Icon::default().path("icons/triangle-alert.svg").with_size(px(hand(15.))).text_color(theme.warning));
+            passing("bar-login-refused", mark, &self.login_said_at, cx)
         });
         let login = h_flex().gap(px(10.)).items_center().children(refused).child(login).into_any_element();
         // Shortcut's line is there in every state, one line: what the
@@ -2023,6 +2126,7 @@ impl Shell {
                     Err(e) => {
                         this.at_login = !on;
                         this.login_said = Some(tf("Login Items did not take Onyx: {why}", &[("why", &e)]).into());
+                        this.login_said_at.set(None);
                     }
                 }
                 cx.notify();
@@ -2103,9 +2207,12 @@ impl Shell {
         cx.notify();
     }
 
+    /// Why keys were refused is said while the recording lasts, and goes
+    /// with it; a shortcut the system would not take is still said.
     pub(crate) fn stop_recording(&mut self, cx: &mut Context<Self>) {
         if self.recording {
             self.recording = false;
+            self.record_said = None;
             crate::sys::record_keys(false);
             self.hold_shortcut();
         }

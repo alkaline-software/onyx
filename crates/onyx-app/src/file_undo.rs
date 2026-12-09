@@ -3,7 +3,7 @@
 //! rename. One journal for the app, so either window's key takes back
 //! the last thing done, whichever window did it.
 //!
-//! A file removed is held in `~/.onyx/state/held`, out of the vault, and
+//! A file removed is held in `~/.alkaline/onyx/state/held`, out of the vault, and
 //! reaches the system's trash once neither key can bring it back: when
 //! something new is done after a ⌘Z, when it is the hundred-and-first
 //! thing done, when the vault changes, at quit, and at the next launch

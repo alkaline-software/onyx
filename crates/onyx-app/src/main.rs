@@ -331,7 +331,7 @@ fn settings_from_menu(about: bool, cx: &mut App) {
     shell.update(cx, |s, cx| {
         if about {
             s.settings_section = settings::section_named("about");
-            s.check_updates(cx);
+            s.check_updates(true, cx);
         }
     });
     cx.defer(move |cx| settings::open(weak, cx));

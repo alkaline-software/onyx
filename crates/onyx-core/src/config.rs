@@ -1,4 +1,4 @@
-//! The settings: defaults, then `~/.onyx/config.json`, then the
+//! The settings: defaults, then `~/.alkaline/onyx/config.json`, then the
 //! environment. Loading never fails; a file that does not parse is the
 //! defaults. Every field has a default, so a file written by an older
 //! version, or edited by hand with a field missing, still loads.
@@ -298,6 +298,9 @@ impl Config {
         let mut cfg: Config = paths::read_json(&paths::config_file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         cfg.editor.key_custom();
         cfg.pdf.settle();
+        // A picture kept in the data folder before it moved is in the
+        // moved folder now; the next change writes it there.
+        cfg.app.avatar = paths::relocate_legacy(&cfg.app.avatar);
         cfg
     }
 

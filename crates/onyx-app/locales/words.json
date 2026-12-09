@@ -2753,32 +2753,50 @@
     "de": "Wird gesucht…",
     "es": "Buscando…"
   },
-  "Up to date": {
-    "zh-Hans": "已是最新版本",
-    "zh-Hant": "已是最新版本",
-    "ja": "最新です",
-    "ko": "최신 버전",
-    "fr": "À jour",
-    "de": "Aktuell",
-    "es": "Al día"
+  "Up to date.": {
+    "zh-Hans": "已是最新版本。",
+    "zh-Hant": "已是最新版本。",
+    "ja": "最新です。",
+    "ko": "최신 버전입니다.",
+    "fr": "À jour.",
+    "de": "Auf dem neuesten Stand.",
+    "es": "Está al día."
   },
-  "Check failed": {
-    "zh-Hans": "检查失败",
-    "zh-Hant": "檢查失敗",
-    "ja": "確認できませんでした",
-    "ko": "확인 실패",
-    "fr": "Échec de la recherche",
-    "de": "Suche fehlgeschlagen",
-    "es": "Error al buscar"
+  "Could not reach GitHub.": {
+    "zh-Hans": "无法连接 GitHub。",
+    "zh-Hant": "無法連線 GitHub。",
+    "ja": "GitHub に接続できませんでした。",
+    "ko": "GitHub에 연결할 수 없습니다.",
+    "fr": "Impossible de joindre GitHub.",
+    "de": "GitHub ist nicht erreichbar.",
+    "es": "No se pudo conectar con GitHub."
   },
-  "Update failed": {
-    "zh-Hans": "更新失败",
-    "zh-Hant": "更新失敗",
-    "ja": "アップデートできませんでした",
-    "ko": "업데이트 실패",
-    "fr": "Échec de la mise à jour",
-    "de": "Update fehlgeschlagen",
-    "es": "Error al actualizar"
+  "Updating…": {
+    "zh-Hans": "正在更新…",
+    "zh-Hant": "正在更新…",
+    "ja": "アップデート中…",
+    "ko": "업데이트 중…",
+    "fr": "Mise à jour…",
+    "de": "Aktualisiere …",
+    "es": "Actualizando…"
+  },
+  "Downloading…": {
+    "zh-Hans": "正在下载…",
+    "zh-Hant": "正在下載…",
+    "ja": "ダウンロード中…",
+    "ko": "다운로드 중…",
+    "fr": "Téléchargement…",
+    "de": "Lädt …",
+    "es": "Descargando…"
+  },
+  "Installing… Onyx restarts by itself.": {
+    "zh-Hans": "正在安装… Onyx 会自动重新启动。",
+    "zh-Hant": "正在安裝… Onyx 會自動重新啟動。",
+    "ja": "インストール中… Onyx は自動で再起動します。",
+    "ko": "설치 중… Onyx가 자동으로 다시 시작됩니다.",
+    "fr": "Installation… Onyx redémarre tout seul.",
+    "de": "Installiere … Onyx startet von selbst neu.",
+    "es": "Instalando… Onyx se reiniciará solo."
   },
   "Opens and closes the note from any app.": {
     "zh-Hans": "在任何应用中打开和关闭这条笔记。",

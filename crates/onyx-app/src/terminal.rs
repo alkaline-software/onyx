@@ -2256,7 +2256,8 @@ impl Render for TermPanel {
                 let lines = screen_lines(&rows, cell_w, lh, k, &picked, &found, self.view.link.as_ref().filter(|_| !leaving));
                 let copied = self.view.copied.filter(|at| at.elapsed() < COPIED_FOR && !leaving).map(|_| {
                     // Kaku's toast: two cells in from the corner, a cell and
-                    // a half tall, gone over its last half second.
+                    // a half tall, come over its first fifth of a second and
+                    // gone over its last half second.
                     div()
                         .absolute()
                         .right(px(2. * cell_w))
@@ -2271,7 +2272,7 @@ impl Render for TermPanel {
                         .font(face.clone())
                         .text_size(px(text))
                         .child(t("Copied"))
-                        .with_animation("term-copied", Animation::new(COPIED_FOR), |d, t| d.opacity(if t > 0.8 { (1. - t) / 0.2 } else { 1. }))
+                        .with_animation("term-copied", Animation::new(COPIED_FOR), |d, t| d.opacity(if t < 0.08 { t / 0.08 } else if t > 0.8 { (1. - t) / 0.2 } else { 1. }))
                 });
                 // The cursor, where the next letter goes: Kaku's bar, two
                 // of the screen's pixels wide and the row's height, on and
