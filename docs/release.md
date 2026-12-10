@@ -196,6 +196,7 @@ Every failure met while cutting a release gets a line here once it is solved, wi
 - **The Windows job cannot find a type**: a line used on every platform leans on something gated for Unix; `release-check.sh` runs the type check that finds it.
 - **`hdiutil create` fails with "Resource busy"** on a runner: `release-mac.sh` tries five times; re-run only that job with `gh run rerun <run-id> --failed`.
 - **Finder "AppleEvent timed out (-1712)"**: allow the terminal to control Finder (Privacy & Security, Automation) and run again.
+- **"ONYX_PROVISION_PROFILE is not set" while the shell's profile sets it**: the commands run in a shell that reads no profile, an agent's among them. Export it in the same command as `release-check.sh` and `release-mac.sh`; v1.0.1's images went out without the iCloud container this way, when the check only warned.
 - **Notarization rejected**: `xcrun notarytool log <submission-id> --keychain-profile notarytool-profile`; look for a binary without the hardened runtime.
 - **The Mac images on the release are ad-hoc signed**: step 7 was skipped. `spctl -a -vv /Applications/Onyx.app` must say "Notarized Developer ID".
 - **Two Onyxs in Launchpad or Spotlight**: `mdfind "kMDItemFSName == 'Onyx.app'"`; keep only `/Applications/Onyx.app`.

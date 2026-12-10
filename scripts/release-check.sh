@@ -37,11 +37,12 @@ ${said##*Error: }"
 fi
 
 # The iCloud container is in the release only with the provisioning
-# profile; a release without it ships vaults as plain folders in iCloud
-# Drive, which is said here rather than found in Finder afterwards.
+# profile, and a release without it takes the container from everyone
+# who had it. A shell that reads no profile of its own (an agent's) lacks
+# the variable, and v1.0.1 went out so: it is a failure, not a warning.
 if [[ "$(uname)" == Darwin ]]; then
   if [[ -z "${ONYX_PROVISION_PROFILE:-}" ]]; then
-    echo "release-check: ONYX_PROVISION_PROFILE is not set; the Mac release will have no iCloud app library (docs/release.md, One-time setup)" >&2
+    fail "ONYX_PROVISION_PROFILE is not set, so the Mac release would have no iCloud container; export it in this shell (docs/release.md, One-time setup)"
   elif [[ ! -f "$ONYX_PROVISION_PROFILE" ]]; then
     fail "ONYX_PROVISION_PROFILE names no file: $ONYX_PROVISION_PROFILE"
   fi
