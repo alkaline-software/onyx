@@ -185,7 +185,13 @@ pub fn every_file(root: &Path) -> Vec<PathBuf> {
 
 /// A note written whole: a temp file beside it and a rename, so a reader
 /// (another app, a sync) sees the old note or the new one and never half.
+/// Its folder must be there: a folder another app deleted or moved, the
+/// vault itself among them, is never made again to hold a note that had
+/// changes as it went.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
+    if path.parent().is_some_and(|dir| !dir.is_dir()) {
+        return Err(io::Error::new(io::ErrorKind::NotFound, "its folder is no longer there"));
+    }
     paths::write_atomic(path, text.as_bytes())
 }
 

@@ -59,6 +59,10 @@ pub(crate) enum NameAt {
     Band,
     Switch,
     Title,
+    /// A vault's tile on the page before a vault.
+    Tile,
+    /// A vault's block on the sidebar's card before a vault.
+    Block,
 }
 
 pub(crate) mod library;
@@ -469,6 +473,15 @@ pub struct Shell {
     pub(crate) menu_at: NameAt,
     /// A new vault under way: the sheet, and the field for its name.
     new_vault: Option<NewVaultSheet>,
+    /// A vault's Delete asked, while its sheet waits for the answer, and
+    /// where the keyboard is meanwhile, so Esc reaches the sheet.
+    delete_ask: Option<PathBuf>,
+    delete_focus: FocusHandle,
+    /// How wide Notes' and Assets' words are on the sidebar's tabs, in
+    /// their open weight and the window's language, figured as each frame
+    /// is built (`Render::render`), so the tabs and the line under the one
+    /// open are placed from this frame's words.
+    pub(crate) side_tab_w: std::cell::Cell<(f32, f32)>,
     vault_input: Entity<InputState>,
     /// The link sheet while it is up: the editor that asked, and what.
     link_sheet: Option<(WeakEntity<Editor>, crate::editor::LinkAsk)>,
@@ -633,6 +646,30 @@ pub(crate) const TREE_ROW_H: f32 = 30.;
 pub(crate) fn tree_row_h() -> f32 {
     if crate::widgets::in_hand() { 40. } else { TREE_ROW_H }
 }
+/// The tree's measures across, a row's padding and columns: on a Mac
+/// Emaki's columns (`library::SIDE_LEAD`): the list `SIDE_INSET` in from
+/// the card, a plate padded so its chevron's column is the sidebar's
+/// first and its tools the last two, a level 16 deeper; an iPhone's and
+/// an iPad's a finger's.
+pub(crate) struct TreeCols {
+    /// The list's room at either side, within the card.
+    pub inset: f32,
+    /// A plate's room before its chevron's column, and after its end.
+    pub lead: f32,
+    pub trail: f32,
+    /// The chevron's column, and how much deeper a level stands.
+    pub col: f32,
+    pub step: f32,
+}
+
+pub(crate) fn tree_cols() -> TreeCols {
+    if crate::widgets::in_hand() {
+        TreeCols { inset: 8., lead: hand(8.), trail: hand(8.), col: hand(12.), step: hand(14.) }
+    } else {
+        let edge = library::SIDE_LEAD - library::SIDE_INSET;
+        TreeCols { inset: library::SIDE_INSET, lead: edge, trail: edge, col: library::SIDE_COL, step: 16. }
+    }
+}
 /// How long after a note's first unsaved change it is written.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// The room over the tree's first row, under the card's band.
@@ -687,7 +724,12 @@ impl Shell {
         // Drawn again either way: the caret blinks only in the window in
         // front (`Editor::active`), and stops or starts here.
         cx.observe_window_activation(window, |this, window, cx| {
-            if !window.is_window_active() {
+            // A vault deleted or added in Finder meanwhile shows in the
+            // lists at once, and the one shown, gone, is let go.
+            library::forget_vaults();
+            if this.vault.as_ref().is_some_and(|v| !v.root.is_dir()) {
+                this.vault_gone(Some(window), cx);
+            } else if !window.is_window_active() {
                 this.save_all(cx);
             } else if let Some(vault) = this.vault.as_ref() {
                 // Back in front: what another app wrote in place meanwhile
@@ -961,6 +1003,9 @@ impl Shell {
             rename_at: NameAt::Row,
             menu_at: NameAt::Row,
             new_vault: None,
+            delete_ask: None,
+            delete_focus: cx.focus_handle(),
+            side_tab_w: std::cell::Cell::new((0., 0.)),
             vault_input,
             link_sheet: None,
             link_asked: None,
@@ -1178,7 +1223,7 @@ impl Shell {
     /// first; then the vault is the folder at its new place, watched
     /// there, and everything that knew a path in it follows, as for a
     /// folder renamed in it (`follow_moves`), the recent vaults too.
-    fn rename_vault(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename_vault(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some(old) = self.vault_root().map(Path::to_path_buf) else { return };
         self.save_all(cx);
         let new = match vault::rename(&old, name) {
@@ -1208,6 +1253,92 @@ impl Shell {
         self.reread_assets(cx);
     }
 
+    /// A vault not shown takes a new name, from its tile or its block on
+    /// the page before a vault: the folder renamed, and what remembers it
+    /// follows (`library::vault_renamed`).
+    fn rename_other_vault(&mut self, old: &Path, name: &str, cx: &mut Context<Self>) -> bool {
+        match vault::rename(old, name) {
+            Ok(new) => {
+                if new != old {
+                    library::vault_renamed(old, &new, cx);
+                }
+                true
+            }
+            Err(e) => {
+                self.say(name_refused(old, name, &e), cx);
+                false
+            }
+        }
+    }
+
+    /// A vault's Delete, from its menu: a sheet asks first, since the
+    /// vault goes whole, every note in it.
+    fn ask_delete_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_ask = Some(root);
+        window.focus(&self.delete_focus, cx);
+        cx.notify();
+    }
+
+    fn cancel_delete_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.delete_ask = None;
+        self.focus_editor_or_shell(window, cx);
+        cx.notify();
+    }
+
+    /// Delete answered: the vault, its notes written first if it is the
+    /// one shown, goes to the system's trash whole, and whatever showed it
+    /// lets it go, the menu bar note too; the window says where it went.
+    /// A probe's copy says what would go (`trash …`) and leaves it.
+    fn delete_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.delete_ask.take() else { return };
+        if self.vault_root() == Some(root.as_path()) {
+            self.close_vault(window, cx);
+        }
+        crate::menubar::vault_going(&root, true, cx);
+        let gone = library::trash_vault(&root);
+        let name = library::vault_name(&root);
+        match gone {
+            Ok(()) => {
+                self.say_quietly(tf("{name} is in the Trash.", &[("name", &name)]), "icons/trash.svg", cx);
+            }
+            Err(why) => self.say(tf("It was not moved to the trash: {why}", &[("why", &why)]), cx),
+        }
+        self.focus_editor_or_shell(window, cx);
+        cx.notify();
+    }
+
+    /// The vault shown is no longer where it was: deleted or moved by
+    /// another app, Finder among them. Nothing is written, since a write
+    /// would have nowhere to go (`vault::write`); every tab closes, the
+    /// window goes back to the page before a vault, and says why. The menu
+    /// bar note lets it go too.
+    fn vault_gone(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
+        let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
+        for tab in &mut self.tabs {
+            tab.dirty = false;
+            tab.save_due = None;
+        }
+        match window {
+            Some(window) => self.close_vault(window, cx),
+            None => {
+                // Heard from the watcher, with no window to hand: the
+                // window's own close, a moment on. The vault is let go
+                // now, so the rest of the burst finds none to let go.
+                self.vault = None;
+                let this = cx.entity().downgrade();
+                let Some(handle) = cx.try_global::<crate::MainShell>().map(|m| m.1) else { return };
+                cx.defer(move |cx| {
+                    let _ = handle.update(cx, |_, window, cx| {
+                        let _ = this.update(cx, |s, cx| s.close_vault(window, cx));
+                    });
+                });
+            }
+        }
+        crate::menubar::vault_going(&root, false, cx);
+        let name = library::vault_name(&root);
+        self.say_quietly(tf("{name} is no longer where it was.", &[("name", &name)]), "icons/folder-off.svg", cx);
+    }
+
     /// The vault's changes, waited for: the first of a burst wakes the
     /// task, the rest of it within `WATCH_GATHER` come with it, and they
     /// are one reading. Nothing wakes while nothing changes, and the task
@@ -1233,6 +1364,9 @@ impl Shell {
     /// main thread, and an untouched open note takes what the disk has.
     fn disk_changed(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
+        if !root.is_dir() {
+            return self.vault_gone(None, cx);
+        }
         if Self::assets_changed(&root, paths) {
             self.reread_assets(cx);
         }
@@ -1392,6 +1526,12 @@ impl Shell {
         let _ = Config::edit(|c| c.app.container.clear());
         library::forget_vaults();
         cx.notify();
+    }
+
+    /// The vault shown let go, as another window deletes it: its notes
+    /// written, and the page before a vault.
+    pub(crate) fn let_vault_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.close_vault(window, cx);
     }
 
     /// Close Vault: back to the page before a vault, the vaults on the card.
@@ -2219,6 +2359,8 @@ impl Shell {
         let done = if self.vault_root() == Some(path.as_path()) {
             self.rename_vault(&name, window, cx);
             true
+        } else if library::vault_list(self.container().as_deref()).contains(&path) {
+            self.rename_other_vault(&path, &name, cx)
         } else {
             self.rename_entry(&path, &name, window, cx)
         };
@@ -2322,13 +2464,12 @@ impl Shell {
         items
     }
 
-    /// The vault's name: which vault is open.
-    fn show_vault_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
-        if self.vault.is_none() {
-            return self.show_vaults_at(at, None, false, cx);
-        }
-        let entries = vec![Entry::choice("rename", "icons/pencil-simple.svg", t("Rename")), Entry::choice("look", "tabler/palette.svg", t("Icon and Color…")), Entry::Rule, Entry::choice("reveal", "icons/folder-open.svg", t(crate::sys::REVEAL_LABEL))];
-        self.menus.show("vault", at, entries);
+    /// A vault's menu (`library::vault_menu`), the same wherever it is
+    /// opened; `from` is where its name is written for Rename.
+    pub(crate) fn show_vault_menu(&mut self, root: PathBuf, from: NameAt, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.pressed = Some(root);
+        self.menu_at = from;
+        self.menus.show("vault", at, library::vault_menu());
         cx.notify();
     }
 
@@ -2361,7 +2502,7 @@ impl Shell {
             Entry::Rule,
             Entry::choice("open-finder", "icons/folder-open.svg", t(crate::sys::OPEN_FOLDER_LABEL)),
             Entry::Rule,
-            Entry::choice("collapse", "icons/copy-minus.svg", t("Collapse All Folders")),
+            Entry::choice("collapse", "icons/fold.svg", t("Collapse All Folders")),
         ];
         self.pressed = Some(root);
         self.menus.show("entry", at, entries);
@@ -2407,14 +2548,6 @@ impl Shell {
         ];
         self.pressed = Some(path);
         self.menus.show("found", at, entries);
-        cx.notify();
-    }
-
-    /// A vault offered on the landing page.
-    fn show_recent_menu(&mut self, path: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
-        let entries = vec![Entry::choice("look", "tabler/palette.svg", t("Icon and Color…")), Entry::choice("copy-path", "icons/link.svg", t("Copy Path")), Entry::Rule, Entry::choice("open-finder", "icons/folder-open.svg", t(crate::sys::OPEN_FOLDER_LABEL))];
-        self.pressed = Some(path);
-        self.menus.show("recent", at, entries);
         cx.notify();
     }
 
@@ -2549,7 +2682,7 @@ impl Shell {
                 }
             }
             ("pdf-paper" | "pdf-face" | "pdf-mono", id) => self.pick_export(what, id, window, cx),
-            ("entry" | "found" | "recent", "copy-path") => {
+            ("entry" | "found" | "vault", "copy-path") => {
                 if let Some(p) = pressed {
                     Self::copy_text(p.to_string_lossy(), cx);
                 }
@@ -2559,7 +2692,7 @@ impl Shell {
                     Self::copy_text(p.strip_prefix(root).unwrap_or(&p).to_string_lossy(), cx);
                 }
             }
-            ("entry" | "recent", "open-finder") => {
+            ("entry", "open-finder") => {
                 if let Some(p) = pressed {
                     self.open_outside(&p.to_string_lossy());
                 }
@@ -2661,23 +2794,27 @@ impl Shell {
                 }
             }
             ("vault", "rename") => {
-                if let Some(root) = self.vault_root().map(Path::to_path_buf) {
-                    self.start_rename(root, self.menu_at, window, cx);
+                if let Some(p) = pressed {
+                    // From the rail, the sidebar opens to its band.
+                    if self.menu_at == NameAt::Band && !self.sidebar_open {
+                        self.toggle_sidebar(window, cx);
+                    }
+                    self.start_rename(p, self.menu_at, window, cx);
                 }
             }
             ("vault", "look") => {
-                if let Some(root) = self.vault_root().map(Path::to_path_buf) {
-                    self.open_look(root.clone(), root, window, cx);
-                }
-            }
-            ("recent", "look") => {
                 if let Some(p) = pressed {
                     self.open_look(p.clone(), p, window, cx);
                 }
             }
             ("vault", "reveal") => {
-                if let Some(r) = self.vault_root() {
-                    crate::sys::reveal(r);
+                if let Some(p) = pressed {
+                    crate::sys::reveal(&p);
+                }
+            }
+            ("vault", "delete") => {
+                if let Some(p) = pressed {
+                    self.ask_delete_vault(p, window, cx);
                 }
             }
             _ => {}
@@ -3291,6 +3428,7 @@ impl Shell {
     /// none, as a note has none, and the field where the name will be.
     fn render_making(&self, depth: usize, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let folder = self.making.as_ref().is_some_and(|(_, f)| *f);
+        let cols = tree_cols();
         div()
             .h(px(tree_row_h()))
             .flex_shrink_0()
@@ -3300,11 +3438,11 @@ impl Shell {
             .child(
                 h_flex()
                     .size_full()
-                    .pl(px(hand(8.) + hand(14.) * depth as f32))
-                    .pr(px(hand(8.)))
+                    .pl(px(cols.lead + cols.step * depth as f32))
+                    .pr(px(cols.trail))
                     .gap(px(hand(6.)))
                     .items_center()
-                    .child(div().w(px(hand(12.))).flex_shrink_0())
+                    .child(div().w(px(cols.col)).flex_shrink_0())
                     .when(folder, |d| d.child(Icon::default().path("icons/folder.svg").with_size(px(hand(16.))).flex_shrink_0().text_color(theme.muted_foreground)))
                     .child(self.place_field("making-name", hand(13.), cx)),
             )
@@ -3318,6 +3456,7 @@ impl Shell {
     /// empty and its rows squeezed.
     fn render_row(&self, e: &vault::Entry, depth: usize, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let dark = true;
+        let cols = tree_cols();
         let unfolded = self.vault.as_ref().map(|v| &v.unfolded);
         let path = e.path.clone();
         let is_open_folder = e.dir && unfolded.is_some_and(|f| f.contains(&e.path));
@@ -3339,8 +3478,8 @@ impl Shell {
             let hover_bg = theme.foreground.opacity(0.07);
             let plate = h_flex()
                 .size_full()
-                .pl(px(hand(8.) + hand(14.) * depth as f32))
-                .pr(px(hand(8.)))
+                .pl(px(cols.lead + cols.step * depth as f32))
+                .pr(px(cols.trail))
                 .gap(px(hand(6.)))
                 .items_center()
                 .rounded(px(hand(7.)))
@@ -3350,7 +3489,7 @@ impl Shell {
                 .when(!chosen, |d| d.group_hover("tree-row", move |s| s.bg(hover_bg)))
                 .when(self.pressed.as_ref() == Some(&e.path), |d| d.bg(theme.foreground.opacity(0.1)))
                 .children(crate::widgets::press_light(hand(7.)).filter(|_| !chosen))
-                .child(div().w(px(hand(12.))).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if is_open_folder { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground))))
+                .child(div().w(px(cols.col)).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if is_open_folder { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground))))
                 .children(icon)
                 .child(match self.naming_at(&e.path, NameAt::Row, hand(13.), cx) {
                     Some(field) => field,
@@ -3372,8 +3511,9 @@ impl Shell {
                     d.child(
                         h_flex()
                             .flex_shrink_0()
-                            .mr(px(-4.))
-                            .gap(px(2.))
+                            // In the last two columns.
+                            .mr(px(if crate::widgets::in_hand() { -4. } else { 0. }))
+                            .gap(px(if crate::widgets::in_hand() { 2. } else { library::SIDE_GAP }))
                             .child(library::row_tool(ElementId::Name(format!("row-note-{}", e.path.display()).into()), "icons/file-plus.svg", t("New Note").into(), theme).on_click(cx.listener(move |this, _, window, cx| {
                                 swallow_click(window, cx);
                                 this.new_note_in(note_in.clone(), window, cx);
@@ -3599,7 +3739,7 @@ impl Shell {
                                 }
                             }))
                             .size_full()
-                            .px(px(8.))
+                            .px(px(tree_cols().inset))
                             .pt(px(LIST_TOP))
                             .pb(px(12.))
                             .relative()
@@ -3842,7 +3982,12 @@ impl Shell {
                 .child(pair)
                 .child(div().absolute().left(mid - px(12.)).bottom(px(104.)).w(px(24.)).h(px(1.)).bg(accent))
                 // The list rises beside the rail, its foot level with the mark's.
-                .child(entry("rail-vault".into(), mark, name.into(), listed).bottom(foot).on_click(cx.listener(move |this, _, window, cx| {
+                .child(entry("rail-vault".into(), mark, name.into(), listed).bottom(foot).on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
+                    swallow_click(window, cx);
+                    if let Some(root) = this.vault_root().map(Path::to_path_buf) {
+                        this.show_vault_menu(root, NameAt::Band, ev.position, cx);
+                    }
+                })).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     if this.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
                         this.menus.close(cx);
@@ -3870,7 +4015,7 @@ impl Shell {
                         .top(at(i))
                         .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                             swallow_click(window, cx);
-                            this.show_recent_menu(menu_p.clone(), ev.position, cx);
+                            this.show_vault_menu(menu_p.clone(), NameAt::Tile, ev.position, cx);
                         }))
                         .on_click(cx.listener(move |this, _, window, cx| {
                             swallow_click(window, cx);
@@ -6145,6 +6290,25 @@ impl Shell {
         (self.rename.as_deref() == Some(path) && self.rename_at == at).then(|| self.place_field(SharedString::from(format!("name-{at:?}")), size, cx))
     }
 
+    /// A vault's Delete asked: its name, where it goes, Cancel and Delete
+    /// in the danger's ink. Esc, a press beside the sheet or Cancel keeps
+    /// the vault.
+    fn render_delete_vault(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let root = self.delete_ask.as_ref()?;
+        let theme = cx.theme().clone();
+        let name = library::vault_name(root);
+        let body = vec![
+            div().track_focus(&self.delete_focus).text_size(px(hand(13.))).text_color(theme.muted_foreground).child(t("The vault and every note in it go to the Trash.")).into_any_element(),
+            h_flex()
+                .gap(px(8.))
+                .justify_end()
+                .child(small_pill("vault-delete-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, false, &theme).on_click(cx.listener(|this, _, window, cx| this.cancel_delete_vault(window, cx))))
+                .child(small_pill("vault-delete-ok", "icons/trash.svg", t("Delete"), Press::Danger, false, &theme).on_click(cx.listener(|this, _, window, cx| this.delete_vault(window, cx))))
+                .into_any_element(),
+        ];
+        Some(self.render_sheet("vault-delete-sheet", tf("Delete “{name}”?", &[("name", &name)]).into(), body, t("Esc to cancel").into(), Self::cancel_delete_vault, cx))
+    }
+
     /// A new vault: its name in a field, Cancel and Create; ↩ makes it
     /// in the container and shows it.
     fn render_new_vault(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
@@ -6491,6 +6655,14 @@ pub(crate) fn greeting(name: &str) -> String {
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.show_link_sheet(window, cx);
+        // The sidebar's tabs' words, measured as the frame is built.
+        let measure = |words: &str, window: &mut Window, cx: &App| {
+            let font = Font { weight: FontWeight::SEMIBOLD, ..font(cx.theme().font_family.clone()) };
+            let run = TextRun { len: words.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+            f32::from(window.text_system().shape_line(SharedString::from(words.to_string()), px(crate::widgets::hand(12.)), &[run], None).width())
+        };
+        let tabs_w = (measure(t("Notes"), window, cx), measure(t("Assets"), window, cx));
+        self.side_tab_w.set(tabs_w);
         // On an iPhone the name a Mac shared comes a moment after launch.
         if cfg!(target_os = "ios") && self.user_name.is_empty() {
             self.user_name = Self::name_of(&self.cfg);
@@ -6692,7 +6864,7 @@ impl Render for Shell {
             self.scrollers.name_over(&picker.read(cx).scroll);
         }
         let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, cx) } else { None };
-        let sheet = self.render_link_sheet(cx).or_else(|| self.render_new_vault(cx)).or_else(|| self.render_export(window, cx));
+        let sheet = self.render_link_sheet(cx).or_else(|| self.render_new_vault(cx)).or_else(|| self.render_delete_vault(cx)).or_else(|| self.render_export(window, cx));
         let search = self.search_open.then(|| self.render_search(window, cx));
         let viewer = self.render_viewer(window, cx);
         let settings = self.render_settings_sheet(window, cx);

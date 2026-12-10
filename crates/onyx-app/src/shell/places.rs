@@ -27,7 +27,9 @@ const TILE_GAP: f32 = 10.;
 /// A vault's tile on the page before a vault, the same in the main
 /// window and the menu bar note: a gray tile as New Vault…'s, its mark and
 /// its name, for the caller to give its presses.
-pub(crate) fn vault_tile(id: ElementId, p: &std::path::Path, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
+///
+/// `field` takes the name's place while the name is written there.
+pub(crate) fn vault_tile(id: ElementId, p: &std::path::Path, field: Option<AnyElement>, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
     let name = vault_name(p);
     let badge = vault_badge(p, &name, 28., theme, cx);
     let lit = theme.foreground.opacity(if theme.mode.is_dark() { 0.09 } else { 0.06 });
@@ -36,7 +38,7 @@ pub(crate) fn vault_tile(id: ElementId, p: &std::path::Path, theme: &gpui_compon
         .hover(move |s| s.bg(lit))
         .children(crate::widgets::press_light(12.))
         .child(badge)
-        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name))
+        .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name).into_any_element()))
 }
 
 /// New Vault…'s tile after the vaults', a plus in an empty tile.
@@ -75,7 +77,7 @@ impl Shell {
     /// The page: the picture and the greeting, and under them what the
     /// card has, laid out as tiles: each of the container's vaults by
     /// `vault_list`'s order, a press showing it and a right click giving
-    /// Copy Path and Reveal in Finder, then New Vault…; under the tiles,
+    /// the vault's menu (`library::vault_menu`), then New Vault…; under the tiles,
     /// Choose Container…, where another is taken or a new one made in the
     /// system's panel. With no container, Choose Container… alone. The
     /// page scrolls when the tiles outgrow it.
@@ -92,12 +94,13 @@ impl Shell {
                 let mut tiles: Vec<AnyElement> = vault_list(Some(dir))
                     .into_iter()
                     .map(|p| {
-                        fit(vault_tile(ElementId::Name(format!("page-vault-{}", p.display()).into()), &p, &theme, cx), 16.)
+                        let field = self.naming_at(&p, super::NameAt::Tile, if compact { 16. } else { 14. }, cx);
+                        fit(vault_tile(ElementId::Name(format!("page-vault-{}", p.display()).into()), &p, field, &theme, cx), 16.)
                             .on_mouse_down(MouseButton::Right, cx.listener({
                                 let p = p.clone();
                                 move |this, ev: &MouseDownEvent, window, cx| {
                                     swallow_click(window, cx);
-                                    this.show_recent_menu(p.clone(), ev.position, cx);
+                                    this.show_vault_menu(p.clone(), super::NameAt::Tile, ev.position, cx);
                                 }
                             }))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -166,7 +169,8 @@ impl Shell {
     /// The sidebar's card before a vault, framed as the vault's: Vaults at
     /// its top with New Vault… always at its right, and under it the
     /// container's vaults by `vault_list`'s order, each with its mark. A
-    /// press shows one; a right click gives Copy Path and Reveal in Finder.
+    /// press shows one; a right click gives the vault's menu
+    /// (`library::vault_menu`).
     pub(crate) fn render_place_card(&self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         // With no container there are no vaults to list: the card holds
         // the one thing to do, Choose Container…, at its center.
@@ -193,6 +197,7 @@ impl Shell {
                 let name = vault_name(&p);
                 let (block, hover, edge) = block_grounds(ground, theme);
                 let badge = vault_badge(&p, &name, hand(24.), theme, cx);
+                let field = self.naming_at(&p, super::NameAt::Block, hand(14.), cx);
                 h_flex()
                     .id(ElementId::Name(format!("place-vault-{}", p.display()).into()))
                     .flex_shrink_0()
@@ -213,7 +218,7 @@ impl Shell {
                         let p = p.clone();
                         move |this, ev: &MouseDownEvent, window, cx| {
                             swallow_click(window, cx);
-                            this.show_recent_menu(p.clone(), ev.position, cx);
+                            this.show_vault_menu(p.clone(), super::NameAt::Block, ev.position, cx);
                         }
                     }))
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -221,7 +226,7 @@ impl Shell {
                         this.show_vault(p.clone(), window, cx)
                     }))
                     .child(badge)
-                    .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name))
+                    .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(lit).child(name).into_any_element()))
                     .into_any_element()
             })
             .collect();
@@ -230,18 +235,21 @@ impl Shell {
             swallow_click(window, cx);
             this.start_new_vault(window, cx)
         }));
-        // As a tree's head, the vaults' title and the one tool.
+        // As a tree's head, the vaults' title and the one tool: on a Mac
+        // the icon in the sidebar's first column, the tool in its last
+        // (`library::SIDE_LEAD`).
+        let mac = !crate::widgets::in_hand();
         let head = h_flex()
             .flex_shrink_0()
-            .mx(px(8.))
+            .mx(px(if mac { super::library::SIDE_INSET } else { 8. }))
             .mt(px(6.))
             .h(px(super::tree_row_h()))
-            .pl(px(hand(8.)))
-            .pr(px(4.))
+            .pl(px(if mac { super::library::SIDE_LEAD - super::library::SIDE_INSET } else { hand(8.) }))
+            .pr(px(if mac { super::library::SIDE_LEAD - super::library::SIDE_INSET } else { 4. }))
             .gap(px(hand(6.)))
             .items_center()
             .text_size(px(hand(13.)))
-            .child(div().w(px(hand(12.))).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/books.svg").with_size(px(hand(15.))).text_color(muted)))
+            .child(div().w(px(if mac { super::library::SIDE_COL } else { hand(12.) })).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/books.svg").with_size(px(hand(15.))).text_color(muted)))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(lit).child(t("Vaults")))
             .child(tool);
         let list = div()

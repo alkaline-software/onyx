@@ -96,6 +96,12 @@ const TREE_W: f32 = 190.;
 /// A second pill starts the pills' gap past it, and a longer name makes
 /// its tab wider.
 const FIRST_PILL: f32 = TREE_W - (INSET + HEAD_BUTTON + HEAD_GAP);
+/// The sidebar's columns in the tree (`library::SIDE_LEAD`): the first
+/// column's start and the last's end, in from the tree's edges, where the
+/// vault's switch at its foot has them (its card `INSET` in, an edge, and
+/// the sidebar's `SIDE_LEAD` inside that); a level `ROW_STEP` deeper.
+const COL_AT: f32 = INSET + 1. + crate::shell::library::SIDE_LEAD;
+const ROW_STEP: f32 = 16.;
 use crate::tabs::{Item, TabHost, Tabs};
 /// A note written this long after its first change, as a tab's is.
 const SAVE_AFTER: Duration = Duration::from_secs(2);
@@ -170,6 +176,9 @@ struct Browse {
     scroll: ScrollHandle,
     /// The folder the pointer is on, whose New Note and New Folder show.
     hover_row: Option<PathBuf>,
+    /// The pointer is on the vault's band, whose New Note and New Folder
+    /// show.
+    hover_band: bool,
 }
 
 /// A new note being named, in its folder's place in the tree. Nothing is
@@ -182,6 +191,9 @@ struct Naming {
     /// asked in the vault's block at the tree's foot, or atop the list of
     /// vaults while none is shown.
     vault: bool,
+    /// The vault whose name this is, while a vault is renamed: written in
+    /// its own block, or in the switch at the tree's foot.
+    renaming: Option<PathBuf>,
     input: Entity<InputState>,
     /// Why the name given was refused.
     why: Option<SharedString>,
@@ -252,6 +264,8 @@ pub(crate) struct MenuNote {
     /// What the note's menu was opened on, and the file, if any.
     canvas: crate::note_menu::NoteMenu,
     pressed: Option<PathBuf>,
+    /// A vault's Delete asked, while its card waits for the answer.
+    delete_ask: Option<PathBuf>,
     scrollers: Rc<Scrollers>,
     focus: FocusHandle,
     look: Look,
@@ -272,6 +286,7 @@ impl MenuNote {
             closed: Vec::new(),
             tabs_row: Tabs::from_start(FIRST_PILL),
             folder_look: None,
+            delete_ask: None,
             home_fig: Rc::default(),
             user_name: Shell::name_of(&cfg),
             tree_open: UiState::load().menu_tree.unwrap_or(true),
@@ -1067,6 +1082,17 @@ impl MenuNote {
             *p = vault::moved_path(p, moves);
         }
         self.browse.open = self.browse.open.iter().map(|f| vault::moved_path(f, moves)).collect();
+        // The vault shown, renamed, is shown where it went.
+        if let Some(v) = self.browse.vault.clone() {
+            let to = vault::moved_path(&v, moves);
+            if to != v {
+                self.browse.vault = Some(to.clone());
+                self.browse.tree = None;
+                let mut ui = UiState::load();
+                ui.menu_vault = Some(to);
+                ui.save_later();
+            }
+        }
         if any {
             self.remember();
             self.rewatch(cx);
@@ -1095,6 +1121,12 @@ impl MenuNote {
     /// the one shown last, else the main window's; read again, and the
     /// note's folders open.
     fn refresh_tree(&mut self, cx: &mut Context<Self>) {
+        // A vault deleted or made in Finder meanwhile is in the lists now,
+        // and the one shown, gone, is let go.
+        crate::shell::library::forget_vaults();
+        if let Some(root) = self.browse.vault.clone().filter(|v| !v.is_dir()) {
+            self.vault_going(&root, false, cx);
+        }
         let vaults = known_vaults();
         let held = self.path().and_then(|p| vaults.iter().filter(|v| p.starts_with(v)).max_by_key(|v| v.components().count()).cloned());
         let shown = self.browse.vault.clone().filter(|v| vaults.contains(v));
@@ -1351,7 +1383,18 @@ impl MenuNote {
     }
 
     fn ask_name(&mut self, dir: PathBuf, folder: bool, cx: &mut Context<Self>) {
-        self.ask(dir, folder, false, cx);
+        self.ask(dir, folder, false, None, cx);
+    }
+
+    /// A vault's Rename, from its menu: its name written where it stands,
+    /// in the switch at the tree's foot or in its block in the list, the
+    /// tree opened for it.
+    fn rename_vault(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        let Some(dir) = root.parent().map(Path::to_path_buf) else { return };
+        if !self.tree_open {
+            self.toggle_tree(cx);
+        }
+        self.ask(dir, true, true, Some(root), cx);
     }
 
     /// New Vault…: its name asked where the vault's block stands, the
@@ -1359,10 +1402,10 @@ impl MenuNote {
     fn start_vault(&mut self, cx: &mut Context<Self>) {
         let Some(container) = crate::shell::library::container_now() else { return };
         self.menus.close(cx);
-        self.ask(container, true, true, cx);
+        self.ask(container, true, true, None, cx);
     }
 
-    fn ask(&mut self, dir: PathBuf, folder: bool, vault: bool, cx: &mut Context<Self>) {
+    fn ask(&mut self, dir: PathBuf, folder: bool, vault: bool, renaming: Option<PathBuf>, cx: &mut Context<Self>) {
         if let Some(root) = self.browse.vault.clone().filter(|_| !vault) {
             let mut up = Some(dir.as_path());
             while let Some(d) = up.filter(|d| d.starts_with(&root) && *d != root.as_path()) {
@@ -1370,7 +1413,7 @@ impl MenuNote {
                 up = d.parent();
             }
         }
-        let name = if vault { vault::free_stem(&dir, t("Notes"), true) } else if folder { vault::free_stem(&dir, t("New folder"), true) } else { vault::free_stem(&dir, t("Untitled"), false) };
+        let name = if let Some(old) = &renaming { vault_name(old) } else if vault { vault::free_stem(&dir, t("Notes"), true) } else if folder { vault::free_stem(&dir, t("New folder"), true) } else { vault::free_stem(&dir, t("Untitled"), false) };
         self.with_window(move |this, window, cx| {
             let input = cx.new(|cx| InputState::new(window, cx));
             input.update(cx, |i, cx| {
@@ -1393,7 +1436,7 @@ impl MenuNote {
                 }
                 _ => {}
             });
-            this.browse.naming = Some(Naming { dir, folder, vault, input, why: None, _sub: sub });
+            this.browse.naming = Some(Naming { dir, folder, vault, renaming, input, why: None, _sub: sub });
             this.focus_in(window, cx);
             cx.notify();
         }, cx);
@@ -1405,6 +1448,9 @@ impl MenuNote {
         let Some(n) = self.browse.naming.as_mut() else { return };
         let name = n.input.read(cx).value().to_string();
         let folder = n.folder;
+        if let Some(old) = n.renaming.clone() {
+            return self.finish_vault_name(old, name, cx);
+        }
         if n.vault {
             crate::shell::library::forget_vaults();
             match vault::new_vault(&n.dir, &name) {
@@ -1450,6 +1496,109 @@ impl MenuNote {
         }
     }
 
+    /// A vault's new name given. The vault the main window shows is
+    /// renamed there, which re-watches it and tells this note; another is
+    /// renamed here, and what remembers it follows
+    /// (`library::vault_renamed`). A name refused keeps the field, saying
+    /// why.
+    fn finish_vault_name(&mut self, old: PathBuf, name: String, cx: &mut Context<Self>) {
+        if main_shell(cx).is_some_and(|s| s.read(cx).vault_root() == Some(old.as_path())) {
+            self.browse.naming = None;
+            main_window(move |s, window, cx| s.rename_vault(&name, window, cx), cx);
+            self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
+            return;
+        }
+        match vault::rename(&old, &name) {
+            Ok(new) => {
+                self.browse.naming = None;
+                if new != old {
+                    crate::shell::library::vault_renamed(&old, &new, cx);
+                }
+                self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
+            }
+            Err(e) => {
+                if let Some(n) = self.browse.naming.as_mut() {
+                    n.why = Some(crate::shell::name_refused(&old, &name, &e).into());
+                }
+            }
+        }
+        cx.notify();
+    }
+
+    /// A vault's menu (`library::vault_menu`), the main window's, at the
+    /// pointer: from the band, the switch, a block or a tile.
+    fn show_vault_menu(&mut self, root: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.pressed = Some(root);
+        self.menus.show("vault", at, crate::shell::library::vault_menu());
+        cx.notify();
+    }
+
+    /// Delete answered: the vault's tabs here written and closed, the main
+    /// window's let go of it, then the vault to the system's trash whole
+    /// (`library::trash_vault`), and where it went said over the note.
+    fn delete_vault(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.delete_ask.take() else { return };
+        self.vault_going(&root, true, cx);
+        let main = main_shell(cx).filter(|s| s.read(cx).vault_root() == Some(root.as_path()));
+        let handle = cx.try_global::<crate::MainShell>().map(|m| m.1);
+        cx.spawn(async move |this, cx| {
+            // Outside any update, so the main window can be asked.
+            if let (Some(shell), Some(handle)) = (main, handle) {
+                let _ = cx.update_window(handle, |_, window, cx| shell.update(cx, |s, cx| s.let_vault_go(window, cx)));
+            }
+            let gone = crate::shell::library::trash_vault(&root);
+            // The main window's lists, read again at its next frame.
+            let _ = cx.update(|cx| {
+                if let Some(shell) = main_shell(cx) {
+                    shell.update(cx, |_, cx| cx.notify());
+                }
+            });
+            let _ = this.update(cx, |n, cx| {
+                let name = vault_name(&root);
+                match gone {
+                    Ok(()) => n.say(tf("{name} is in the Trash.", &[("name", &name)]), cx),
+                    Err(why) => n.say(tf("It was not moved to the trash: {why}", &[("why", &why)]), cx),
+                }
+            });
+        })
+        .detach();
+        self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
+        cx.notify();
+    }
+
+    /// A vault on its way out, deleted here or in the main window
+    /// (`write`: its notes written first), or found gone from the disk
+    /// (nothing written, since a write has nowhere to go): its tabs close,
+    /// it is forgotten, and the tree shows the vaults' list while it was
+    /// the one shown.
+    fn vault_going(&mut self, root: &Path, write: bool, cx: &mut Context<Self>) {
+        for i in (0..self.tabs.len()).rev() {
+            if self.tabs[i].path.starts_with(root) {
+                if !write {
+                    self.tabs[i].dirty = false;
+                    self.tabs[i].save_due = None;
+                }
+                self.close_tab(i, cx);
+            }
+        }
+        self.closed.retain(|p| !p.starts_with(root));
+        self.gone.retain(|(p, _, _)| !p.starts_with(root));
+        if self.left.as_deref().is_some_and(|p| p.starts_with(root)) {
+            self.left = None;
+        }
+        if self.browse.naming.as_ref().is_some_and(|n| n.renaming.as_deref() == Some(root)) {
+            self.browse.naming = None;
+        }
+        crate::shell::library::forget_vaults();
+        if self.browse.vault.as_deref() == Some(root) {
+            self.set_vault(None, cx);
+            let mut ui = UiState::load();
+            ui.menu_vault = None;
+            ui.save_later();
+        }
+        cx.notify();
+    }
+
     fn cancel_naming(&mut self, cx: &mut Context<Self>) {
         if self.browse.naming.take().is_some() {
             self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
@@ -1487,6 +1636,12 @@ impl MenuNote {
     /// A folder's icon and color, chosen on a sheet over the card.
     fn open_folder_look(&mut self, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.browse.vault.clone() else { return };
+        self.open_look(root, folder, window, cx);
+    }
+
+    /// The sheet for a folder of `root`, or for the vault itself when the
+    /// two are one: its mark's icon and color.
+    fn open_look(&mut self, root: PathBuf, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         // The window is the card and the room for its shadow under it,
         // which the sheet is not to count as its own.
         let picker = cx.new(|cx| crate::folder_look::Picker::new(root, folder, 14., ARROW_H + SHADE, window, cx));
@@ -1569,6 +1724,22 @@ impl MenuNote {
                     "new-note" => self.start_naming(folder, cx),
                     "new-folder" => self.start_folder(folder, cx),
                     "folder-look" => self.open_folder_look(folder, window, cx),
+                    _ => {}
+                }
+            }
+            return;
+        }
+        if what == "vault" {
+            if let Some(root) = self.pressed.take() {
+                match id.as_ref() {
+                    "rename" => self.rename_vault(root, cx),
+                    "look" => self.open_look(root.clone(), root, window, cx),
+                    "copy-path" => cx.write_to_clipboard(ClipboardItem::new_string(root.to_string_lossy().to_string())),
+                    "reveal" => crate::sys::reveal(&root),
+                    "delete" => {
+                        self.delete_ask = Some(root);
+                        cx.notify();
+                    }
                     _ => {}
                 }
             }
@@ -1766,7 +1937,7 @@ impl MenuNote {
         let theme = cx.theme().clone();
         let root = self.browse.vault.clone()?;
         if self.browse.naming.as_ref().is_some_and(|n| n.vault) {
-            return Some(self.vault_naming(ground, &theme).mx(px(INSET)).mt(px(4.)).mb(px(6.)).into_any_element());
+            return Some(self.vault_naming(ground, &theme, cx).mx(px(INSET)).mt(px(4.)).mb(px(6.)).into_any_element());
         }
         let name = vault_name(&root);
         let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
@@ -1776,6 +1947,13 @@ impl MenuNote {
                 .mx(px(INSET))
                 .mt(px(4.))
                 .mb(px(6.))
+                .on_mouse_down(MouseButton::Right, cx.listener({
+                    let root = root.clone();
+                    move |this, ev: &MouseDownEvent, window, cx| {
+                        swallow_click(window, cx);
+                        this.show_vault_menu(root.clone(), ev.position, cx);
+                    }
+                }))
                 .on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
                     if this.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
@@ -1803,7 +1981,14 @@ impl MenuNote {
         let mut tiles: Vec<AnyElement> = Vec::new();
         for (i, v) in vaults.into_iter().enumerate() {
             tiles.push(
-                vault_tile(ElementId::NamedInteger("menu-page-vault".into(), i as u64), &v, &theme, cx)
+                vault_tile(ElementId::NamedInteger("menu-page-vault".into(), i as u64), &v, None, &theme, cx)
+                    .on_mouse_down(MouseButton::Right, cx.listener({
+                        let v = v.clone();
+                        move |this, ev: &MouseDownEvent, window, cx| {
+                            swallow_click(window, cx);
+                            this.show_vault_menu(v.clone(), ev.position, cx);
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         this.set_vault(Some(v.clone()), cx);
@@ -1848,17 +2033,22 @@ impl MenuNote {
             .into_any_element()
     }
 
-    /// A new vault's name being given, in the shape of the block it will
-    /// be in the list (`library::vault_block` at `BlockSize::MENU`), as
-    /// tall as the switch whose place it takes at the tree's foot: an empty mark's
-    /// tile and the field, its edge the accent, or the danger's while a
-    /// name is refused.
-    fn vault_naming(&self, ground: Hsla, theme: &gpui_component::Theme) -> Div {
+    /// A vault's name being given, a new one's or one renamed, in the
+    /// shape of the block it is in the list (`library::vault_block` at
+    /// `BlockSize::MENU`), as tall as the switch whose place it takes at
+    /// the tree's foot: the vault's mark, or an empty tile for a new one,
+    /// and the field, its edge the accent, or the danger's while a name
+    /// is refused.
+    fn vault_naming(&self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut App) -> Div {
         use crate::shell::library::BlockSize;
         let size = BlockSize::MENU;
         let Some(n) = &self.browse.naming else { return div() };
         let rim = if n.why.is_some() { theme.danger } else { theme.primary };
-        let tile = div().size(px(size.mark)).rounded(px(size.mark * 0.3)).bg(theme.muted_foreground.opacity(0.18));
+        // A vault renamed keeps its mark; a new one has an empty tile.
+        let tile = match &n.renaming {
+            Some(root) => crate::shell::library::vault_badge(root, &vault_name(root), size.mark, theme, cx),
+            None => div().size(px(size.mark)).rounded(px(size.mark * 0.3)).bg(theme.muted_foreground.opacity(0.18)),
+        };
         h_flex()
             .flex_shrink_0()
             .h(px(size.h))
@@ -1893,21 +2083,35 @@ impl MenuNote {
             .mx(px(6.))
             .mt(px(4.))
             .h(px(32.))
-            .pl(px(8.))
+            .pl(px(COL_AT - INSET))
+            .pr(px(COL_AT - INSET))
             .gap(px(6.))
             .items_center()
             .text_size(px(13.))
-            .child(div().w(px(12.)).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/books.svg").with_size(px(15.)).text_color(theme.muted_foreground)))
+            .child(div().w(px(crate::shell::library::SIDE_COL)).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/books.svg").with_size(px(15.)).text_color(theme.muted_foreground)))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(t("Vaults")))
             .child(tool);
         let mut rows: Vec<AnyElement> = Vec::new();
-        if self.browse.naming.as_ref().is_some_and(|n| n.vault) {
-            rows.push(self.vault_naming(ground, &theme).into_any_element());
+        // A new vault's name atop the list; a vault renamed, in its block.
+        let renaming = self.browse.naming.as_ref().and_then(|n| n.renaming.clone());
+        if self.browse.naming.as_ref().is_some_and(|n| n.vault && n.renaming.is_none()) {
+            rows.push(self.vault_naming(ground, &theme, cx).into_any_element());
         }
         for (i, v) in known_vaults().into_iter().enumerate() {
+            if renaming.as_ref() == Some(&v) {
+                rows.push(self.vault_naming(ground, &theme, cx).into_any_element());
+                continue;
+            }
             let name = vault_name(&v);
             rows.push(
                 vault_block(ElementId::NamedInteger("menu-note-vaults".into(), i as u64), &v, &name, BlockSize::MENU, ground, false, &theme, cx)
+                    .on_mouse_down(MouseButton::Right, cx.listener({
+                        let v = v.clone();
+                        move |this, ev: &MouseDownEvent, window, cx| {
+                            swallow_click(window, cx);
+                            this.show_vault_menu(v.clone(), ev.position, cx);
+                        }
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         this.set_vault(Some(v.clone()), cx);
@@ -1959,39 +2163,112 @@ impl MenuNote {
         )
     }
 
-    /// The vault at the top of its tree, the sidebar's own row
-    /// (`library::vault_root_row`), with the Notes tools
-    /// (`library::notes_tools`) at its right.
+    /// The vault at the top of its tree, the sidebar's own band
+    /// (`library::vault_root_row`), Collapse All Folders alone at its
+    /// right as there (`library::collapse_tool`); while the pointer is on
+    /// it, New Note and New Folder at the vault's top in the two end
+    /// columns before it, as a folder's row shows its own, with plates of
+    /// their own since the band does not light (`library::band_tool`). A
+    /// right click gives the vault's menu.
     fn render_tree_head(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::shell::library::{band_line, notes_tools, vault_root_row};
+        use crate::shell::library::{band_line, band_tool, collapse_tool, vault_root_row, SIDE_GAP};
         let theme = cx.theme().clone();
         let Some(root) = self.browse.vault.clone() else { return div().h(px(8.)).into_any_element() };
         let name = vault_name(&root);
-        let [collapse, note, folder] = notes_tools("menu-note", &theme);
-        let tools = h_flex()
-            .flex_shrink_0()
-            .gap(px(2.))
-            .child(collapse.on_click(cx.listener(|this, _, window, cx| {
+        let any_open = self.browse.tree.as_ref().is_some_and(|tree| self.browse.open.iter().any(|p| *p != root && tree.holds(p)));
+        let collapse = collapse_tool("menu-note-collapse", any_open, &theme).when(any_open, |d| {
+            d.on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.collapse_all(cx);
-            })))
-            .child(note.on_click(cx.listener({
-                let root = root.clone();
-                move |this, _, window, cx| {
+            }))
+        });
+        let tools = h_flex()
+            .flex_shrink_0()
+            .gap(px(SIDE_GAP))
+            .when(self.browse.hover_band, |d| {
+                let (note_in, folder_in) = (root.clone(), root.clone());
+                d.child(band_tool("menu-note-new-note", "icons/file-plus.svg", t("New Note").into(), true, &theme).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
-                    this.start_naming(root.clone(), cx);
-                }
-            })))
-            .child(folder.on_click(cx.listener({
-                let root = root.clone();
-                move |this, _, window, cx| {
+                    this.start_naming(note_in.clone(), cx);
+                })))
+                .child(band_tool("menu-note-new-folder", "icons/folder-plus.svg", t("New Folder").into(), true, &theme).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
-                    this.start_folder(root.clone(), cx);
-                }
-            })));
+                    this.start_folder(folder_in.clone(), cx);
+                })))
+            })
+            .child(collapse);
         let line = band_line(&root, &theme, cx);
-        let band = vault_root_row("menu-note-vault-root", &root, &name, None, &theme, cx).pl(px(11.)).pr(px(6.)).child(tools);
+        // The mark in the sidebar's first column, the tool in its last
+        // (`COL_AT`).
+        let band = vault_root_row("menu-note-vault-root", &root, &name, None, &theme, cx)
+            .pl(px(COL_AT))
+            .pr(px(COL_AT))
+            .on_mouse_down(MouseButton::Right, cx.listener({
+                let root = root.clone();
+                move |this, ev: &MouseDownEvent, window, cx| {
+                    swallow_click(window, cx);
+                    this.show_vault_menu(root.clone(), ev.position, cx);
+                }
+            }))
+            // A hover style cannot add the tools, being applied as the band
+            // is painted, after its layout.
+            .on_hover(cx.listener(|this, on: &bool, _, cx| {
+                this.browse.hover_band = *on;
+                cx.notify();
+            }))
+            .child(tools);
         v_flex().flex_shrink_0().child(band).child(line).into_any_element()
+    }
+
+    /// A vault's Delete asked: a card over the note, as the main window's
+    /// sheet, with its name, where it goes, Cancel and Delete in the
+    /// danger's ink. Esc, a press beside the card or Cancel keeps it.
+    fn render_delete_ask(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let root = self.delete_ask.as_ref()?;
+        let theme = cx.theme().clone();
+        let name = vault_name(root);
+        let card = v_flex()
+            .id("menu-note-delete-card")
+            .occlude()
+            .on_click(|_, window, cx| swallow_click(window, cx))
+            .w(px(300.))
+            .max_w(relative(0.9))
+            .p(px(16.))
+            .gap(px(10.))
+            .rounded(px(16.))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow(crate::widgets::float_shadow(&theme))
+            .child(div().text_size(px(13.)).font_weight(FontWeight::SEMIBOLD).child(tf("Delete “{name}”?", &[("name", &name)])))
+            .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(t("The vault and every note in it go to the Trash.")))
+            .child(
+                h_flex()
+                    .gap(px(8.))
+                    .justify_end()
+                    .child(crate::widgets::small_pill("menu-note-delete-cancel", "icons/close.svg", t("Cancel"), crate::widgets::Press::Quiet, false, &theme).on_click(cx.listener(|this, _, _, cx| {
+                        this.delete_ask = None;
+                        cx.notify();
+                    })))
+                    .child(crate::widgets::small_pill("menu-note-delete-ok", "icons/trash.svg", t("Delete"), crate::widgets::Press::Danger, false, &theme).on_click(cx.listener(|this, _, _, cx| this.delete_vault(cx)))),
+            );
+        Some(
+            crate::widgets::fade_in(
+                "menu-note-delete",
+                crate::widgets::press_off(div().id("menu-note-delete-scrim"), cx.listener(|this, _, _, cx| {
+                    this.delete_ask = None;
+                    cx.notify();
+                }))
+                .absolute()
+                .inset_0()
+                .bg(theme.overlay)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(card),
+            )
+            .into_any_element(),
+        )
     }
 
     /// The tree: the vault's folders and notes, as the main window's
@@ -2027,7 +2304,26 @@ impl MenuNote {
             .flex_1()
             .min_h_0()
             .relative()
-            .child(div().id("menu-note-tree").size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().px(px(INSET)).pt(px(4.)).pb(px(10.)).children(rows)))
+            .child(
+                div()
+                    .id("menu-note-tree")
+                    .size_full()
+                    .overflow_y_scroll()
+                    .track_scroll(&scroll)
+                    // The tree's empty room: a new note or folder at the
+                    // vault's top, as the sidebar's room offers.
+                    .on_mouse_down(MouseButton::Right, cx.listener({
+                        let root = root.clone();
+                        move |this, ev: &MouseDownEvent, window, cx| {
+                            swallow_click(window, cx);
+                            this.pressed = Some(root.clone());
+                            let items = vec![Entry::choice("new-note", "icons/file-plus.svg", t("New Note")), Entry::choice("new-folder", "icons/folder-plus.svg", t("New Folder"))];
+                            this.menus.show("folder", ev.position, items);
+                            cx.notify();
+                        }
+                    }))
+                    .child(v_flex().px(px(INSET)).pt(px(4.)).pb(px(10.)).children(rows)),
+            )
             .child(crate::shell::edge_fade(&scroll, ground, true, px(0.)))
             // Its foot is over the vault's block, not at the card's corner.
             .child(crate::shell::edge_fade(&scroll, ground, false, px(0.)))
@@ -2101,7 +2397,7 @@ impl MenuNote {
         // pointer: the room the row leaves it (the list's padding, the
         // row's, the chevron, a folder's icon and plus, and their gaps)
         // against its words' width.
-        let room = TREE_W - (2. * 6. + 8. + 14. * depth as f32 + 12. + 6. + 4.) - if e.dir { 16. + 6. } else { 0. };
+        let room = TREE_W - (2. * COL_AT + ROW_STEP * depth as f32 + crate::shell::library::SIDE_COL + 6.) - if e.dir { 16. + 6. } else { 0. };
         let run = TextRun { len: e.name.len(), font: font(theme.font_family.clone()), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
         let wide = f32::from(window.text_system().shape_line(SharedString::from(e.name.clone()), px(13.), &[run], None).width());
         let whole: Option<SharedString> = (wide > room + 0.5).then(|| e.name.clone().into());
@@ -2110,14 +2406,14 @@ impl MenuNote {
         let plate = h_flex()
             .id(ElementId::Name(format!("menu-plate-{}", e.path.display()).into()))
             .size_full()
-            .pl(px(8. + 14. * depth as f32))
-            .pr(px(4.))
+            .pl(px(COL_AT - INSET + ROW_STEP * depth as f32))
+            .pr(px(COL_AT - INSET))
             .gap(px(6.))
             .items_center()
             .rounded(px(7.))
             .when(lit, |d| d.bg(theme.foreground.opacity(0.13)))
             .when(!lit, |d| d.group_hover("menu-row", move |s| s.bg(hover_bg)))
-            .child(div().w(px(12.)).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(12.)).text_color(theme.muted_foreground))))
+            .child(div().w(px(crate::shell::library::SIDE_COL)).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(12.)).text_color(theme.muted_foreground))))
             .children(icon)
             .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
             // A folder's New Note and New Folder while the pointer is on
@@ -2128,8 +2424,9 @@ impl MenuNote {
                 d.child(
                     h_flex()
                         .flex_shrink_0()
-                        .mr(px(-4.))
-                        .gap(px(2.))
+                        // The plates' edge at the last column.
+                        .mr(px(0.))
+                        .gap(px(crate::shell::library::SIDE_GAP))
                         .child(crate::shell::library::row_tool(ElementId::Name(format!("menu-row-note-{}", e.path.display()).into()), "icons/file-plus.svg", t("New Note").into(), theme).on_click(cx.listener(move |this, _, window, cx| {
                             swallow_click(window, cx);
                             cx.stop_propagation();
@@ -2178,6 +2475,8 @@ impl MenuNote {
                     }
                 }
             }))
+            // A note's right click opens nothing here, and not the room's.
+            .when(!dir, |d| d.on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation()))
             // A folder's menu: a new note in it, and its icon and color.
             .when(dir, |d| {
                 d.on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
@@ -2205,11 +2504,11 @@ impl MenuNote {
             .child(
                 h_flex()
                     .size_full()
-                    .pl(px(8. + 14. * depth as f32))
-                    .pr(px(8.))
+                    .pl(px(COL_AT - INSET + ROW_STEP * depth as f32))
+                    .pr(px(COL_AT - INSET))
                     .gap(px(6.))
                     .items_center()
-                    .child(div().w(px(12.)).flex_shrink_0())
+                    .child(div().w(px(crate::shell::library::SIDE_COL)).flex_shrink_0())
                     .when(n.folder, |d| d.child(Icon::default().path("icons/folder.svg").with_size(px(15.)).flex_shrink_0().text_color(theme.muted_foreground)))
                     // The main window's field (`Shell::place_field`): an
                     // outline, the words where the name will stand; the
@@ -2467,6 +2766,8 @@ impl Render for MenuNote {
             .on_action(cx.listener(|this, _: &crate::shell::Escape, _, cx| {
                 if this.menus.open.is_some() {
                     this.menus.close(cx);
+                } else if this.delete_ask.take().is_some() {
+                    cx.notify();
                 } else if this.browse.naming.is_some() {
                     this.cancel_naming(cx);
                 } else {
@@ -2475,7 +2776,8 @@ impl Render for MenuNote {
             }))
             .child(head)
             .child(body)
-            .children(self.folder_look.as_ref().map(|(p, _)| p.clone()));
+            .children(self.folder_look.as_ref().map(|(p, _)| p.clone()))
+            .children(self.render_delete_ask(cx));
         // The arrow, as a popover's: the ground filled over the card's
         // edge where the two meet, then its sides drawn in the edge's color,
         // running on into the card's own.
@@ -2690,6 +2992,19 @@ pub(crate) fn files_changed(cx: &mut App) {
     });
 }
 
+/// A vault on its way out of the main window, deleted there (`write`) or
+/// found gone from the disk: the menu bar note lets it go too
+/// (`MenuNote::vault_going`). Asked from inside the main window's update,
+/// as `let_go` is: this note does not read the main window meanwhile.
+pub(crate) fn vault_going(root: &Path, write: bool, cx: &mut App) {
+    let Some(note) = cx.try_global::<MenuBarNote>().map(|g| g.0.clone()) else { return };
+    note.update(cx, |n, cx| {
+        n.main_busy = true;
+        n.vault_going(root, write, cx);
+        n.main_busy = false;
+    });
+}
+
 pub(crate) fn holds(path: &Path, cx: &App) -> bool {
     cx.try_global::<MenuBarNote>().is_some_and(|n| n.1.borrow().iter().any(|p| p == path))
 }
@@ -2793,14 +3108,16 @@ pub(crate) fn probe(step: &str, cx: &mut App) {
             }
         }
         // A left press and release in the note's window, in its points,
-        // and how many clicks it counts as: two for a double click.
-        r if r.starts_with(":press=") => {
-            let n: Vec<f32> = r[":press=".len()..].split(',').filter_map(|v| v.parse().ok()).collect();
+        // and how many clicks it counts as: two for a double click;
+        // `:rpress=` the right button's.
+        r if r.starts_with(":press=") || r.starts_with(":rpress=") => {
+            let right = r.starts_with(":rpress=");
+            let n: Vec<f32> = r[r.find('=').map_or(0, |i| i + 1)..].split(',').filter_map(|v| v.parse().ok()).collect();
             let Some(handle) = note.read(cx).window else { return };
             if let [x, y, ref rest @ ..] = n[..] {
                 let clicks = rest.first().map_or(1, |c| *c as usize);
                 let _ = cx.update_window(handle.into(), |_, window, cx| {
-                    let (button, modifiers, position) = (MouseButton::Left, Modifiers::default(), point(px(x), px(y)));
+                    let (button, modifiers, position) = (if right { MouseButton::Right } else { MouseButton::Left }, Modifiers::default(), point(px(x), px(y)));
                     window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
                     window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button, position, modifiers, click_count: clicks, first_mouse: false }), cx);
                     window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button, position, modifiers, click_count: clicks }), cx);

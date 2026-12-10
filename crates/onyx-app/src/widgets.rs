@@ -38,7 +38,6 @@ pub enum Press {
     /// The one thing a page waits on: filled with the accent.
     Primary,
     /// What cannot be taken back: the danger's ink and outline.
-    #[allow(dead_code)] // a deletion goes to the trash; nothing in Onyx cannot be taken back yet
     Danger,
 }
 

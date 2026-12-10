@@ -302,42 +302,46 @@ impl Shell {
 
     /// The vault's card, and under it the vault's switch, which lists the
     /// vaults (`render_vault_block`). The card's head is the vault's band
-    /// (`render_vault_root`), and under it a pair of pills, Notes and
-    /// Assets, each half the card less the room at its ends: the one open
-    /// stands on a plate, which slides to the other at a press, and the
-    /// card's content fades in under it. A compact window has no band, and
-    /// the pills on a track of their own over the card.
+    /// (`render_vault_root`), and under it a row: Notes and Assets as
+    /// words with their icons, a line in the accent under the one open
+    /// that slides to the other at a press, and at the row's right New
+    /// Note and New Folder at the vault's top (`band_tool`), in the
+    /// columns a folder's own stand in under the pointer. Those two are
+    /// the notes': over Assets they stand pale and take nothing, as
+    /// Collapse All Folders does with no folder open. Each tab is as wide
+    /// as its words in their open weight (`side_tab_w`), so a press moves
+    /// nothing. The card's content fades in under the row. A compact
+    /// window has no band: the tabs are on a track of their own over the
+    /// card, its tools at the drawer's foot.
+    ///
+    /// Each motion is placed by the time since the press (`side_moved`)
+    /// on a box with no id (`docs/design.md`, A motion keeps no id).
     pub(crate) fn render_side_stack(&self, content: Div, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let moved = self.side_moved.filter(|(_, at)| at.elapsed() < FOLD_ANIM);
-        let serial = self.side_view.key();
-        let fading = moved.is_some();
-        let fade_in = move |d: Div, id: String| d.with_animation(ElementId::Name(id.into()), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| if fading { d.opacity(0.35 + 0.65 * t) } else { d });
-        let track_bg = if theme.mode.is_dark() { theme.foreground.opacity(0.035) } else { theme.foreground.opacity(0.05) };
-        let plate_bg = theme.foreground.opacity(0.1);
-        // The plate: under the tab open, or on its way there from the other.
-        let at = |v: SideView| if v == SideView::Notes { 0. } else { 0.5 };
-        let to = at(self.side_view);
-        let plate = div().absolute().top_0().bottom_0().w(relative(0.5)).rounded_full().bg(plate_bg);
-        let plate: AnyElement = match moved {
-            Some((from, _)) => {
-                let from = at(from);
-                plate.with_animation(ElementId::Name(format!("side-plate-{serial}").into()), Animation::new(FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.left(relative(from + (to - from) * t))).into_any_element()
-            }
-            None => plate.left(relative(to)).into_any_element(),
+        // How far the change has come, eased, while it runs.
+        let run = moved.map(|(_, at)| ease_out_quint()(at.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()));
+        let notes = self.side_view == SideView::Notes;
+        // Where a view's value stands now: at the open one's, or on its
+        // way there from the other's.
+        let now = |of: &dyn Fn(SideView) -> f32| match (moved, run) {
+            (Some((from, _)), Some(k)) => of(from) + (of(self.side_view) - of(from)) * k,
+            _ => of(self.side_view),
         };
-        let tab = |view: SideView| {
+        let tab = |view: SideView, w: Option<f32>| {
             let (name, icon) = if view == SideView::Notes { (t("Notes"), "icons/file-text.svg") } else { (t("Assets"), "icons/image.svg") };
             let open = view == self.side_view;
             let ink = if open { theme.foreground } else { theme.muted_foreground };
             let hover = theme.foreground;
             h_flex()
                 .id(ElementId::Name(format!("side-tab-{}", view.key()).into()))
-                .flex_1()
-                .min_w_0()
+                .map(|d| match w {
+                    Some(w) => d.w(px(w)).flex_shrink_0(),
+                    None => d.flex_1().min_w_0(),
+                })
                 .h_full()
-                .justify_center()
+                .when(w.is_none(), |d| d.justify_center())
                 .items_center()
-                .gap(px(hand(5.)))
+                .gap(px(if w.is_some() { SIDE_GAP } else { hand(5.) }))
                 .text_size(px(hand(12.)))
                 .font_weight(if open { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
                 .text_color(ink)
@@ -347,27 +351,85 @@ impl Shell {
                     swallow_click(window, cx);
                     this.set_side_view(view, window, cx);
                 }))
-                .child(Icon::default().path(icon).with_size(px(hand(13.))))
+                // On a Mac the icon is centered in the sidebar's column.
+                .child(match w {
+                    Some(_) => div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(Icon::default().path(icon).with_size(px(13.))).into_any_element(),
+                    None => Icon::default().path(icon).with_size(px(hand(13.))).into_any_element(),
+                })
                 .child(div().min_w_0().truncate().child(name))
         };
-        let tabs = div().relative().h(px(hand(24.))).child(plate).child(h_flex().size_full().child(tab(SideView::Notes)).child(tab(SideView::Assets)));
-        let content = fade_in(content.flex_1().min_h_0(), format!("side-card-{serial}"));
+        // The content fades up from a little under itself as it comes.
+        let content = content.flex_1().min_h_0().when_some(run, |d, k| d.opacity(0.35 + 0.65 * k));
         let compact = self.is_compact();
-        let card = v_flex().mx(px(8.)).mt(px(if compact { 0. } else { 8. })).mb(px(8.)).flex_1().min_h_0().rounded(px(10.)).border_1().border_color(theme.foreground.opacity(0.1)).bg(ground).overflow_hidden();
-        let block = self.render_vault_block(ground, theme, cx);
+        let card = v_flex().mx(px(8.)).mt(px(if compact { 0. } else { 8. })).mb(px(8.)).flex_1().min_h_0().rounded(px(10.)).border_1().border_color(theme.foreground.opacity(0.1)).bg(ground).overflow_hidden().when(run.is_some(), |d| d.child(crate::widgets::next_frame()));
         // In a compact window, held in a hand, the drawer reads from its
         // top as what is shown: the vault's block, which names the vault
-        // and lists the others, the two tabs on a track of their own, and
-        // the card, the tree alone; the tools are under it, by the thumb.
+        // and lists the others, the two tabs on a track of their own with
+        // a plate under the one open, and the card, the tree alone; the
+        // tools are under it, by the thumb.
         if compact {
-            let band = div().flex_shrink_0().mx(px(8.)).mb(px(8.)).p(px(4.)).rounded_full().bg(track_bg).border_1().border_color(theme.foreground.opacity(0.1)).child(tabs);
+            let track_bg = if theme.mode.is_dark() { theme.foreground.opacity(0.035) } else { theme.foreground.opacity(0.05) };
+            let left = now(&|v| if v == SideView::Notes { 0. } else { 0.5 });
+            let plate = div().absolute().top_0().bottom_0().left(relative(left)).w(relative(0.5)).rounded_full().bg(theme.foreground.opacity(0.1));
+            let pills = div().relative().h(px(hand(24.))).child(plate).child(h_flex().size_full().child(tab(SideView::Notes, None)).child(tab(SideView::Assets, None)));
+            let band = div().flex_shrink_0().mx(px(8.)).mb(px(8.)).p(px(4.)).rounded_full().bg(track_bg).border_1().border_color(theme.foreground.opacity(0.1)).child(pills);
+            let block = self.render_vault_block(ground, theme, cx);
             return v_flex().flex_1().min_h_0().children(block).child(band).child(card.child(content)).child(self.render_side_tools(theme, cx)).into_any_element();
         }
-        // The vault's band at the card's head, then the two pills across
-        // the card under it, with room at either end.
+        // The tabs: each its icon in the sidebar's column and its word
+        // after it, as a row has them; the line under the open one from
+        // its icon's edge to its word's end.
+        const GAP: f32 = 14.;
+        let (wn, wa) = self.side_tab_w.get();
+        let (tn, ta) = (SIDE_STEP + wn.ceil(), SIDE_STEP + wa.ceil());
+        let blank = (SIDE_COL - 13.) / 2.;
+        let line_x = now(&|v| if v == SideView::Notes { blank } else { tn + GAP + blank });
+        let line_w = now(&|v| if v == SideView::Notes { tn - blank } else { ta - blank });
+        let tabs = h_flex()
+            .relative()
+            .flex_shrink_0()
+            .h_full()
+            .gap(px(GAP))
+            .child(tab(SideView::Notes, Some(tn)))
+            .child(tab(SideView::Assets, Some(ta)))
+            .child(div().absolute().bottom_0().left(px(line_x)).w(px(line_w)).h(px(2.)).rounded(px(1.)).bg(theme.primary));
+        // New Note and New Folder at the vault's top, the notes' own.
+        let root = self.vault_root().map(Path::to_path_buf);
+        let note = band_tool("side-new-note", "icons/file-plus.svg", t("New Note").into(), notes, theme);
+        let folder = band_tool("side-new-folder", "icons/folder-plus.svg", t("New Folder").into(), notes, theme);
+        let (note, folder) = match root.filter(|_| notes) {
+            Some(root) => {
+                let r = root.clone();
+                (
+                    note.on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.new_note_in(r.clone(), window, cx);
+                    })),
+                    folder.on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.new_folder_in(root.clone(), window, cx);
+                    })),
+                )
+            }
+            None => (note, folder),
+        };
+        let tools = h_flex().flex_shrink_0().gap(px(if crate::glass::on() || !crate::widgets::in_hand() { SIDE_GAP } else { 2. })).child(note).child(folder);
+        // The row, its hairline the card's edge, the open tab's line on it.
+        let row = h_flex()
+            .relative()
+            .flex_shrink_0()
+            .h(px(hand(36.)))
+            // The Notes icon in the first column, the tools in the last two.
+            .pl(px(if crate::widgets::in_hand() { 10. } else { SIDE_LEAD }))
+            .pr(px(if crate::widgets::in_hand() { 12. } else { SIDE_LEAD }))
+            .items_center()
+            .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme.foreground.opacity(0.1)))
+            .child(tabs)
+            .child(div().flex_1())
+            .child(tools);
         let head = self.render_vault_root(theme, cx);
-        let pills = div().flex_shrink_0().px(px(12.)).pt(px(8.)).pb(px(2.)).child(tabs);
-        v_flex().flex_1().min_h_0().child(card.children(head).child(pills).child(content)).children(block).into_any_element()
+        let block = self.render_vault_block(ground, theme, cx);
+        v_flex().flex_1().min_h_0().child(card.children(head).child(row).child(content)).children(block).into_any_element()
     }
 
     /// The tools at the foot of a compact window's sidebar, where the
@@ -424,7 +486,7 @@ impl Shell {
                 }
             })))
             // The assets' list has no folders to fold.
-            .child(tool("side-tool-collapse", "icons/copy-minus.svg", !notes).on_click(cx.listener(move |this, _, window, cx| {
+            .child(tool("side-tool-collapse", "icons/fold.svg", !notes).on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 if notes {
                     this.collapse_all(window, cx);
@@ -475,8 +537,9 @@ impl Shell {
                 }))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     swallow_click(window, cx);
-                    this.menu_at = super::NameAt::Switch;
-                    this.show_vault_menu(ev.position, cx);
+                    if let Some(root) = this.vault_root().map(Path::to_path_buf) {
+                        this.show_vault_menu(root, super::NameAt::Switch, ev.position, cx);
+                    }
                 }))
                 .drag_over::<super::TreeDrag>(move |style, _, _, _| style.bg(wash))
                 .on_drop(cx.listener(move |this, drag: &super::TreeDrag, window, cx| {
@@ -491,63 +554,43 @@ impl Shell {
 
     /// The vault at the head of its card (`vault_root_row`), a band with
     /// its line under it (`band_line`), over the pills of Notes and
-    /// Assets, with the Notes tools at its right: Collapse All Folders, and New Note and
-    /// New Folder at the vault's top (⌘N makes beside the note showing).
-    /// A right click gives the vault's menu; a row let go on it goes to
-    /// the vault's top. A compact window has no such row: its drawer
-    /// names the vault on the block at its top.
+    /// Assets, with Collapse All Folders at its right (`collapse_tool`),
+    /// pale while no folder is open. A right click gives the vault's menu;
+    /// a row let go on it goes to the vault's top. A compact window has no
+    /// such row: its drawer names the vault on the block at its top.
     pub(crate) fn render_vault_root(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let root = self.vault_root()?.to_path_buf();
         let name = self.vault.as_ref().map(|v| v.tree.name.clone()).unwrap_or_default();
-        let [collapse, note, folder] = notes_tools("side", theme);
         let wash = theme.primary.opacity(0.22);
-        // They act on the notes: over Assets they stand pale and take
-        // nothing, no press, no hover and no tip.
-        let tools = if self.side_view == SideView::Notes {
-            h_flex()
-                .flex_shrink_0()
-                .gap(px(if crate::glass::on() { 6. } else { 2. }))
-                .child(collapse.on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.collapse_all(window, cx);
-                })))
-                .child(note.on_click(cx.listener({
-                    let root = root.clone();
-                    move |this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.new_note_in(root.clone(), window, cx);
-                    }
-                })))
-                .child(folder.on_click(cx.listener({
-                    let root = root.clone();
-                    move |this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.new_folder_in(root.clone(), window, cx);
-                    }
-                })))
-        } else {
-            h_flex().flex_shrink_0().gap(px(if crate::glass::on() { 6. } else { 2. })).children(NOTES_ICONS.iter().zip(["side-collapse", "side-new-note", "side-new-folder"]).map(|(icon, key)| still_tool(key, icon, theme)))
-        };
+        // Over Assets, whose list has no folders, there is none to fold.
+        let any_open = self.side_view == SideView::Notes && self.vault.as_ref().is_some_and(|v| v.unfolded.iter().any(|p| *p != v.root && v.tree.holds(p)));
+        let collapse = collapse_tool("side-collapse", any_open, theme).when(any_open, |d| {
+            d.on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.collapse_all(window, cx);
+            }))
+        });
         let line = band_line(&root, theme, cx);
         let field = self.naming_at(&root, super::NameAt::Band, hand(12.5), cx);
         let band = vault_root_row("side-vault-root", &root, &name, field, theme, cx)
-                // The mark over the rows' chevrons, the tools over a
-                // folder's own.
-                .pl(px(13.))
-                .pr(px(12.))
+                // The mark in the first column, the tool in the last
+                // (`SIDE_LEAD`).
+                .pl(px(if crate::widgets::in_hand() { 13. } else { SIDE_LEAD }))
+                .pr(px(if crate::widgets::in_hand() { 12. } else { SIDE_LEAD }))
                 // At the card's head: round at its corners, inside its edge.
                 .rounded_t(px(9.))
                 .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     swallow_click(window, cx);
-                    this.menu_at = super::NameAt::Band;
-                    this.show_vault_menu(ev.position, cx);
+                    if let Some(root) = this.vault_root().map(Path::to_path_buf) {
+                        this.show_vault_menu(root, super::NameAt::Band, ev.position, cx);
+                    }
                 }))
                 .drag_over::<super::TreeDrag>(move |style, _, _, _| style.bg(wash))
                 .on_drop(cx.listener(move |this, drag: &super::TreeDrag, window, cx| {
                     cx.stop_propagation();
                     this.tree_drop(drag, root.clone(), window, cx)
                 }))
-                .child(tools);
+                .child(collapse);
         Some(v_flex().flex_shrink_0().child(band).child(line).into_any_element())
     }
 
@@ -640,7 +683,7 @@ impl Shell {
                 v_flex()
                     .id("assets-list")
                     .size_full()
-                    .px(px(8.))
+                    .px(px(if crate::widgets::in_hand() { 8. } else { SIDE_INSET }))
                     .pb(px(12.))
                     .relative()
                     .top(self.scrollers.stretch_of(&self.library.scroll))
@@ -666,7 +709,8 @@ impl Shell {
             _ => false,
         };
         let mark: AnyElement = if !picture {
-            crate::file_icons::picture(&name, false, false, true, hand(16.)).size(px(hand(16.))).flex_shrink_0().into_any_element()
+            let icon = crate::file_icons::picture(&name, false, false, true, hand(16.)).size(px(hand(16.))).flex_shrink_0();
+            if crate::widgets::in_hand() { icon.into_any_element() } else { div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(icon).into_any_element() }
         } else {
             let square: AnyElement = if let Some(kept) = self.library.kept.as_ref().filter(|_| is_svg(path)) {
                 img(crate::pictures::through(kept, ImageSource::Resource(Resource::Path(path.to_path_buf().into())), THUMB_PX)).size_full().object_fit(ObjectFit::Contain).into_any_element()
@@ -686,7 +730,13 @@ impl Shell {
         let hover_bg = theme.foreground.opacity(0.07);
         let plate = h_flex()
             .size_full()
-            .px(px(if picture { 5. } else { 8. }))
+            // On a Mac a picture's square starts at the first column and
+            // a file's icon is centered in it (`render_asset_row`).
+            .px(px(match (crate::widgets::in_hand(), picture) {
+                (true, true) => 5.,
+                (true, false) => 8.,
+                (false, _) => SIDE_LEAD - SIDE_INSET,
+            }))
             .gap(px(if picture { 8. } else { 6. }))
             .items_center()
             .rounded(px(7.))
@@ -1070,6 +1120,40 @@ pub(crate) fn container_now() -> Option<PathBuf> {
     c
 }
 
+/// A vault renamed outside the main window's own (`Shell::rename_vault`):
+/// the lists read again, the vaults remembered followed, and the menu bar
+/// note told.
+pub(crate) fn vault_renamed(old: &Path, new: &Path, cx: &mut App) {
+    forget_vaults();
+    let moves = [(old.to_path_buf(), new.to_path_buf())];
+    let mut ui = crate::ui_state::UiState::load();
+    for p in ui.recent_vaults.iter_mut().chain(ui.unfolded.iter_mut()) {
+        *p = vault::moved_path(p, &moves);
+    }
+    ui.save_later();
+    crate::menubar::moved(&moves, cx);
+}
+
+/// A vault to the system's trash whole, once whatever showed it has let
+/// it go, and forgotten by what remembered it. A probe's copy says what
+/// would go (`trash …`) and leaves it, as `file_undo` does.
+pub(crate) fn trash_vault(root: &Path) -> Result<(), String> {
+    if std::env::var_os("ONYX_GO").is_some() {
+        eprintln!("trash {}", root.display());
+    } else {
+        vault::trash(root)?;
+    }
+    forget_vaults();
+    let mut ui = crate::ui_state::UiState::load();
+    ui.recent_vaults.retain(|p| !p.starts_with(root));
+    ui.unfolded.retain(|p| !p.starts_with(root));
+    if ui.menu_vault.as_deref().is_some_and(|p| p.starts_with(root)) {
+        ui.menu_vault = None;
+    }
+    ui.save_later();
+    Ok(())
+}
+
 pub(crate) fn vault_name(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string())
 }
@@ -1248,66 +1332,102 @@ pub(crate) fn vault_switch(id: impl Into<ElementId>, root: &Path, name: &str, fi
         .child(row)
 }
 
-/// The Notes tools' icons, in their order (`notes_tools`).
-const NOTES_ICONS: [&str; 3] = ["icons/copy-minus.svg", "icons/file-plus.svg", "icons/folder-plus.svg"];
+/// The sidebar's columns on a Mac, Emaki's, counted from a card's inner
+/// edge, the same in every card and row and in the menu bar note's tree:
+/// the column a row's first drawing is centered in (the vault's mark, the
+/// Notes tab's icon, a folder's chevron, a file's icon), `SIDE_LEAD` in
+/// and `SIDE_COL` wide, its words `SIDE_GAP` after it; and at the right
+/// the same column mirrored, `SIDE_LEAD` from the edge, a thing's plate
+/// in each (Collapse All Folders, New Note and New Folder, a folder's
+/// own), the one before it `SIDE_STEP` further in. The band is 36 tall,
+/// so its mark has as much air over and under it as before it. A row's
+/// plate stands `SIDE_INSET` in from the card. An iPhone's and an iPad's
+/// sidebar keeps its own, a finger's.
+pub(crate) const SIDE_LEAD: f32 = 7.;
+pub(crate) const SIDE_COL: f32 = 22.;
+pub(crate) const SIDE_GAP: f32 = 6.;
+pub(crate) const SIDE_STEP: f32 = SIDE_COL + SIDE_GAP;
+pub(crate) const SIDE_INSET: f32 = 4.;
 
-/// A row tool that cannot be pressed now: its icon pale in its place,
-/// and nothing under the pointer.
-pub(crate) fn still_tool(key: &'static str, icon: &'static str, theme: &gpui_component::Theme) -> Stateful<Div> {
-    let d = div().id(key).size(px(if crate::widgets::in_hand() { 32. } else { 22. })).flex_shrink_0().flex().items_center().justify_center().text_color(theme.muted_foreground);
+/// A vault's menu, one wherever a vault is shown, in either window: its
+/// band and its switch, a tile, a block in a list, the rail. In the order
+/// every menu here keeps: what changes its name and look, what copies it,
+/// what shows it, and Delete last, a line of its own, in the danger's ink:
+/// the vault and every note in it to the system's trash, once asked.
+pub(crate) fn vault_menu() -> Vec<Entry> {
+    vec![
+        Entry::choice("rename", "icons/pencil-simple.svg", t("Rename")),
+        Entry::choice("look", "tabler/palette.svg", t("Icon and Color…")),
+        Entry::Rule,
+        Entry::choice("copy-path", "icons/link.svg", t("Copy Path")),
+        Entry::Rule,
+        Entry::choice("reveal", "icons/folder-open.svg", t(crate::sys::REVEAL_LABEL)),
+        Entry::Rule,
+        Entry::danger("delete", "icons/trash.svg", t("Delete")),
+    ]
+}
+
+/// Collapse All Folders at the right end of the vault's band, the same
+/// in both trees: Emaki's at the end of its computer's band, its icon and
+/// its plate. While no folder is open (`on` false) it stands pale and
+/// takes no press and no hover; its tip says what it is either way. The
+/// caller gives it its press.
+pub(crate) fn collapse_tool(key: &'static str, on: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
+    band_tool(key, "icons/fold.svg", t("Collapse All Folders").into(), on, theme)
+}
+
+/// A button of an icon alone on the sidebar's head, Emaki's band button:
+/// a 22 plate that lights in the sidebar's accent under the pointer, and
+/// while it can do nothing (`on` false) pale at 0.45, taking no press and
+/// no hover, its tip there either way. The caller gives it its press.
+pub(crate) fn band_tool(key: &'static str, icon: &'static str, words: SharedString, on: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
+    let (lit, fg, muted) = (theme.sidebar_accent, theme.foreground, theme.muted_foreground);
+    let d = div()
+        .id(key)
+        .size(px(if crate::widgets::in_hand() { 32. } else { 22. }))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(6.))
+        .text_color(muted)
+        .when(on, |d| d.cursor_pointer().hover(move |s| s.bg(lit).text_color(fg)).children(crate::widgets::press_light(6.)))
+        .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     // On glass the plate stays and its icon is pale; the plate, the
     // system's, would not take an element's opacity.
     if crate::glass::on() {
-        crate::widgets::glass_button(d, key, icon, hand(14.), theme.muted_foreground.opacity(0.35), None, theme.mode.is_dark())
-    } else {
-        d.opacity(0.35).child(Icon::default().path(icon).with_size(px(hand(14.))))
+        return crate::widgets::glass_button(d, key, icon, hand(14.), if on { muted } else { muted.opacity(0.45) }, None, theme.mode.is_dark());
     }
-}
-
-/// The Notes tab's own tools, the same in both trees: Collapse All
-/// Folders, New Note and New Folder, each a `row_tool`, for the caller to
-/// give its press. New Note and New Folder stand in the columns a
-/// folder's own do under the pointer.
-pub(crate) fn notes_tools(prefix: &str, theme: &gpui_component::Theme) -> [Stateful<Div>; 3] {
-    // The sidebar's stand at its card's head, on glass where there is glass.
-    if prefix == "side" {
-        return [
-            head_tool("side-collapse", NOTES_ICONS[0], t("Collapse All Folders").into(), theme),
-            head_tool("side-new-note", NOTES_ICONS[1], t("New Note").into(), theme),
-            head_tool("side-new-folder", NOTES_ICONS[2], t("New Folder").into(), theme),
-        ];
-    }
-    [
-        row_tool(SharedString::from(format!("{prefix}-collapse")), NOTES_ICONS[0], t("Collapse All Folders").into(), theme),
-        row_tool(SharedString::from(format!("{prefix}-new-note")), NOTES_ICONS[1], t("New Note").into(), theme),
-        row_tool(SharedString::from(format!("{prefix}-new-folder")), NOTES_ICONS[2], t("New Folder").into(), theme),
-    ]
+    d.when(!on, |d| d.opacity(0.45)).child(Icon::default().path(icon).with_size(px(hand(14.))))
 }
 
 /// The vault at the top of its tree, the same in both trees: the band at
 /// the head of Emaki's computer card, across the tree's width, on its
 /// gray whatever the vault's color (the line under it wears that), with
 /// its mark, its name in bold
-/// and room at its right for the Notes tools (`notes_tools`). The caller
-/// gives it the padding that puts the mark in the chevrons' column and
-/// the tools in the rows' own, its presses, and `band_line` under it.
+/// and room at its right for Collapse All Folders (`collapse_tool`). The
+/// caller gives it the padding that puts the mark in the chevrons' column
+/// and the tool in the rows' own, its presses, and `band_line` under it.
 ///
 /// `field` takes the name's place while the name is written there.
 pub(crate) fn vault_root_row(id: &'static str, root: &Path, name: &str, field: Option<AnyElement>, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
     let mark = vault_badge(root, name, hand(16.), theme, cx);
     let gray = theme.foreground.opacity(if theme.mode.is_dark() { 0.035 } else { 0.05 });
+    let in_hand = crate::widgets::in_hand();
     h_flex()
         .id(id)
         .relative()
         .flex_shrink_0()
         .h(px(hand(36.)))
-        .gap(px(hand(9.)))
+        .gap(px(if in_hand { hand(9.) } else { SIDE_GAP }))
         .items_center()
         .bg(gray)
         .text_size(px(hand(12.5)))
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.foreground)
-        .child(mark)
+        // On a Mac the mark is centered in the sidebar's first column.
+        .child(if in_hand { mark } else { div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(mark) })
         .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(name.to_string()).into_any_element()))
 }
 
@@ -1324,10 +1444,26 @@ fn vault_tint(root: &Path, cx: &mut App) -> Option<Hsla> {
     crate::folder_look::vault_look(root, cx).color.as_deref().and_then(crate::folder_look::parse_hex)
 }
 
-/// A small square button on a row of the tree: an icon in the muted ink,
-/// lit under the pointer, its words with it.
+/// A small square button on a row of the tree: an icon in the muted ink
+/// that brightens to the foreground's under the pointer, its words with
+/// it, and no plate of its own. The row under it lights already, and a
+/// plate lit on a plate lit read as a hover inside a hover.
 pub(crate) fn row_tool(id: impl Into<ElementId>, icon: &'static str, words: SharedString, theme: &gpui_component::Theme) -> Stateful<Div> {
-    tool_base(id, words, theme).child(Icon::default().path(icon).with_size(px(hand(14.))))
+    let (lit, muted) = (theme.foreground, theme.muted_foreground);
+    div()
+        .id(id.into())
+        .size(px(if crate::widgets::in_hand() { 32. } else { 22. }))
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .text_color(muted)
+        .hover(move |s| s.text_color(lit))
+        .active(move |s| s.text_color(lit).opacity(0.7))
+        .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(Icon::default().path(icon).with_size(px(hand(14.))))
 }
 
 /// A `row_tool` that stays where it is, at a card's head: on an iPhone's

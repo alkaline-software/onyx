@@ -2932,5 +2932,50 @@
     "fr": "Tout télécharger",
     "de": "Alle laden",
     "es": "Descargar todo"
+  },
+  "Delete “{name}”?": {
+    "zh-Hans": "删除“{name}”？",
+    "zh-Hant": "刪除「{name}」？",
+    "ja": "「{name}」を削除しますか？",
+    "ko": "“{name}”을(를) 삭제할까요?",
+    "fr": "Supprimer « {name} » ?",
+    "de": "„{name}“ löschen?",
+    "es": "¿Eliminar «{name}»?"
+  },
+  "The vault and every note in it go to the Trash.": {
+    "zh-Hans": "这个仓库及其中的所有笔记将移到废纸篓。",
+    "zh-Hant": "這個儲存庫及其中的所有筆記將移到垃圾桶。",
+    "ja": "保管庫とその中のすべてのノートがゴミ箱に入ります。",
+    "ko": "보관소와 그 안의 모든 노트가 휴지통으로 이동합니다.",
+    "fr": "Le coffre et toutes ses notes vont dans la corbeille.",
+    "de": "Der Tresor und alle Notizen darin kommen in den Papierkorb.",
+    "es": "La bóveda y todas sus notas van a la papelera."
+  },
+  "Esc to cancel": {
+    "zh-Hans": "Esc 取消",
+    "zh-Hant": "Esc 取消",
+    "ja": "Esc でキャンセル",
+    "ko": "Esc 취소",
+    "fr": "Esc pour annuler",
+    "de": "Esc zum Abbrechen",
+    "es": "Esc para cancelar"
+  },
+  "{name} is in the Trash.": {
+    "zh-Hans": "{name} 已移到废纸篓。",
+    "zh-Hant": "{name} 已移到垃圾桶。",
+    "ja": "{name} をゴミ箱に入れました。",
+    "ko": "{name}을(를) 휴지통으로 옮겼습니다.",
+    "fr": "{name} est dans la corbeille.",
+    "de": "{name} liegt im Papierkorb.",
+    "es": "{name} está en la papelera."
+  },
+  "{name} is no longer where it was.": {
+    "zh-Hans": "{name} 已不在原来的位置。",
+    "zh-Hant": "{name} 已不在原來的位置。",
+    "ja": "{name} は元の場所にありません。",
+    "ko": "{name}이(가) 원래 위치에 없습니다.",
+    "fr": "{name} n’est plus à sa place.",
+    "de": "{name} ist nicht mehr an seinem Ort.",
+    "es": "{name} ya no está donde estaba."
   }
 }

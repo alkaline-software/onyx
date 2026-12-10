@@ -74,6 +74,17 @@ fn a_write_leaves_no_temp_file() {
 }
 
 #[test]
+fn a_note_never_makes_its_folder_again() {
+    let (dir, _g) = isolated();
+    let vault = dir.path().join("Work");
+    let note = vault::new_note(&vault, "Note").unwrap();
+    vault::write(&note, "kept").unwrap();
+    std::fs::remove_dir_all(&vault).unwrap();
+    assert!(vault::write(&note, "typed as it went").is_err());
+    assert!(!vault.exists());
+}
+
+#[test]
 fn the_version_is_read_off_the_redirect() {
     assert_eq!(update::version_from_location("https://github.com/o/r/releases/tag/v1.2.3").as_deref(), Some("1.2.3"));
     assert_eq!(update::version_from_location("https://github.com/o/r/releases/tag/1.2.3/").as_deref(), Some("1.2.3"));
