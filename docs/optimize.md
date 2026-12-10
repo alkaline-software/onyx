@@ -39,6 +39,18 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### v1.0.2, 2026-12-10
+
+Covers what `41fc91f` added after the entry below was written, to the commit that adds this entry: the sidebar and the menu bar note's tree on Emaki's columns (`SIDE_LEAD`, `SIDE_COL`, `SIDE_GAP`, `SIDE_STEP`, `SIDE_INSET`, `tree_cols`), a row's tools with no plate of their own, and New Note and New Folder on the menu bar note's band while the pointer is on it (`Browse::hover_band`). What was looked at: what a frame asks now. The columns are constants and `tree_cols` a choice between two sets of them, no lookup. The tabs' two words are shaped at each frame (`side_tab_w`), through gpui's cache of the lines shaped in the frame before, so a frame that is not the first in a language finds them there. The band's hover notifies only as the pointer comes or goes, and its two buttons are drawn only while it is on the band. A row's tool lost its plate, one box less a row. Idle cost from release builds, v1.0.1 as installed (a copy signed ad hoc) against this pass's, each a probe copy with a scratch home on the sample vault, from 10 seconds after launch for 20, the two builds' runs taken in turn, three of each:
+
+| Idle from 10 s for 20, release builds | v1.0.1 as installed | This pass |
+|---|---|---|
+| A vault open, the sidebar on Notes | 0.00 to 0.05% of a core, 136 MB, 0 wakeups | 0.00%, 136 to 137 MB, 0 wakeups |
+| The sidebar on Assets | 0.05%, 135 to 136 MB, 0 to 1 wakeups | 0.00%, 136 MB, 0 to 1 wakeups |
+| The menu bar note open, the pointer on its band | 0.05%, 179 to 181 MB, 0 to 3 wakeups | 0.00%, 179 MB, 0 wakeups |
+
+`ps` counts CPU in hundredths of a second, so 0.05% is one hundredth over the 20 seconds. Nothing found to change, nothing left for later beyond the entry for v1.0.1's: a key in a note of 20,000 lines reads the whole note again.
+
 ### The vault's band, its menu and a vault gone, 2026-12-10
 
 Covers the commit before this entry to the commit that adds it: Collapse All Folders alone on the vault's band, Notes and Assets as tabs with a sliding line and New Note and New Folder beside them, one vault menu with Delete, and a vault deleted outside Onyx let go. What was looked at: what runs at each frame and at each change. Whether a folder is open, which the band's button asks at each frame, is the open folders looked up in the tree in memory (`Tree::holds`, a path's own branch), no disk. The tabs' line and the content's fade are values of the press's clock on boxes with no id, the tabs' two words shaped once a frame through gpui's cache of shaped lines, with `next_frame` asked only while it runs (200 ms). Whether the vault is still there is one `is_dir` at a burst of the watcher's changes and one as the window comes in front, never in a frame. Nothing found to change, nothing left for later.

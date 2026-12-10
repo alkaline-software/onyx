@@ -1,5 +1,18 @@
 # Changelog
 
+## v1.0.2
+
+1. **The sidebar on one grid.** Every icon, name and button in the sidebar and the menu bar note's tree stands on the same columns, with even room on every side, as in Emaki.
+2. **Notes and Assets as tabs.** A line slides under the open one, and New Note and New Folder sit at the row's end, pale while Assets shows.
+3. **One menu for a vault.** A right click on a vault gives the same menu wherever it shows, now with Delete, which asks first and moves the vault to the Trash.
+4. **A vault deleted in Finder.** Onyx goes back to the vault page with a notice, and never writes the vault's folder back.
+5. **The menu bar note.** Its tabs line up with the tree below them, and New Note and New Folder show on the vault's bar under the pointer.
+
+**Fixes**
+
+- A new tab group, a menu or a folder opening no longer blinks as it appears.
+- The vault's bar holds only Collapse All Folders, the same as in Emaki.
+
 ## v1.0.1
 
 1. **Nothing moves when you press.** Checking for updates answers beside the Updates row's name and the words fade after a few seconds, and a refused Open at login passes the same way while the switch goes back off.
