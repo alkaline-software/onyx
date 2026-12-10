@@ -159,7 +159,7 @@ Not tried yet: the system's field of a search under a real finger and the system
 
 ## Checking
 
-A change a person sees is looked at here too (`AGENTS.md`, The standard; `docs/probing.md` for the Mac's copy and the steps both share).
+A change a person sees is looked at here too (`docs/principles.md`, The standard; `docs/probing.md` for the Mac's copy and the steps both share).
 
 A simulator stands in for the device, with no Simulator window open: it is booted and driven from the command line, and nothing reaches the person's screen.
 
