@@ -61,12 +61,12 @@ The notary credential is out of reach while the screen is locked (When something
 ```
 git push origin HEAD:main            # starts rust.yml on every runner
 gh run list --workflow rust --limit 1
-gh run watch <run-id> --exit-status
+gh run watch <run-id> --interval 60 --exit-status
 git tag -a vX.Y.Z -m "Onyx vX.Y.Z"
 git push origin refs/tags/vX.Y.Z
 ```
 
-The tag starts `release.yml`, about twenty minutes, ending in a draft. Watch it with `gh run list --workflow release --limit 3` and `gh run watch`.
+The tag starts `release.yml`, about twenty minutes, ending in a draft. Watch it with `gh run list --workflow release --limit 3` and `gh run watch <run-id> --interval 60`.
 
 ### 5. Build, sign and notarize the Mac images here
 
@@ -192,6 +192,7 @@ Every failure met while cutting a release gets a line here once it is solved, wi
 - **gpui_macros fails to build, or the lock names another wgpu commit, after a version bump**: Cargo re-resolved the members' dependencies and fetched gpui's newest commit, since the gpui in the manifests names no revision. Put back the lock as the last commit has it and write the new version in its two entries by hand (step 1); `git diff --stat Cargo.lock` after a bump shows only those lines and the dependencies added.
 - **`generate_icon_enum: failed to read` a path that is gone**: the repository's folder was moved or renamed with `target/` in it, and build scripts' saved output still names the old path, which `release-check.sh` finds. `cargo clean`, and let a release build start clean rather than from objects that hold the old path.
 - **A test passes here and fails on Windows or Linux**: wait for `rust.yml` before tagging (step 4).
+- **"API rate limit exceeded" from `gh`** (Emaki v0.7.0 and Kotoba v0.2.0, released together): GitHub allows an account 5,000 requests an hour, shared by every tool signed in to it (`gh`, each agent's session, GitHub Desktop), and `gh run watch` asks every 3 seconds unless told otherwise, several requests each time, so two releases watched at once spent the hour and publishing was refused until it reset. Step 4 watches once a minute (`--interval 60`); keep to one watcher a run, and a loop of your own that asks GitHub waits a minute between asks too. `gh api rate_limit` says what is left and does not count against it.
 - **`git push origin HEAD:main` is refused as non-fast-forward**: `main` has a commit the release branch does not, such as a fix made on GitHub. Merge `origin/main` into the branch, keeping the branch's side where both changed the same line, and run step 3 again on the merge. `git merge-base --is-ancestor origin/main HEAD` after a `git fetch` finds it before the check.
 - **The Windows job cannot find a type**: a line used on every platform leans on something gated for Unix; `release-check.sh` runs the type check that finds it.
 - **`hdiutil create` fails with "Resource busy"** on a runner: `release-mac.sh` tries five times; re-run only that job with `gh run rerun <run-id> --failed`.
