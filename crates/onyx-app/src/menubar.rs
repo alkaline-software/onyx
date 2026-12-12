@@ -76,10 +76,10 @@ const SHADE: f32 = 32.;
 /// The room the head's buttons, the tree's rows and the vault's switch
 /// keep from the card's sides and the tree's, one column's edges for all.
 const INSET: f32 = 6.;
-/// The head's buttons, each as tall as a pill of tabs (`tabs::PLUS_W`)
+/// The head's buttons, each as tall as a pill of tabs (`tabs::TRACK_H`)
 /// and as round, with `INSET` over and under them and the line under the
 /// head.
-const HEAD_BUTTON: f32 = crate::tabs::PLUS_W;
+const HEAD_BUTTON: f32 = crate::tabs::TRACK_H;
 const HEAD_H: f32 = HEAD_BUTTON + 2. * INSET + 1.;
 /// The gap between the row's parts.
 const HEAD_GAP: f32 = 6.;
@@ -1777,6 +1777,7 @@ impl MenuNote {
             Asked::Print => self.open_link_in_onyx(Link::Print, cx),
             Asked::Learn(issue) => self.settle(issue, true, cx),
             Asked::Ignore(issue) => self.settle(issue, false, cx),
+            Asked::Insert(kind, editor) => crate::insert::bring(editor, kind, window, cx),
         }
         cx.notify();
     }
@@ -1861,7 +1862,7 @@ impl MenuNote {
     }
 
     /// The tabs, the main window's row (`tabs.rs`): a pill for each
-    /// folder, the plus after them. Its width is figured from the row's
+    /// folder. Its width is figured from the row's
     /// own, as the main window's is, never measured off a frame.
     fn render_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         // No tab, no row: the landing page's New Note and the tree's plus
@@ -2564,12 +2565,6 @@ impl TabHost for MenuNote {
         if let Some(i) = self.tab_of(path) {
             self.close_tab(i, cx);
         }
-    }
-
-    /// The plus: a new note in the folder of the one showing, its name
-    /// asked first, as the main window's.
-    fn tab_plus(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        self.new_note(cx);
     }
 }
 

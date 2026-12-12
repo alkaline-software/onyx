@@ -43,7 +43,7 @@ pub(crate) use writing::Capitals;
 
 actions!(
     editor,
-    [Enter, NewLine, Tab, Outdent, Backspace, Delete, DeleteWordBack, DeleteLineBack, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, WordLeft, WordRight, SelectWordLeft, SelectWordRight, LineStart, LineEnd, SelectLineStart, SelectLineEnd, DocStart, DocEnd, SelectDocStart, SelectDocEnd, PageUp, PageDown, Bold, Italic, ToggleTask, MakeHeading, MakeStrike, MakeCode, MakeUnderline, MakeLink, MakeBullets, MakeNumbers, MakeQuote, MakeIndent, SelectWord, SelectEverything]
+    [Enter, NewLine, Tab, Outdent, Backspace, Delete, DeleteWordBack, DeleteLineBack, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, WordLeft, WordRight, SelectWordLeft, SelectWordRight, LineStart, LineEnd, SelectLineStart, SelectLineEnd, DocStart, DocEnd, SelectDocStart, SelectDocEnd, PageUp, PageDown, Bold, Italic, ToggleTask, MakeHeading, MakeHeading1, MakeHeading2, MakeHeading3, MakeStrike, MakeCode, MakeUnderline, MakeLink, MakeBullets, MakeNumbers, MakeTasks, MakeQuote, MakeIndent, SelectWord, SelectEverything]
 );
 
 /// The key context of a note being written in.
@@ -134,8 +134,6 @@ pub struct MenuAt {
     pub link: Option<MenuLink>,
     pub issue: Option<MenuIssue>,
     pub table: Option<(CellAt, Scope, TableFacts)>,
-    /// On a line with nothing on it, where a table can stand.
-    pub blank: bool,
     /// A file of the vault other than a note: a picture drawn there, or
     /// what a link leads to.
     pub file: Option<PathBuf>,
@@ -477,9 +475,6 @@ pub struct Editor {
     grab: Option<touch::Grab>,
     menu_wanted: bool,
     menu_for: Option<Sel>,
-    /// The line of a picture or a frame the bar's pencil opened, the
-    /// caret in it rather than on the whole (`picture.rs`).
-    editing: Option<usize>,
     /// The frames of the files the note embeds, by file and which of its
     /// frames (`pages.rs`, `embed.rs`).
     embeds: HashMap<(PathBuf, usize), Entity<crate::embed::Embed>>,
@@ -487,6 +482,83 @@ pub struct Editor {
     cards: HashMap<(String, usize), Entity<crate::card::Card>>,
     /// A large card's bar, by its card.
     card_bars: HashMap<(String, usize), Entity<crate::embed::Embed>>,
+}
+
+/// What the words at the caret have (`Editor::here`): a heading's size,
+/// the marks around them, their line's kind, whether there is a change to
+/// take back or do again, and whether a piece is selected, which takes
+/// none of it.
+#[derive(Clone, Copy, Default, PartialEq, Debug)]
+pub(crate) struct Here {
+    pub heading: usize,
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+    pub strike: bool,
+    pub code: bool,
+    pub link: bool,
+    pub list: Option<ListKind>,
+    pub quote: bool,
+    pub undo: bool,
+    pub redo: bool,
+    pub piece: bool,
+}
+
+/// The kinds of list a line is made an item of (`Editor::toggle_list`).
+#[derive(Clone, Copy, PartialEq)]
+enum Making {
+    Bullets,
+    Numbers,
+    Tasks,
+}
+
+/// Where a line's own words begin, past the quote it is in.
+fn body_of(text: &str) -> usize {
+    quote_line(text).map_or(0, |(_, body)| body)
+}
+
+/// The change that makes a line a heading of `size`, or with 0 plain: its
+/// `#`s, in a quote too. A list's item made one leaves its list, whose
+/// marker would stand among the heading's words.
+fn heading_change(text: &str, size: usize) -> Option<(Range<usize>, String)> {
+    let body = body_of(text);
+    let rest = &text[body..];
+    let marks = match heading_marks(rest) {
+        0 => 0,
+        n => (n + 1).min(rest.len()),
+    };
+    let item = if size > 0 { list_line(rest).map_or(0, |i| i.indent.len() + i.marker.len()) } else { 0 };
+    let cut = marks.max(item);
+    (!text.trim().is_empty() || cut > 0 || size > 0).then(|| (body..body + cut, if size == 0 { String::new() } else { format!("{} ", "#".repeat(size)) }))
+}
+
+/// The change that makes a line an item of a list, the `nth` of its kind,
+/// or takes its marker off. Another kind's marker gives way to it, and so
+/// do a heading's `#`s, which would stand among the item's words.
+fn list_change(text: &str, nth: usize, kind: Making, off: bool) -> Option<(Range<usize>, String)> {
+    let body = body_of(text);
+    let item = list_line(&text[body..]);
+    let indent = body + item.as_ref().map_or(text[body..].len() - text[body..].trim_start_matches([' ', '\t']).len(), |i| i.indent.len());
+    let marker = match &item {
+        Some(i) => i.marker.len(),
+        None => match heading_marks(&text[indent..]) {
+            0 => 0,
+            n => (n + 1).min(text.len() - indent),
+        },
+    };
+    let put = match kind {
+        _ if off => String::new(),
+        Making::Bullets => "- ".to_string(),
+        Making::Numbers => format!("{}. ", nth + 1),
+        Making::Tasks => "- [ ] ".to_string(),
+    };
+    (marker > 0 || !put.is_empty()).then_some((indent..indent + marker, put))
+}
+
+/// How many `#` make a line a heading, none when it is not one.
+fn heading_marks(text: &str) -> usize {
+    let n = text.bytes().take_while(|b| *b == b'#').count();
+    if (1..=6).contains(&n) && (text.len() == n || text.as_bytes()[n] == b' ') { n } else { 0 }
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -600,7 +672,6 @@ impl Editor {
             grab: None,
             menu_wanted: false,
             menu_for: None,
-            editing: None,
             embeds: HashMap::new(),
             cards: HashMap::new(),
             card_bars: HashMap::new(),
@@ -643,7 +714,6 @@ impl Editor {
             across: Default::default(),
             nested: false,
             resize: self.pic_hold,
-            editing: self.editing,
         }
     }
 
@@ -688,7 +758,6 @@ impl Editor {
             let was_reading = self.mode == Mode::Reading;
             self.mode = mode;
             self.marked = None;
-            self.editing = None;
             self.hold_objects();
             self.want_scroll = true;
             if was_reading && self.focused {
@@ -824,11 +893,7 @@ impl Editor {
     /// For a probe: words typed as the input method would type them.
     pub fn type_text(&mut self, text: &str, cx: &mut Context<Self>) {
         for ch in text.chars() {
-            let (a, b) = self.sel.range();
-            let typed = self.cell_words(&ch.to_string());
-            let end = self.doc.replace(a, b, &typed, self.sel);
-            self.sel = Sel::caret(end);
-            self.after_edit(cx);
+            self.insert(&ch.to_string(), cx);
         }
     }
 
@@ -927,16 +992,31 @@ impl Editor {
         y >= self.cache.borrow().total
     }
 
+    /// Whether a press at (`x`, `y`) is for the line after the last: under
+    /// the words, or beside the foot of a picture the note ends in.
+    fn below_all(&self, x: f32, y: f32) -> bool {
+        self.under_words(y) || self.beside_last(x, y)
+    }
+
     /// A press under the words: the caret at their end, as on a page of
     /// paper, the selection run there with ⇧, and a drag from it selects
-    /// back up.
+    /// back up. Under a picture, a file, a card or a table the note ends
+    /// in, a line of its own to write on is opened first.
     fn press_below(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
         stamp("press below");
         if !self.focus.is_focused(window) {
             window.focus(&self.focus, cx);
         }
+        // The keyboard a finger put away comes out again, as at a press in
+        // the words.
+        if cfg!(target_os = "ios") && !self.locked() {
+            window.request_virtual_keyboard();
+        }
         self.pressed_link = None;
         self.preferred_x = None;
+        if !shift {
+            self.open_last_line(cx);
+        }
         self.move_to(self.doc.end(), shift, cx);
         let end = self.sel.head;
         self.drag = Some((Grain::Char, end, end));
@@ -1059,7 +1139,6 @@ impl Editor {
     /// brought to it: from the source pane as it goes (`source.rs`).
     pub(crate) fn put_caret_at(&mut self, at: usize, window: &mut Window, cx: &mut Context<Self>) {
         self.sel = Sel::caret(self.doc.pos_of(at.min(self.doc.text().len())));
-        self.editing = None;
         self.hold_objects();
         self.want_scroll = true;
         self.scroll_if_hidden = true;
@@ -1097,15 +1176,9 @@ impl Editor {
         let old = self.text_changed(cx);
         self.give_capital(&old, cx);
         trace("after_edit(writing)", started);
-        // A caret a change leaves on a picture's line (a picture just
-        // typed) stays in the line, which shows as written; a paste
-        // selects what it brought whole after (`hold_brought`).
-        if self.editing.is_some_and(|l| l != self.sel.head.line) {
-            self.editing = None;
-        }
-        if self.sel.is_caret() && self.object_line(self.sel.head.line) {
-            self.editing = Some(self.sel.head.line);
-        }
+        // A line a change made a picture's (one just typed) is one piece
+        // from then on, selected whole: its words never show.
+        self.hold_objects();
         self.want_scroll = true;
         self.preferred_x = None;
         self.kick_blink(cx);
@@ -1198,6 +1271,9 @@ impl Editor {
         if self.locked() {
             return;
         }
+        if !text.is_empty() {
+            self.open_under_object();
+        }
         let (a, b) = self.sel.range();
         let text = self.cell_words(text);
         let end = self.doc.replace(a, b, &text, self.sel);
@@ -1266,6 +1342,9 @@ impl Editor {
     }
 
     fn new_line(&mut self, _: &NewLine, _: &mut Window, cx: &mut Context<Self>) {
+        if !self.locked() && self.object_enter(cx) {
+            return;
+        }
         self.insert("\n", cx);
         self.doc.end_step();
     }
@@ -1505,18 +1584,14 @@ impl Editor {
         // Files copied in the Finder, or a picture copied alone, come in
         // as assets; anything else as its text.
         match item.entries().first() {
-            Some(ClipboardEntry::ExternalPaths(paths)) => return self.attach(paths.paths().to_vec(), None, cx),
-            Some(ClipboardEntry::Image(picture)) => return self.attach(Vec::new(), Some(picture.clone()), cx),
+            Some(ClipboardEntry::ExternalPaths(paths)) => return self.attach(paths.paths().to_vec(), None, cx).detach(),
+            Some(ClipboardEntry::Image(picture)) => return self.attach(Vec::new(), Some(picture.clone()), cx).detach(),
             _ => {}
         }
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n").replace('\r', "\n");
-            let open = self.editing;
             self.insert(&text, cx);
             self.doc.end_step();
-            if open.is_none() {
-                self.hold_brought();
-            }
         }
     }
 
@@ -1558,9 +1633,15 @@ impl Editor {
         cx.notify();
     }
 
-    /// For a probe: files brought in as a paste of them would.
-    pub fn attach_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) {
-        self.attach(files, None, cx);
+    /// Insert's pictures and files, and a probe's: as a paste of them, but
+    /// after the caret's line and never inside its words, as a table comes
+    /// (`block_place`). The task ends once they are in the vault and the note.
+    pub fn attach_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) -> Task<()> {
+        if !self.locked() {
+            let (from, to) = self.block_place();
+            self.sel = Sel { anchor: from, head: to };
+        }
+        self.attach(files, None, cx)
     }
 
     /// Files dropped on the page: the caret goes where they fell, and they
@@ -1583,24 +1664,25 @@ impl Editor {
             self.sel = Sel::caret(p);
         }
         window.focus(&self.focus, cx);
-        self.attach(files, None, cx);
+        self.attach(files, None, cx).detach();
     }
 
     /// Files and a picture brought into the note: each kept in the vault's
     /// assets folder, off the window's thread (a file is copied, one
     /// already in the vault stays where it is), then referred to at the
     /// caret in standard markdown, each a block of its own between blank
-    /// lines, so a picture is drawn here and in any other app.
-    fn attach(&mut self, files: Vec<PathBuf>, picture: Option<Image>, cx: &mut Context<Self>) {
+    /// lines, so a picture is drawn here and in any other app. The caret
+    /// goes on under them, on a line of its own where the note ended.
+    fn attach(&mut self, files: Vec<PathBuf>, picture: Option<Image>, cx: &mut Context<Self>) -> Task<()> {
         if self.locked() {
-            return;
+            return Task::ready(());
         }
         let (note, vault) = {
             let p = self.pictures.borrow();
             (p.note.clone(), p.vault.clone())
         };
-        let Some(root) = vault.or_else(|| note.parent().map(std::path::Path::to_path_buf)) else { return };
-                let kept = cx.background_spawn(async move {
+        let Some(root) = vault.or_else(|| note.parent().map(std::path::Path::to_path_buf)) else { return Task::ready(()) };
+        let kept = cx.background_spawn(async move {
             let mut kept: Vec<PathBuf> = files.iter().filter(|f| f.is_file()).filter_map(|f| onyx_core::vault::copy_asset(&root, f).ok()).collect();
             if let Some(picture) = picture {
                 let name = format!("Pasted image {}.{}", chrono::Local::now().format("%Y%m%d%H%M%S"), picture.format.extension());
@@ -1614,30 +1696,20 @@ impl Editor {
                 if kept.is_empty() || e.pictures.borrow().note != note || e.locked() {
                     return;
                 }
-                let mut text = kept.iter().map(|f| onyx_core::vault::reference(&note, f)).collect::<Vec<_>>().join("\n\n");
-                // A blank line between it and the words on either side,
-                // whether they share its line or stand on the next.
-                let (a, b) = e.sel.range();
-                let filled = |line: usize| !e.doc.line(line).trim().is_empty();
-                if !e.doc.line(a.line).get(..a.col).unwrap_or("").trim().is_empty() {
-                    text.insert_str(0, "\n\n");
-                } else if a.line > 0 && filled(a.line - 1) {
-                    text.insert(0, '\n');
+                let text = kept.iter().map(|f| onyx_core::vault::reference(&note, f)).collect::<Vec<_>>().join("\n\n");
+                if e.in_cell() {
+                    e.insert(&text, cx);
+                    e.doc.end_step();
+                    return;
                 }
-                if !e.doc.line(b.line).get(b.col..).unwrap_or("").trim().is_empty() {
-                    text.push_str("\n\n");
-                } else if b.line + 1 < e.doc.line_count() && filled(b.line + 1) {
-                    text.push('\n');
-                }
-                let open = e.editing;
-                e.insert(&text, cx);
-                e.doc.end_step();
-                if open.is_none() {
-                    e.hold_brought();
-                }
+                // One brought in over a piece selected stands under it.
+                let (a, b) = match e.object_selected() {
+                    Some(line) => (e.foot_of(line), e.foot_of(line)),
+                    None => e.sel.range(),
+                };
+                e.put_block(a, b, &text, None, cx);
             });
         })
-        .detach();
     }
 
     fn undo(&mut self, _: &input::Undo, _: &mut Window, cx: &mut Context<Self>) {
@@ -1648,6 +1720,7 @@ impl Editor {
             self.sel = Sel { anchor: self.doc.clamp(sel.anchor), head: self.doc.clamp(sel.head) };
             self.reanalyze();
             self.sel = self.settled_sel();
+            self.hold_objects();
             self.text_changed(cx);
             self.want_scroll = true;
             self.kick_blink(cx);
@@ -1664,6 +1737,7 @@ impl Editor {
             self.sel = Sel { anchor: self.doc.clamp(sel.anchor), head: self.doc.clamp(sel.head) };
             self.reanalyze();
             self.sel = self.settled_sel();
+            self.hold_objects();
             self.text_changed(cx);
             self.want_scroll = true;
             self.kick_blink(cx);
@@ -1678,7 +1752,7 @@ impl Editor {
     /// in such a pair closes it again. `open` and `close` differ for a
     /// tag (`<u>`, `</u>`).
     fn toggle_wrap(&mut self, open: &str, close: &str, kind: SpanKind, cx: &mut Context<Self>) {
-        if self.locked() {
+        if self.locked() || self.object_selected().is_some() {
             return;
         }
         let (a, b) = self.sel.range();
@@ -1785,51 +1859,88 @@ impl Editor {
     /// again after the third: none, `#`, `##`, `###`, none. Every line
     /// the selection touches takes what the first one becomes.
     fn cycle_heading(&mut self, cx: &mut Context<Self>) {
-        let marks = |text: &str| {
-            let n = text.bytes().take_while(|b| *b == b'#').count();
-            if (1..=6).contains(&n) && (text.len() == n || text.as_bytes()[n] == b' ') { n } else { 0 }
-        };
-        let next = match marks(self.doc.line(self.selected_lines().start)) {
+        let next = match self.first_heading() {
             0 => 1,
             n if n < 3 => n + 1,
             _ => 0,
         };
-        self.relead(
-            |_, text| {
-                let n = marks(text);
-                let cut = if n == 0 { 0 } else { (n + 1).min(text.len()) };
-                (!text.trim().is_empty() || cut > 0 || next > 0).then(|| (0..cut, if next == 0 { String::new() } else { format!("{} ", "#".repeat(next)) }))
-            },
-            cx,
-        );
+        self.put_heading(next, cx);
+    }
+
+    /// The lines made a heading of this size, or plain again when the
+    /// first is one already.
+    fn toggle_heading(&mut self, size: usize, cx: &mut Context<Self>) {
+        self.put_heading(if self.first_heading() == size { 0 } else { size }, cx);
+    }
+
+    /// The heading the selection's first line is, 0 when it is none.
+    fn first_heading(&self) -> usize {
+        let text = self.doc.line(self.selected_lines().start);
+        heading_marks(&text[body_of(text)..])
+    }
+
+    fn put_heading(&mut self, size: usize, cx: &mut Context<Self>) {
+        if self.object_selected().is_some() {
+            return;
+        }
+        self.relead(|_, text| heading_change(text, size), cx);
+    }
+
+    /// What the words at the caret have, for the Editing Tools: a span
+    /// around the whole selection, as `toggle_wrap` would take off, and
+    /// the first line's own kind.
+    pub(crate) fn here(&self) -> Here {
+        let (a, b) = self.sel.range();
+        let (ga, gb) = (self.doc.offset_of(a), self.doc.offset_of(b));
+        let mut here = Here { undo: self.doc.can_undo(), redo: self.doc.can_redo(), piece: self.object_selected().is_some(), ..Default::default() };
+        // Nothing is lit for a caret that does not show.
+        if here.piece || !self.focused {
+            return here;
+        }
+        for s in self.analysis.line_spans.get(a.line).into_iter().flatten().map(|&ix| &self.analysis.spans[ix]).filter(|s| s.range.start <= ga && gb <= s.range.end) {
+            match s.kind {
+                SpanKind::Strong => here.bold = true,
+                SpanKind::Em => here.italic = true,
+                SpanKind::Underline => here.underline = true,
+                SpanKind::Strike => here.strike = true,
+                SpanKind::Code => here.code = true,
+                SpanKind::Link(_) | SpanKind::WikiLink(_) => here.link = true,
+                _ => {}
+            }
+        }
+        if self.analysis.code_block_at(a.line).is_none() {
+            let text = self.doc.line(a.line);
+            let rest = &text[body_of(text)..];
+            here.heading = heading_marks(rest);
+            here.quote = quote_line(text).is_some();
+            here.list = list_line(rest).map(|item| item.kind);
+        }
+        here
     }
 
     /// The lines made a list's items, or plain again when the first is
-    /// one of that kind already: bullets, or numbers from 1. A list of
-    /// the other kind, or of tasks, changes its marker and keeps its
-    /// place, in a quote too.
-    fn toggle_list(&mut self, numbers: bool, cx: &mut Context<Self>) {
-        let is = |text: &str| {
-            let (_, body) = quote_line(text).unwrap_or((0, 0));
-            list_line(&text[body..]).is_some_and(|item| if numbers { matches!(item.kind, ListKind::Ordered(_)) } else { item.kind == ListKind::Bullet })
-        };
-        let off = is(self.doc.line(self.selected_lines().start));
-        self.relead(
-            |nth, text| {
-                let (_, body) = quote_line(text).unwrap_or((0, 0));
-                let item = list_line(&text[body..]);
-                let indent = body + item.as_ref().map_or(text[body..].len() - text[body..].trim_start_matches([' ', '\t']).len(), |i| i.indent.len());
-                let cut = indent..indent + item.as_ref().map_or(0, |i| i.marker.len());
-                let put = if off { String::new() } else if numbers { format!("{}. ", nth + 1) } else { "- ".to_string() };
-                (cut.len() > 0 || !put.is_empty()).then_some((cut, put))
-            },
-            cx,
-        );
+    /// one of that kind already: bullets, numbers from 1, or tasks. A
+    /// list of another kind changes its marker and keeps its place, in a
+    /// quote too, and a heading becomes plain words of the item.
+    fn toggle_list(&mut self, kind: Making, cx: &mut Context<Self>) {
+        if self.object_selected().is_some() {
+            return;
+        }
+        let first = self.doc.line(self.selected_lines().start);
+        let off = list_line(&first[body_of(first)..]).is_some_and(|item| match kind {
+            Making::Bullets => item.kind == ListKind::Bullet,
+            Making::Numbers => matches!(item.kind, ListKind::Ordered(_)),
+            Making::Tasks => matches!(item.kind, ListKind::Task(_)),
+        });
+        self.relead(|nth, text| list_change(text, nth, kind, off), cx);
     }
 
     /// The lines made a quote, or taken a level out of one when the
     /// first is in one already.
     fn toggle_quote(&mut self, cx: &mut Context<Self>) {
+        if self.object_selected().is_some() {
+            return;
+        }
         let off = quote_line(self.doc.line(self.selected_lines().start)).is_some();
         self.relead(
             |_, text| {
@@ -1849,7 +1960,7 @@ impl Editor {
     /// words and address; else the selection on one line is the words
     /// of a new one; else the caret alone asks for both.
     fn make_link(&mut self, cx: &mut Context<Self>) {
-        if self.locked() || self.in_cell() {
+        if self.locked() || self.in_cell() || self.object_selected().is_some() {
             return;
         }
         if let Some(ask) = self.link_ask() {
@@ -1909,7 +2020,7 @@ impl Editor {
     /// address goes; with neither, an empty one with the caret where its
     /// words go (the menu bar's note).
     pub fn make_link_inline(&mut self, cx: &mut Context<Self>) {
-        if self.locked() || self.in_cell() {
+        if self.locked() || self.in_cell() || self.object_selected().is_some() {
             return;
         }
         let (mut a, mut b) = self.sel.range();
@@ -1930,7 +2041,7 @@ impl Editor {
     /// ⌘↩: a task's box ticked or cleared; a bullet made a task; a plain
     /// line made a task.
     fn toggle_task(&mut self, _: &ToggleTask, _: &mut Window, cx: &mut Context<Self>) {
-        if self.locked() {
+        if self.locked() || self.object_selected().is_some() {
             return;
         }
         let line = self.sel.head.line;
@@ -2183,7 +2294,6 @@ impl Editor {
         }
         self.hold.as_ref().map(|(l, ws)| (*l, ws.iter().map(|w| w.to_bits()).collect::<Vec<_>>())).hash(&mut h);
         self.pic_hold.map(|(l, w)| (l, w.to_bits())).hash(&mut h);
-        self.editing.hash(&mut h);
         self.pictures.borrow().fingerprint(&mut h);
         h.finish()
     }
@@ -2201,7 +2311,6 @@ impl Editor {
         };
         Some(match &*entry.row {
             Row::Text(r) => on_text(r, top),
-            Row::Picture(pic) if pic.source.is_some() => on_text(pic.source.as_ref()?, top),
             Row::Table(t) => {
                 let c = t.column_of(p.col);
                 let (x, y) = t.cells.get(c)?.caret(p.col);
@@ -2230,11 +2339,6 @@ impl Editor {
             // block below: ↑ from a heading's first row aimed into its own
             // space above and stayed on the line.
             Row::Text(r) => (top + r.top_pad, top + r.top_pad + r.flow.height),
-            // A caption's rows, so ↑ from its first leaves the line.
-            Row::Picture(pic) => match &pic.source {
-                Some(r) => (top + r.top_pad, top + r.top_pad + r.flow.height),
-                None => (top, top + entry.height),
-            },
             _ => (top, top + entry.height),
         })
     }
@@ -2279,12 +2383,7 @@ impl Editor {
         };
         Some(match &*entry.row {
             Row::Text(r) => on_text(r),
-            // On the picture itself, the end of its line; on the line shown under it,
-            // the place in it.
-            Row::Picture(pic) => match &pic.source {
-                Some(r) if y >= top + r.top_pad => on_text(r),
-                _ => Pos::new(line, text_len),
-            },
+            Row::Picture(_) => Pos::new(line, text_len),
             Row::Table(t) => {
                 // Beside the table, the column at that edge of what shows.
                 let x = t.within(x);
@@ -2443,6 +2542,7 @@ impl EntityInputHandler for Editor {
             },
         };
         self.marked = None;
+        let (a, b) = if !text.is_empty() && self.open_under_object() { self.sel.range() } else { (a, b) };
         let text = self.cell_words(text);
         let end = self.doc.replace(a, b, &text, self.sel);
         self.sel = Sel::caret(end);
@@ -2460,6 +2560,7 @@ impl EntityInputHandler for Editor {
                 None => self.sel.range(),
             },
         };
+        let (a, b) = if !new_text.is_empty() && self.open_under_object() { self.sel.range() } else { (a, b) };
         let end = self.doc.replace(a, b, new_text, self.sel);
         let start_u = self.doc.utf16_of(a);
         self.marked = (a != end).then_some((a, end));
@@ -2548,9 +2649,13 @@ impl Render for Editor {
             .on_action(cx.listener(|this, _: &MakeCode, _, cx| this.toggle_wrap("`", "`", SpanKind::Code, cx)))
             .on_action(cx.listener(|this, _: &MakeUnderline, _, cx| this.toggle_wrap("<u>", "</u>", SpanKind::Underline, cx)))
             .on_action(cx.listener(|this, _: &MakeHeading, _, cx| this.cycle_heading(cx)))
+            .on_action(cx.listener(|this, _: &MakeHeading1, _, cx| this.toggle_heading(1, cx)))
+            .on_action(cx.listener(|this, _: &MakeHeading2, _, cx| this.toggle_heading(2, cx)))
+            .on_action(cx.listener(|this, _: &MakeHeading3, _, cx| this.toggle_heading(3, cx)))
             .on_action(cx.listener(|this, _: &MakeLink, _, cx| this.make_link(cx)))
-            .on_action(cx.listener(|this, _: &MakeBullets, _, cx| this.toggle_list(false, cx)))
-            .on_action(cx.listener(|this, _: &MakeNumbers, _, cx| this.toggle_list(true, cx)))
+            .on_action(cx.listener(|this, _: &MakeBullets, _, cx| this.toggle_list(Making::Bullets, cx)))
+            .on_action(cx.listener(|this, _: &MakeNumbers, _, cx| this.toggle_list(Making::Numbers, cx)))
+            .on_action(cx.listener(|this, _: &MakeTasks, _, cx| this.toggle_list(Making::Tasks, cx)))
             .on_action(cx.listener(|this, _: &MakeQuote, _, cx| this.toggle_quote(cx)))
             .on_action(cx.listener(|this, _: &MakeIndent, _, cx| this.indent(false, cx)))
             .on_action(cx.listener(Self::select_all))
@@ -2862,21 +2967,10 @@ fn paint_row(row: &Row, ox: f32, oy: f32, height: f32, full_w: Pixels, line: Opt
                 }
                 window.paint_quad(quad(control, px(round), clear_of(theme.border), px(1.), theme.border, BorderStyle::default()));
             }
-            // The caption under it, on a quiet plate as wide as its words.
-            if let Some(source) = &p.source {
-                let len = source.flow.paras.last().map_or(0, |pa| pa.to);
-                let words = source.flow.boxes(0, len, point(px(ox + source.inset), px(oy + source.top_pad)));
-                let wide = words.iter().fold(None::<Bounds<Pixels>>, |all, b| Some(all.map_or(*b, |a| a.union(b))));
-                if let Some(w) = wide.filter(|w| w.size.width > px(0.5)) {
-                    let plate = Bounds::new(point(w.origin.x - px(9.), w.origin.y - px(2.)), size(w.size.width + px(18.), w.size.height + px(4.)));
-                    window.paint_quad(quad(plate, px(8.), theme.muted.opacity(0.7), px(0.), theme.transparent, BorderStyle::default()));
-                }
-                paint_text(source, ox, oy, source.flow.height, line, info, theme, window, cx);
-            }
             // Selected, whole or with what is around it: ringed in the
             // accent, out from its edge, so a frame over it shows it too.
             if let Some(line) = line {
-                if !p.embed && p.source.is_none() && covers(&info.sel, line) {
+                if !p.embed && covers(&info.sel, line) {
                     window.with_content_mask(None, |window| picture::paint_ring(control, theme.primary, window));
                 }
             }
@@ -3145,7 +3239,7 @@ impl Element for EditorElement {
             // A frame's ring goes on after the frame, which covers what
             // is past its round corners in the sheet's color.
             if let Row::Picture(p) = &*entry.row {
-                if p.embed && p.source.is_none() && covers(&info.sel, line) {
+                if p.embed && covers(&info.sel, line) {
                     rings.push(Bounds::new(point(px(ox + p.x), px(oy + top + p.pad)), size(px(p.w), px(p.h))));
                 }
             }
@@ -3249,7 +3343,7 @@ impl Element for EditorElement {
                 let (before, was_focused) = (e.sel, e.focus.is_focused(window));
                 // Under the last line, on a page the editor fills: the
                 // caret at the words' end.
-                if e.under_words(y) {
+                if e.below_all(x, y) {
                     e.press_below(ev.modifiers.shift, window, cx);
                     return;
                 }
@@ -3548,8 +3642,7 @@ impl Editor {
             self.select_for_menu(x, y, cx);
         }
         let table = place.and_then(|p| self.cell_of(p)).and_then(|c| Some((c, Scope::Cell, self.table_facts(c)?)));
-        let blank = !self.locked() && self.doc.line(self.sel.head.line).trim().is_empty() && table.is_none();
-        MenuAt { link: None, issue, table, blank, ..Default::default() }
+        MenuAt { link: None, issue, table, ..Default::default() }
     }
 
     /// A card of a page of the web stands on `line`: it has no file.
@@ -3678,7 +3771,28 @@ impl Editor {
 
 #[cfg(test)]
 mod tests {
-    use super::{link_href, link_words, one_edit};
+    use super::{heading_change, link_href, link_words, list_change, one_edit, Making};
+    use std::ops::Range;
+
+    #[test]
+    fn headings_and_lists_take_each_others_place() {
+        let put = |text: &str, change: Option<(Range<usize>, String)>| match change {
+            Some((cut, with)) => format!("{}{with}{}", &text[..cut.start], &text[cut.end..]),
+            None => text.to_string(),
+        };
+        let heading = |text: &str, size| put(text, heading_change(text, size));
+        let list = |text: &str, kind, off| put(text, list_change(text, 0, kind, off));
+        assert_eq!(heading("Beds", 2), "## Beds");
+        assert_eq!(heading("# Beds", 3), "### Beds");
+        assert_eq!(heading("## Beds", 0), "Beds");
+        assert_eq!(heading("- [x] Beds", 1), "# Beds");
+        assert_eq!(heading("> Beds", 1), "> # Beds");
+        assert_eq!(list("## Beds", Making::Tasks, false), "- [ ] Beds");
+        assert_eq!(list("- [ ] Beds", Making::Tasks, true), "Beds");
+        assert_eq!(list("  - Beds", Making::Numbers, false), "  1. Beds");
+        assert_eq!(list("> 1. Beds", Making::Bullets, false), "> - Beds");
+        assert_eq!(list("Beds", Making::Bullets, false), "- Beds");
+    }
 
     #[test]
     fn a_link_is_written_so_markdown_reads_it_whole() {

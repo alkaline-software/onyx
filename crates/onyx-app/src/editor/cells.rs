@@ -495,22 +495,15 @@ impl Editor {
         self.doc.end_step();
     }
 
-    /// A table to write in, where the caret is, with the caret in its
-    /// first cell.
+    /// A table to write in, with the caret in its first cell, where Insert
+    /// puts a block (`block_place`).
     pub fn insert_table(&mut self, cx: &mut Context<Self>) {
         if self.locked() {
             return;
         }
-        let at = self.sel.head;
-        let line = "|  |  |  |";
-        let sep = "| --- | --- | --- |";
-        let lead = if self.doc.line(at.line).trim().is_empty() { "" } else { "\n\n" };
-        let text = format!("{lead}{line}\n{sep}\n{line}\n{line}\n");
-        let end = self.doc.replace(self.sel.range().0, self.sel.range().1, &text, self.sel);
-        let first = end.line - 4;
-        self.sel = Sel::caret(Pos::new(first, 2));
-        self.after_edit(cx);
-        self.doc.end_step();
+        let (from, to) = self.block_place();
+        let row = "|  |  |  |";
+        self.put_block(from, to, &format!("{row}\n| --- | --- | --- |\n{row}\n{row}"), Some(2), cx);
     }
 
     /// Where the pointer is in a table, kept for its handles; off every

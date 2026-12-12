@@ -47,9 +47,10 @@ pub struct UiState {
     /// page it takes, the app's own, not a note's.
     pub source_open: Option<bool>,
     pub source_share: Option<f32>,
-    /// The terminal's width; whether it shows is not kept, as its shells
-    /// are not.
-    pub term_w: Option<f32>,
+    /// Whether Editing Tools show, whatever note or vault is open.
+    pub editing_open: Option<bool>,
+    /// Emaki's panel's width; whether it shows is not kept.
+    pub emaki_w: Option<f32>,
     /// The folder the last PDF went to, where the next save panel opens.
     /// One since moved or gone is passed over for the note's own.
     pub export_folder: Option<PathBuf>,

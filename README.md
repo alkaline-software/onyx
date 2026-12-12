@@ -11,7 +11,7 @@ A note-taking app that keeps your notes as plain markdown files in a folder of y
 - **Tabs by folder.** Notes open in tabs grouped on their folder's pill, and a note's name is edited right above its words.
 - **More than text.** A note can hold pictures, a PDF's pages, another note or a document in a frame, and a web link can stand as a card. Wikilinks find their note anywhere in the vault.
 - **The menu bar note.** Any note, one click away from Onyx's item in the menu bar or ⌃⌥⌘O from any app, with the same tree, tabs and editor as the main window.
-- **A terminal beside the page**, opened in the vault's folder.
+- **Emaki beside the page**, an agent that works in the vault, when [Emaki](https://emaki.lol) is installed.
 - **Export** a note as a PDF, an image, a Word document or a web page, or print it.
 - **Spelling and grammar**, checked as you write.
 - **Folder icons and colors**, kept with the vault so they travel with it.

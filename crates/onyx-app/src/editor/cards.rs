@@ -186,16 +186,10 @@ impl Editor {
         self.doc.end_step();
         let (from, to_pos) = (Pos::new(at.line, 0), Pos::new(at.line, text.len()));
         self.doc.replace(from, to_pos, &line_text, self.sel);
-        self.editing = None;
         self.sel = Sel::caret(Pos::new(own, 0));
+        // Selected whole, when it is a piece now (`hold_objects`).
         self.after_edit(cx);
         self.doc.end_step();
-        // Selected whole, not opened as words, as the caret an edit leaves
-        // on a piece's line would have it.
-        self.editing = None;
-        if self.object_line(own) {
-            self.sel = self.object_sel(own);
-        }
         cx.notify();
     }
 }

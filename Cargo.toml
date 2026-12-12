@@ -40,12 +40,11 @@ gpui-component-assets = { path = "vendor/gpui-component/crates/assets" }
 # system's guess of where a finger is going (vendor/gpui_ios/UPSTREAM.md).
 [patch."https://github.com/zed-industries/zed"]
 gpui_ios = { path = "vendor/gpui_ios" }
+# Its renderer, which draws a frame another app made: Emaki's panel
+# (vendor/gpui_apple/UPSTREAM.md).
+gpui_apple = { path = "vendor/gpui_apple" }
 
 # The Objective-C blocks crate under gpui's Mac backend, changed so a
 # future Rust still compiles it without a word (vendor/block/UPSTREAM.md).
 [patch.crates-io]
 block = { path = "vendor/block" }
-# The terminal's screen model, with a wide character cut by a resize
-# cleared, a resize that reflows, and the prompt's marks
-# (vendor/vt100/UPSTREAM.md).
-vt100 = { path = "vendor/vt100" }

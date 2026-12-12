@@ -3,10 +3,11 @@
 //! the menu bar note (`menubar.rs`). What it offers goes by what was
 //! pressed (`MenuAt`): a piece's link and how it shows, a picture's size
 //! and place, a file's choices, a link's, a marked word's corrections, the
-//! words' Cut, Copy and Paste, a table's rows and columns, Delete for a
-//! piece. What only the note's editor does is done here; what the window
-//! does (a link followed, a file opened, Export, a word learned for every
-//! note) is handed back as `Asked`.
+//! words' Cut, Copy and Paste, a table's rows and columns, Insert's
+//! choices in words that take a change, Delete for a piece. What only the
+//! note's editor does is done here; what the window does (a link followed,
+//! a file opened, Export, a word learned for every note, a picker of
+//! Insert's) is handed back as `Asked`.
 
 use std::path::PathBuf;
 
@@ -44,6 +45,9 @@ pub(crate) enum Asked {
     /// A marked word learned, or let be.
     Learn(MenuIssue),
     Ignore(MenuIssue),
+    /// Insert's choice, into that note (`insert::bring`), which a picker
+    /// the window shows may answer.
+    Insert(crate::insert::Kind, Entity<Editor>),
 }
 
 impl NoteMenu {
@@ -152,9 +156,9 @@ impl NoteMenu {
                 let at = what.table.as_ref().map_or(0, |(cell, _, _)| cell.row);
                 let col = what.table.as_ref().map_or(0, |(cell, _, _)| cell.col);
                 items.extend(table_entries(*scope, facts, at, col));
-            } else if what.blank && !locked {
+            } else if !locked {
                 items.push(Entry::Rule);
-                items.push(Entry::choice("table-new", "icons/table.svg", t("Insert Table")));
+                items.extend(crate::insert::entries());
             }
             if note && what.table.as_ref().is_none_or(|(_, s, _)| *s == Scope::Cell) {
                 items.push(Entry::Rule);
@@ -230,9 +234,9 @@ impl NoteMenu {
             }
             "canvas-export" => return Asked::Export,
             "canvas-print" => return Asked::Print,
-            "table-new" => {
-                if let Some(editor) = editor {
-                    editor.update(cx, |e, cx| e.insert_table(cx));
+            id if crate::insert::kind(id).is_some() => {
+                if let (Some(kind), Some(editor)) = (crate::insert::kind(id), editor) {
+                    return Asked::Insert(kind, editor);
                 }
             }
             "no-fix" => {}

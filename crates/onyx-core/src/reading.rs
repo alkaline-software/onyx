@@ -251,7 +251,7 @@ fn size_of(bytes: &[u8], ext: &str) -> Option<(u32, u32)> {
         let view: Vec<f32> = attr("viewBox")?.split([' ', ',']).filter(|s| !s.is_empty()).filter_map(|s| s.parse().ok()).collect();
         return (view.len() == 4 && view[2] > 0. && view[3] > 0.).then(|| (view[2].round() as u32, view[3].round() as u32));
     }
-    image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_dimensions().ok()
+    crate::preview::picture_size(std::io::Cursor::new(bytes))
 }
 
 enum Frame {

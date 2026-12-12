@@ -7,6 +7,7 @@ mod card;
 mod csd;
 mod editor;
 mod embed;
+mod emaki;
 #[cfg(not(target_os = "ios"))]
 mod export;
 // No Export on an iPhone or an iPad yet: the sheet with nothing in it.
@@ -20,6 +21,7 @@ mod folder_look;
 mod glass;
 mod fonts;
 mod i18n;
+mod insert;
 mod langs;
 mod layout;
 mod lines;
@@ -35,12 +37,6 @@ mod settings;
 mod shell;
 mod tabs;
 mod source;
-#[cfg(not(target_os = "ios"))]
-mod terminal;
-// No shell on an iPhone or an iPad: the terminal with nothing in it.
-#[cfg(target_os = "ios")]
-#[path = "terminal_none.rs"]
-mod terminal;
 mod sublime;
 mod sys;
 mod tables;
@@ -53,7 +49,7 @@ use gpui_component::Root;
 
 use i18n::t;
 use onyx_core::config::Config;
-use shell::{GoHome, ZoomIn, ZoomOut, ZoomReset, CloseTab, Escape, ExportPdf, PrintNote, FindInNote, FindNext, FindPrev, NewFolder, NewNote, NewVault, CloseVault, ReopenTab, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, OpenSettings, ChooseContainer, Shell, ToggleSearch, ToggleSidebar, ToggleSource, ToggleTerminal, KEY_CONTEXT, MIN_W};
+use shell::{GoHome, ZoomIn, ZoomOut, ZoomReset, CloseTab, Escape, ExportPdf, PrintNote, FindInNote, FindNext, FindPrev, NewFolder, NewNote, NewVault, CloseVault, ReopenTab, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, OpenSettings, ChooseContainer, Shell, ToggleSearch, ToggleSidebar, ToggleSource, ToggleEditing, ToggleEmaki, KEY_CONTEXT, MIN_W};
 
 actions!(onyx_app, [Quit, CloseWindow, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen]);
 
@@ -114,13 +110,13 @@ fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         crate::sys::key("secondary-8", Tab8, None, cx),
         crate::sys::key("secondary-9", Tab9, None, cx),
         crate::sys::key("secondary-shift-m", ToggleSource, None, cx),
-        crate::sys::key("secondary-shift-s", ToggleTerminal, None, cx),
+        crate::sys::key("secondary-shift-a", ToggleEmaki, None, cx),
+        crate::sys::key("secondary-shift-f", ToggleEditing, None, cx),
         crate::sys::key("secondary-q", Quit, None, cx),
     ];
     keys.extend(editor::key_bindings(cx));
     keys.extend(sublime::bindings(cx));
     keys.extend(embed::key_bindings(cx));
-    keys.extend(terminal::key_bindings(cx));
     keys.extend(shell::tree_keys(cx));
     if cfg!(target_os = "macos") {
         keys.extend([crate::sys::key("secondary-h", Hide, None, cx), crate::sys::key("secondary-alt-h", HideOthers, None, cx), crate::sys::key("secondary-m", Minimize, None, cx), crate::sys::key("ctrl-secondary-f", ToggleFullScreen, None, cx)]);
@@ -188,7 +184,7 @@ pub(crate) fn app_menus() -> Vec<Menu> {
     menus.push(Menu {
         name: t("View").into(),
         disabled: false,
-        items: vec![MenuItem::action(t("Home"), GoHome), MenuItem::separator(), MenuItem::action(t("Markdown Source"), ToggleSource), MenuItem::action(t("Shell Terminal"), ToggleTerminal), MenuItem::separator(), MenuItem::action(t("Zoom In"), ZoomIn), MenuItem::action(t("Zoom Out"), ZoomOut), MenuItem::action(t("Reset Zoom"), ZoomReset), MenuItem::separator(), MenuItem::action(t("Search…"), ToggleSearch), MenuItem::separator(), MenuItem::action(t("Toggle Sidebar"), ToggleSidebar)],
+        items: vec![MenuItem::action(t("Home"), GoHome), MenuItem::separator(), MenuItem::action(t("Editing Tools"), ToggleEditing), MenuItem::action(t("Markdown Source"), ToggleSource), MenuItem::action("Emaki", ToggleEmaki), MenuItem::separator(), MenuItem::action(t("Zoom In"), ZoomIn), MenuItem::action(t("Zoom Out"), ZoomOut), MenuItem::action(t("Reset Zoom"), ZoomReset), MenuItem::separator(), MenuItem::action(t("Search…"), ToggleSearch), MenuItem::separator(), MenuItem::action(t("Toggle Sidebar"), ToggleSidebar)],
     });
     menus.push(Menu { name: t("Window").into(), disabled: false, items: vec![MenuItem::action(t("Minimize"), Minimize), MenuItem::action(t("Zoom"), Zoom), MenuItem::action(t("Toggle Full Screen"), ToggleFullScreen)] });
     menus

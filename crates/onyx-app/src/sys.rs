@@ -25,6 +25,8 @@ pub enum EditChoice {
     Fix(String),
     Learn,
     Ignore,
+    /// Insert's own menu, at the caret (`insert.rs`).
+    Insert,
 }
 
 impl EditChoice {
@@ -39,6 +41,7 @@ impl EditChoice {
             EditChoice::Fix(with) => with.clone(),
             EditChoice::Learn => crate::i18n::t("Learn Spelling").to_string(),
             EditChoice::Ignore => crate::i18n::t("Ignore").to_string(),
+            EditChoice::Insert => crate::i18n::t("Insert…").to_string(),
         }
     }
 }
@@ -319,6 +322,278 @@ mod photos {
             let picker: Retained<AnyObject> = msg_send![msg_send![picker_class, alloc], initWithConfiguration: &*config];
             let _: () = msg_send![&*picker, setDelegate: &*delegate];
             KEPT.with(|k| *k.borrow_mut() = Some(delegate));
+            let _: () = msg_send![&*top, presentViewController: &*picker, animated: true, completion: std::ptr::null::<AnyObject>()];
+        }
+    }
+}
+
+/// Pictures chosen in the system's open panel for Insert Image…, several
+/// at once: only the kinds a note draws (`vault::PICTURE_EXTS`) can be
+/// chosen. The answer is what was chosen, none when the panel is let go.
+/// A Mac's; Windows and Linux have gpui's panel, which takes any file
+/// (`insert.rs`).
+#[cfg(target_os = "macos")]
+pub fn choose_pictures() -> futures::channel::oneshot::Receiver<Vec<std::path::PathBuf>> {
+    use block2::RcBlock;
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    let (tx, rx) = futures::channel::oneshot::channel();
+    let Some(class) = AnyClass::get(c"NSOpenPanel") else {
+        let _ = tx.send(Vec::new());
+        return rx;
+    };
+    // SAFETY: AppKit's open panel made, set and begun on the main thread,
+    // as gpui's own is; the block holds the panel until it answers.
+    unsafe {
+        let panel: Retained<AnyObject> = msg_send![class, openPanel];
+        let _: () = msg_send![&*panel, setCanChooseFiles: true];
+        let _: () = msg_send![&*panel, setCanChooseDirectories: false];
+        let _: () = msg_send![&*panel, setAllowsMultipleSelection: true];
+        let _: () = msg_send![&*panel, setPrompt: &*NSString::from_str(&crate::i18n::t("Insert"))];
+        let kinds: Vec<Retained<NSString>> = onyx_core::vault::PICTURE_EXTS.iter().map(|e| NSString::from_str(e)).collect();
+        let _: () = msg_send![&*panel, setAllowedFileTypes: &*NSArray::from_retained_slice(&kinds)];
+        let answer = std::cell::RefCell::new(Some((panel.clone(), tx)));
+        let done = RcBlock::new(move |response: isize| {
+            let Some((panel, tx)) = answer.borrow_mut().take() else { return };
+            // NSModalResponseOK.
+            let paths = if response == 1 {
+                // SAFETY: the panel's chosen files, read as it answers.
+                let urls: Retained<NSArray<NSURL>> = msg_send![&*panel, URLs];
+                urls.iter().filter_map(|u| u.path()).map(|p| std::path::PathBuf::from(p.to_string())).collect()
+            } else {
+                Vec::new()
+            };
+            let _ = tx.send(paths);
+        });
+        let _: () = msg_send![&*panel, beginWithCompletionHandler: &*done];
+    }
+    rx
+}
+
+/// Pictures chosen in the system's own picker of the photos for Insert
+/// Image…, several at once, in the order chosen, each written into a
+/// folder of its own under `dir` and named as the library names it: a
+/// PNG, a GIF or a JPEG as the library keeps it, anything else (an
+/// iPhone's HEIC) as a JPEG, which every app draws. None when the picker
+/// is let go. An iPhone's and an iPad's.
+#[cfg(target_os = "ios")]
+pub fn pick_photos(dir: std::path::PathBuf) -> futures::channel::oneshot::Receiver<Vec<std::path::PathBuf>> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    match objc2::MainThreadMarker::new() {
+        Some(mtm) => insert_pick::photos(dir, tx, mtm),
+        None => drop(tx),
+    }
+    rx
+}
+
+/// Files chosen in the system's own picker of Files for Insert File…,
+/// several at once, as copies the system makes in the app's own folder,
+/// so a file of any place Files reaches comes in. None when the picker is
+/// let go. An iPhone's and an iPad's.
+#[cfg(target_os = "ios")]
+pub fn pick_files() -> futures::channel::oneshot::Receiver<Vec<std::path::PathBuf>> {
+    let (tx, rx) = futures::channel::oneshot::channel();
+    match objc2::MainThreadMarker::new() {
+        Some(mtm) => insert_pick::files(tx, mtm),
+        None => drop(tx),
+    }
+    rx
+}
+
+#[cfg(target_os = "ios")]
+mod insert_pick {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+    use std::sync::{Arc, Mutex};
+
+    use block2::RcBlock;
+    use futures::channel::oneshot::Sender;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, NSObject, NSObjectProtocol};
+    use objc2::{define_class, msg_send, DefinedClass, MainThreadMarker, MainThreadOnly};
+    use objc2_foundation::{NSArray, NSError, NSString, NSURL};
+    use objc2_ui_kit::UIImage;
+
+    #[link(name = "PhotosUI", kind = "framework")]
+    unsafe extern "C" {}
+    #[link(name = "UniformTypeIdentifiers", kind = "framework")]
+    unsafe extern "C" {}
+
+    type Answer = Sender<Vec<PathBuf>>;
+
+    /// The pictures' answers, from whichever queue each comes on, sent
+    /// whole once the last is in.
+    struct Gather {
+        left: usize,
+        got: Vec<Option<PathBuf>>,
+        tx: Option<Answer>,
+    }
+
+    fn put(gather: &Mutex<Gather>, i: usize, file: Option<PathBuf>) {
+        let Ok(mut g) = gather.lock() else { return };
+        g.got[i] = file;
+        g.left -= 1;
+        if g.left == 0 {
+            if let Some(tx) = g.tx.take() {
+                let _ = tx.send(g.got.drain(..).flatten().collect());
+            }
+        }
+    }
+
+    define_class!(
+        // Told what the picker of the photos chose.
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        #[name = "OnyxInsertPhotos"]
+        #[ivars = RefCell<Option<(PathBuf, Answer)>>]
+        struct Photos;
+
+        unsafe impl NSObjectProtocol for Photos {}
+
+        impl Photos {
+            #[unsafe(method(picker:didFinishPicking:))]
+            fn picked(&self, picker: &AnyObject, results: &NSArray) {
+                // SAFETY: the picker is a view controller, let go on the main thread.
+                let _: () = unsafe { msg_send![picker, dismissViewControllerAnimated: true, completion: std::ptr::null::<AnyObject>()] };
+                let Some((dir, tx)) = self.ivars().borrow_mut().take() else { return };
+                let n = results.count();
+                if n == 0 {
+                    let _ = tx.send(Vec::new());
+                    return;
+                }
+                let gather = Arc::new(Mutex::new(Gather { left: n, got: vec![None; n], tx: Some(tx) }));
+                for i in 0..n {
+                    // SAFETY: a picker's result has an item provider.
+                    let provider: Retained<AnyObject> = unsafe { msg_send![&*results.objectAtIndex(i), itemProvider] };
+                    let folder = dir.join(i.to_string());
+                    if std::fs::create_dir_all(&folder).is_err() {
+                        put(&gather, i, None);
+                        continue;
+                    }
+                    photo(&provider, folder, gather.clone(), i);
+                }
+            }
+        }
+    );
+
+    define_class!(
+        // Told what the picker of Files chose.
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        #[name = "OnyxInsertFiles"]
+        #[ivars = RefCell<Option<Answer>>]
+        struct Files;
+
+        unsafe impl NSObjectProtocol for Files {}
+
+        impl Files {
+            #[unsafe(method(documentPicker:didPickDocumentsAtURLs:))]
+            fn picked(&self, _picker: &AnyObject, urls: &NSArray) {
+                let Some(tx) = self.ivars().borrow_mut().take() else { return };
+                let paths = (0..urls.count()).filter_map(|i| urls.objectAtIndex(i).downcast_ref::<NSURL>().and_then(|u| u.path())).map(|p| PathBuf::from(p.to_string())).collect();
+                let _ = tx.send(paths);
+            }
+
+            #[unsafe(method(documentPickerWasCancelled:))]
+            fn cancelled(&self, _picker: &AnyObject) {
+                if let Some(tx) = self.ivars().borrow_mut().take() {
+                    let _ = tx.send(Vec::new());
+                }
+            }
+        }
+    );
+
+    thread_local! {
+        static KEPT_PHOTOS: RefCell<Option<Retained<Photos>>> = const { RefCell::new(None) };
+        static KEPT_FILES: RefCell<Option<Retained<Files>>> = const { RefCell::new(None) };
+    }
+
+    /// One picture written into `folder`: as the library keeps it where
+    /// every app draws that kind, else drawn and written as a JPEG.
+    fn photo(provider: &AnyObject, folder: PathBuf, gather: Arc<Mutex<Gather>>, i: usize) {
+        // SAFETY: the provider's suggested name, or none.
+        let name: Option<Retained<NSString>> = unsafe { msg_send![provider, suggestedName] };
+        let name = name.map(|n| n.to_string().replace(['/', ':'], " ")).filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Photo".to_string());
+        for (kind, ext) in [("public.png", "png"), ("com.compuserve.gif", "gif"), ("public.jpeg", "jpg")] {
+            let kind = NSString::from_str(kind);
+            // SAFETY: asked of an item provider on the main thread.
+            let has: bool = unsafe { msg_send![provider, hasItemConformingToTypeIdentifier: &*kind] };
+            if !has {
+                continue;
+            }
+            let to = folder.join(format!("{name}.{ext}"));
+            // The file is the provider's only while the block runs: copied there.
+            let done = RcBlock::new(move |url: *mut NSURL, _error: *mut NSError| {
+                // SAFETY: the provider hands a file's URL, or nothing.
+                let url = unsafe { url.as_ref() };
+                let kept = url.and_then(|u| u.path()).and_then(|p| std::fs::copy(p.to_string(), &to).ok()).map(|_| to.clone());
+                put(&gather, i, kept);
+            });
+            // SAFETY: a file asked of the provider with a block that lives as long as the call needs it.
+            let _: Retained<AnyObject> = unsafe { msg_send![provider, loadFileRepresentationForTypeIdentifier: &*kind, completionHandler: &*done] };
+            return;
+        }
+        let Some(image_class) = AnyClass::get(c"UIImage") else {
+            put(&gather, i, None);
+            return;
+        };
+        let to = folder.join(format!("{name}.jpg"));
+        let done = RcBlock::new(move |object: *mut AnyObject, _error: *mut NSError| {
+            // SAFETY: the provider hands a UIImage, as it was asked for one, or nothing.
+            let image = unsafe { object.as_ref() }.and_then(|o| o.downcast_ref::<UIImage>());
+            let kept = image.and_then(|image| image.jpeg_representation(0.9)).and_then(|jpeg| std::fs::write(&to, jpeg.to_vec()).ok()).map(|_| to.clone());
+            put(&gather, i, kept);
+        });
+        // SAFETY: a UIImage asked of the provider with a block that lives as long as the call needs it.
+        let _: Retained<AnyObject> = unsafe { msg_send![provider, loadObjectOfClass: image_class, completionHandler: &*done] };
+    }
+
+    pub(super) fn photos(dir: PathBuf, tx: Answer, mtm: MainThreadMarker) {
+        let (Some(config_class), Some(filter_class), Some(picker_class), Some(top)) = (AnyClass::get(c"PHPickerConfiguration"), AnyClass::get(c"PHPickerFilter"), AnyClass::get(c"PHPickerViewController"), super::look::top(mtm)) else {
+            let _ = tx.send(Vec::new());
+            return;
+        };
+        let delegate = Photos::alloc(mtm).set_ivars(RefCell::new(Some((dir, tx))));
+        // SAFETY: PhotosUI's own classes made and set as its header has
+        // them, on the main thread; the delegate is kept, as the picker
+        // keeps it weakly. Any number of pictures, numbered in the order
+        // chosen (`PHPickerConfigurationSelectionOrdered`), and handed as
+        // a kind any app reads (`…AssetRepresentationModeCompatible`).
+        unsafe {
+            let delegate: Retained<Photos> = msg_send![super(delegate), init];
+            let config: Retained<AnyObject> = msg_send![config_class, new];
+            let filter: Retained<AnyObject> = msg_send![filter_class, imagesFilter];
+            let _: () = msg_send![&*config, setFilter: &*filter];
+            let _: () = msg_send![&*config, setSelectionLimit: 0isize];
+            let _: () = msg_send![&*config, setSelection: 1isize];
+            let _: () = msg_send![&*config, setPreferredAssetRepresentationMode: 2isize];
+            let picker: Retained<AnyObject> = msg_send![msg_send![picker_class, alloc], initWithConfiguration: &*config];
+            let _: () = msg_send![&*picker, setDelegate: &*delegate];
+            KEPT_PHOTOS.with(|k| *k.borrow_mut() = Some(delegate));
+            let _: () = msg_send![&*top, presentViewController: &*picker, animated: true, completion: std::ptr::null::<AnyObject>()];
+        }
+    }
+
+    pub(super) fn files(tx: Answer, mtm: MainThreadMarker) {
+        let (Some(picker_class), Some(type_class), Some(top)) = (AnyClass::get(c"UIDocumentPickerViewController"), AnyClass::get(c"UTType"), super::look::top(mtm)) else {
+            let _ = tx.send(Vec::new());
+            return;
+        };
+        let delegate = Files::alloc(mtm).set_ivars(RefCell::new(Some(tx)));
+        // SAFETY: UIKit's picker of Files made and set as its header has
+        // it, on the main thread, for any item, as copies; the delegate is
+        // kept, as the picker keeps it weakly.
+        unsafe {
+            let delegate: Retained<Files> = msg_send![super(delegate), init];
+            let item: Option<Retained<AnyObject>> = msg_send![type_class, typeWithIdentifier: &*NSString::from_str("public.item")];
+            let Some(item) = item else { return };
+            let kinds = NSArray::from_retained_slice(&[item]);
+            let picker: Retained<AnyObject> = msg_send![msg_send![picker_class, alloc], initForOpeningContentTypes: &*kinds, asCopy: true];
+            let _: () = msg_send![&*picker, setAllowsMultipleSelection: true];
+            let _: () = msg_send![&*picker, setDelegate: &*delegate];
+            KEPT_FILES.with(|k| *k.borrow_mut() = Some(delegate));
             let _: () = msg_send![&*top, presentViewController: &*picker, animated: true, completion: std::ptr::null::<AnyObject>()];
         }
     }
@@ -1244,7 +1519,9 @@ pub const OPEN_FOLDER_LABEL: &str = if cfg!(target_os = "macos") {
 /// ImageIO reads it at that size (a JPEG or HEIC from its smaller scales
 /// of itself), never at its own: a photo of 6000 × 6000 decoded whole is
 /// 145 MB, which the allocator kept long after a square of 100 was cut
-/// from it. Elsewhere it is read whole and made smaller.
+/// from it. Elsewhere it is read whole, turned as its camera says (an
+/// iPhone's photo is kept as the sensor saw it, with the turn written
+/// beside it), and made smaller.
 #[cfg(target_os = "macos")]
 pub fn picture_at_most(path: &std::path::Path, most: u32) -> Option<(u32, u32, Vec<u8>)> {
     picture_io::at_most(path, most).or_else(|| picture_whole(path, most))
@@ -1255,8 +1532,20 @@ pub fn picture_at_most(path: &std::path::Path, most: u32) -> Option<(u32, u32, V
     picture_whole(path, most)
 }
 
+/// A picture's width and height as it is shown, from the top of its file:
+/// the two change places where its camera says it stands on its side, as
+/// the pixels of `picture_at_most` do. Every box a picture is drawn in is
+/// shaped by this, or an upright photo is squeezed into a wide one.
+pub fn picture_size(path: &std::path::Path) -> Option<(u32, u32)> {
+    onyx_core::preview::picture_size(std::io::BufReader::new(std::fs::File::open(path).ok()?))
+}
+
 fn picture_whole(path: &std::path::Path, most: u32) -> Option<(u32, u32, Vec<u8>)> {
-    let picture = image::open(path).ok()?;
+    use image::ImageDecoder as _;
+    let mut decoder = image::ImageReader::open(path).ok()?.with_guessed_format().ok()?.into_decoder().ok()?;
+    let turn = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(turn);
     let picture = if picture.width() > most || picture.height() > most { picture.thumbnail(most, most) } else { picture };
     let rgba = picture.into_rgba8();
     let (w, h) = rgba.dimensions();
@@ -2312,4 +2601,150 @@ pub fn launched_at_login() -> bool {
 #[cfg(not(target_os = "macos"))]
 pub fn launched_at_login() -> bool {
     false
+}
+
+// -- Emaki's panel (`emaki.rs`, `docs/emaki.md`) -----------------------------
+
+/// What there is of Emaki on this computer.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub enum EmakiApp {
+    /// One that can be a panel beside another app.
+    Here(std::path::PathBuf),
+    /// Only one from before it could.
+    Old,
+    Missing,
+}
+
+#[cfg(target_os = "macos")]
+const EMAKI_ID: &str = "com.pingfanhu.emaki";
+
+/// Emaki's copies, as the system knows them: the person's, and a build of
+/// its own on a developer's Mac. `ONYX_EMAKI` names one for a probe (or
+/// says `missing` or `old`).
+#[cfg(target_os = "macos")]
+pub fn emaki_app() -> EmakiApp {
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSNumber, NSString};
+    let speaks = |app: &std::path::Path| {
+        let plist = objc2_foundation::NSURL::fileURLWithPath(&NSString::from_str(&app.join("Contents/Info.plist").to_string_lossy()));
+        // SAFETY: a property list read into Foundation's own types, and
+        // the value is asked its class before it is taken.
+        let said = unsafe { objc2_foundation::NSDictionary::<NSString, objc2::runtime::AnyObject>::dictionaryWithContentsOfURL_error(&plist) };
+        said.ok().and_then(|d| d.objectForKey(&NSString::from_str("EmakiBeside"))).and_then(|v| v.downcast::<NSNumber>().ok()).is_some_and(|n| n.intValue() >= 1)
+    };
+    let named = std::env::var_os("ONYX_EMAKI").filter(|p| !p.is_empty()).map(std::path::PathBuf::from);
+    let all: Vec<std::path::PathBuf> = match &named {
+        Some(p) if p.as_os_str() == "missing" => Vec::new(),
+        Some(p) if p.as_os_str() == "old" => return EmakiApp::Old,
+        Some(p) => vec![p.clone()],
+        None => [EMAKI_ID.to_string(), format!("{EMAKI_ID}.dev")]
+            .iter()
+            .flat_map(|id| NSWorkspace::sharedWorkspace().URLsForApplicationsWithBundleIdentifier(&NSString::from_str(id)).to_vec())
+            .filter_map(|u| u.path().map(|p| std::path::PathBuf::from(p.to_string())))
+            .filter(|p| p.join("Contents/MacOS/Emaki").is_file())
+            .collect(),
+    };
+    match all.iter().find(|p| speaks(p)) {
+        Some(p) => EmakiApp::Here(p.clone()),
+        None if all.is_empty() => EmakiApp::Missing,
+        None => EmakiApp::Old,
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn emaki_app() -> EmakiApp {
+    EmakiApp::Missing
+}
+
+/// Emaki started as a panel's, a copy of its own beside the one the
+/// person may have open, with the environment the Dock gives. It makes
+/// itself its own app at once (Emaki's `docs/beside.md`), so what it may
+/// read is what Emaki was allowed, and it has no Dock icon.
+#[cfg(unix)]
+pub fn start_emaki(app: &std::path::Path, socket: &std::path::Path) -> std::io::Result<()> {
+    use std::process::Stdio;
+    let mut emaki = onyx_core::process::command(app.join("Contents/MacOS/Emaki"));
+    emaki.env_clear().env("PATH", "/usr/bin:/bin:/usr/sbin:/sbin");
+    // A probe's EMAKI_HOME and the agents' scratch folders go with it.
+    let kept = ["HOME", "USER", "LOGNAME", "SHELL", "TMPDIR", "SSH_AUTH_SOCK", "LANG", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "ANTIGRAVITY_CLI_HOME"];
+    for (key, value) in std::env::vars_os().filter(|(k, _)| k.to_str().is_some_and(|k| kept.contains(&k) || k.starts_with("EMAKI_"))) {
+        emaki.env(key, value);
+    }
+    let log = if std::env::var_os("ONYX_GO").is_some() { Stdio::inherit() } else { Stdio::null() };
+    let mut child = emaki.arg("--beside").arg(socket).stdin(Stdio::null()).stdout(Stdio::null()).stderr(log).spawn()?;
+    std::thread::spawn(move || child.wait());
+    Ok(())
+}
+
+/// The person's Emaki itself, in front.
+pub fn open_emaki() {
+    #[cfg(target_os = "macos")]
+    {
+        if let Ok(mut child) = onyx_core::process::command("/usr/bin/open").args(["-b", EMAKI_ID]).spawn() {
+            std::thread::spawn(move || child.wait());
+        }
+    }
+}
+
+/// A frame of Emaki's panel: a surface of graphics memory Emaki drew in,
+/// held while this is, so it is not drawn in again meanwhile.
+#[cfg(target_os = "macos")]
+#[derive(Clone)]
+pub struct Frame {
+    pixels: objc2_core_foundation::CFRetained<objc2_core_video::CVPixelBuffer>,
+    scale: f32,
+}
+
+// SAFETY: a pixel buffer may be held, handed on and let go of on any
+// thread; what it holds is only ever read here, by the renderer.
+#[cfg(target_os = "macos")]
+unsafe impl Send for Frame {}
+
+#[cfg(target_os = "macos")]
+impl Frame {
+    /// The surface of that number, unless it is gone or of no size.
+    pub fn new(surface: u32, scale: f32) -> Option<Self> {
+        use std::ffi::c_void;
+        #[link(name = "IOSurface", kind = "framework")]
+        #[link(name = "CoreVideo", kind = "framework")]
+        #[link(name = "CoreFoundation", kind = "framework")]
+        extern "C" {
+            fn IOSurfaceLookup(id: u32) -> *mut c_void;
+            fn CVPixelBufferCreateWithIOSurface(alloc: *const c_void, surface: *mut c_void, attributes: *const c_void, out: *mut *mut objc2_core_video::CVPixelBuffer) -> i32;
+            fn CFRelease(object: *mut c_void);
+        }
+        // SAFETY: the surface is let go of once the buffer holds it, and
+        // the buffer comes to us retained.
+        let pixels = unsafe {
+            let found = IOSurfaceLookup(surface);
+            if found.is_null() {
+                return None;
+            }
+            let mut out = std::ptr::null_mut();
+            let made = CVPixelBufferCreateWithIOSurface(std::ptr::null(), found, std::ptr::null(), &mut out);
+            CFRelease(found);
+            if made != 0 {
+                return None;
+            }
+            objc2_core_foundation::CFRetained::from_raw(std::ptr::NonNull::new(out)?)
+        };
+        (scale > 0.).then_some(Self { pixels, scale })
+    }
+
+    /// Painted from `at`, a pixel to a pixel.
+    pub fn paint(&self, at: gpui::Point<gpui::Pixels>, window: &mut gpui::Window) {
+        let points = |n: usize| gpui::px(n as f32 / self.scale);
+        let (w, h) = (objc2_core_video::CVPixelBufferGetWidth(&self.pixels), objc2_core_video::CVPixelBufferGetHeight(&self.pixels));
+        window.paint_surface(gpui::Bounds::new(at, gpui::size(points(w), points(h))), self.pixels.clone());
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+#[derive(Clone)]
+pub struct Frame;
+#[cfg(not(target_os = "macos"))]
+impl Frame {
+    pub fn new(_: u32, _: f32) -> Option<Self> {
+        None
+    }
+    pub fn paint(&self, _: gpui::Point<gpui::Pixels>, _: &mut gpui::Window) {}
 }

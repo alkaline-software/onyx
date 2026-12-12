@@ -372,10 +372,6 @@ pub(crate) struct PictureRow {
     /// own (`embed.rs`): every picture's and frame's, but a picture's in a
     /// note shown in a frame.
     pub bar: bool,
-    /// Its line as written, under it, centered, small, as a caption,
-    /// while the caret is in the line (in Live, put there by the bar's
-    /// pencil); `top_pad` stands it under the control.
-    pub source: Option<TextRow>,
     /// Where it stands across the page, which its bar shows.
     pub across: Across,
     /// The room it can grow to: the words' width less the line's inset.
@@ -416,10 +412,6 @@ pub(crate) struct PictureOn {
 /// every piece, as a row's height goes by its kind.
 pub(crate) const PIECE_PAD: f32 = 10.;
 
-/// Between a picture and the caption under it, and under the caption.
-const CAPTION_GAP: f32 = 8.;
-const CAPTION_FOOT: f32 = 6.;
-
 /// A block of HTML as it reads: its rows, each from the block's top.
 pub(crate) struct NestedRow {
     pub rows: Vec<(f32, Row)>,
@@ -459,7 +451,7 @@ impl Row {
             Row::Rule { line_h, .. } => *line_h,
             Row::Table(t) => t.height,
             Row::Nested(n) => n.height,
-            Row::Picture(p) => p.source.as_ref().map_or(p.h + p.pad * 2., |s| s.top_pad + s.flow.height + CAPTION_FOOT + p.pad),
+            Row::Picture(p) => p.h + p.pad * 2.,
         }
     }
 }
@@ -646,7 +638,7 @@ impl Pictures {
         onyx_core::vault::resolve_link_with(root, &note, src, &mut || Arc::new(self.vault_files().iter().filter(|p| onyx_core::vault::is_note(p)).cloned().collect()))
     }
 
-    /// A picture's size in pixels, from the top of its file. A file
+    /// A picture's size in pixels as it is shown, from the top of its file. A file
     /// iCloud has not brought to this device yet has none: it is asked
     /// for, and waited for off the layout (`waiting`, `Editor`'s look at
     /// them), since reading even its first bytes here would hold the
@@ -672,7 +664,7 @@ impl Pictures {
             }
             first
         } else {
-            image::image_dimensions(path).ok()
+            crate::sys::picture_size(path)
         };
         self.sizes.insert(path.to_path_buf(), size);
         size
@@ -770,9 +762,6 @@ pub(crate) struct Reader<'a> {
     pub nested: bool,
     /// A picture's width as a drag of its handle has it: its line, and the width.
     pub resize: Option<(usize, f32)>,
-    /// The line of a picture or a frame whose words the bar's pencil
-    /// opened: its line shows under it, the caret in it.
-    pub editing: Option<usize>,
 }
 
 impl<'a> Reader<'a> {
@@ -964,7 +953,6 @@ impl<'a> Reader<'a> {
                 path.as_ref().is_some_and(|p| pictures.drawn.contains_key(p)).hash(&mut h);
                 path.as_ref().and_then(|p| pictures.embed_heights.get(p)).map(|x| x.to_bits()).hash(&mut h);
                 path.as_ref().and_then(|p| pictures.embed_widths.get(p)).map(|x| x.to_bits()).hash(&mut h);
-                (self.editing == Some(line)).hash(&mut h);
             }
             let key = h.finish();
             let fresh = cache.entries.get(line).is_none_or(|e| e.key != key);
@@ -1362,7 +1350,7 @@ impl<'a> Reader<'a> {
         }
         // A picture on a line of its own, in markdown or in HTML, stands as
         // a picture whether the caret is on its line or not.
-        if let Some(row) = self.picture_row(line, revealed, width, theme, window) {
+        if let Some(row) = self.picture_row(line, width) {
             return row;
         }
         if !revealed {
@@ -1761,13 +1749,13 @@ impl<'a> Reader<'a> {
         })
     }
 
-    fn picture_row(&self, line: usize, revealed: bool, width: f32, theme: &gpui_component::Theme, window: &mut Window) -> Option<Row> {
+    fn picture_row(&self, line: usize, width: f32) -> Option<Row> {
         let on = self.picture_on(line)?;
         let info = &self.analysis.lines[line];
         let inset = self.inset_of(info);
         let room = (width - inset).max(40.);
         if let Some(size) = on.card {
-            return self.card_row(line, &on, size, inset, room);
+            return self.card_row(&on, size, inset, room);
         }
         let mut pictures = self.pictures.borrow_mut();
         let path = pictures.find(&on.src)?;
@@ -1821,32 +1809,14 @@ impl<'a> Reader<'a> {
                 Across::End => room - cw,
                 Across::Start => 0.,
             };
-        // The caption: small and quiet, centered under the control, no
-        // narrower than a short line of words: the line whole, as written,
-        // once the bar's pencil put the caret there (`editor/picture.rs`).
-        let source = (revealed && self.editing == Some(line)).then(|| {
-            let len = self.doc.line(line).len();
-            let (styles, links) = self.styled(line, FontWeight::NORMAL, false, false, &[], theme);
-            let styles: Vec<St> = styles.into_iter().map(|st| St { color: theme.muted_foreground, ..st }).collect();
-            let wide = cw.max(room.min(360.)).min(room);
-            let left = (x + cw / 2. - wide / 2.).clamp(inset, inset + room - wide);
-            let small = (self.look.text_px * 0.8).round();
-            let flow = self.flow(line, 0..len, &styles, &links, &[], small, (small * 1.5).round(), wide, TextAlign::Center, theme.muted_foreground, window);
-            TextRow { flow, inset: left, top_pad: PIECE_PAD + ph + CAPTION_GAP, widgets: Vec::new() }
-        });
-        Some(Row::Picture(PictureRow { path, x, w: cw, h: ph, bar, source, across, room, natural: (natural, tall), embed, card: None, web: false, href: String::new(), pad: PIECE_PAD }))
+        Some(Row::Picture(PictureRow { path, x, w: cw, h: ph, bar, across, room, natural: (natural, tall), embed, card: None, web: false, href: String::new(), pad: PIECE_PAD }))
     }
 
     /// A link shown as a card: a file it leads to, or a page of the web.
     /// Its height goes by its size alone, and a large one's by its width,
     /// so nothing moves as what it shows arrives (`card.rs`). One that
-    /// leads nowhere stands as the words it is, and so does one with the
-    /// caret in its line.
-    fn card_row(&self, line: usize, on: &PictureOn, size: CardSize, inset: f32, room: f32) -> Option<Row> {
-        // While the caret is in its line, it is its words.
-        if self.editing == Some(line) {
-            return None;
-        }
+    /// leads nowhere stands as the words it is.
+    fn card_row(&self, on: &PictureOn, size: CardSize, inset: f32, room: f32) -> Option<Row> {
         let web = onyx_core::link_card::is_web(&on.src);
         let path = if web { PathBuf::from(&on.src) } else { self.pictures.borrow_mut().find_any(&on.src)? };
         let (w, h) = crate::card::card_size(size, room);
@@ -1860,7 +1830,7 @@ impl<'a> Reader<'a> {
                 Across::End => room - w,
                 Across::Start => 0.,
             };
-        Some(Row::Picture(PictureRow { path, x, w, h, bar: false, source: None, across, room, natural: (w, h), embed: true, card: Some(size), web, href: on.src.clone(), pad: PIECE_PAD }))
+        Some(Row::Picture(PictureRow { path, x, w, h, bar: false, across, room, natural: (w, h), embed: true, card: Some(size), web, href: on.src.clone(), pad: PIECE_PAD }))
     }
 }
 

@@ -39,6 +39,9 @@ pub enum Entry {
     Icons { label: SharedString, items: Vec<Tool> },
     /// A vault, with its mark in the icon's place (`library::Badge`).
     Mark { id: SharedString, mark: crate::shell::library::Badge, label: SharedString, chosen: bool },
+    /// Where what the menu is of stands, on its first line: an icon, the
+    /// folders, and the name. Nothing to press.
+    Place { icon: &'static str, parents: SharedString, name: SharedString },
     /// The line between two groups.
     Rule,
 }
@@ -61,6 +64,26 @@ impl Tool {
 impl Entry {
     pub fn choice(id: impl Into<SharedString>, icon: &'static str, label: impl Into<SharedString>) -> Self {
         Entry::Choice { id: id.into(), icon, label: label.into(), picture: false, chosen: false }
+    }
+
+    /// `Place`, its folders cut from their front to the last of them that
+    /// fit the line a menu has for it.
+    pub fn place(icon: &'static str, parents: &str, name: &str) -> Self {
+        const MOST: usize = 44;
+        let room = MOST.saturating_sub(name.chars().count());
+        let mut left = parents;
+        while left.chars().count() > room {
+            match left.trim_end_matches('/').split_once('/') {
+                Some((first, _)) => left = &left[first.len() + 1..],
+                None => {
+                    left = "";
+                    break;
+                }
+            }
+        }
+        let parents = if left.len() < parents.len() { format!("…/{left}") } else { left.to_string() };
+        let name = if name.chars().count() > MOST { name.chars().take(MOST - 1).chain(['…']).collect() } else { name.to_string() };
+        Entry::Place { icon, parents: parents.into(), name: name.into() }
     }
 
     pub fn danger(id: impl Into<SharedString>, icon: &'static str, label: impl Into<SharedString>) -> Self {
@@ -225,6 +248,18 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
         // The dark palette's border is a shade off the card and cannot be
         // seen on it: a line of the ink, as a hover is.
         Entry::Rule => div().h(px(hand(9.))).flex().items_center().child(div().h(px(1.)).w_full().mx(px(6.)).bg(if theme.mode.is_dark() { theme.foreground.opacity(0.14) } else { theme.border })).into_any_element(),
+        Entry::Place { icon, parents, name } => h_flex()
+            .h(px(if in_hand { 40. } else { 28. }))
+            .pl(px(hand(8.)))
+            .pr(px(hand(10.)))
+            .gap(px(hand(9.)))
+            .items_center()
+            .font_family(theme.mono_font_family.clone())
+            .text_size(px(hand(11.)))
+            .whitespace_nowrap()
+            .child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(theme.muted_foreground))
+            .child(h_flex().child(div().text_color(theme.muted_foreground).child(parents)).child(div().font_weight(FontWeight::MEDIUM).text_color(theme.popover_foreground).child(name)))
+            .into_any_element(),
         Entry::Icons { label, items } => {
             let hover = if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent };
             let lit = theme.primary.opacity(if dark { 0.24 } else { 0.14 });
@@ -269,7 +304,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, false, None),
                 Entry::Danger { id, icon, label } => (id, icon, label, false, false, true, None),
                 Entry::Mark { id, mark, label, chosen } => (id, "", label, false, chosen, false, Some(mark)),
-                Entry::Rule | Entry::Icons { .. } => unreachable!(),
+                Entry::Rule | Entry::Icons { .. } | Entry::Place { .. } => unreachable!(),
             };
             let pick = pick.clone();
             let id2 = id.clone();

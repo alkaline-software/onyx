@@ -31,7 +31,7 @@ use onyx_core::{update, vault};
 use crate::ambient::Ambient;
 use crate::editor::{Aids, Editor, EditorEvent, Look, MenuAt, MenuIssue, Words};
 use crate::source::SourcePane;
-use crate::terminal::{TermEvent, TermPanel};
+use crate::emaki::{EmakiEvent, EmakiPanel};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
@@ -40,7 +40,7 @@ use crate::tabs::{Item as TabItem, Tabs};
 use crate::ui_state::{Rect, UiState};
 use crate::widgets::{choice_pill, float_shadow, hand, kbd_hint, key_text, page_in, small_pill, swallow_click, tip, Fig, Motion, Press, SLIDE};
 
-actions!(onyx, [ExportPdf, PrintNote, GoHome, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, CloseVault, ChooseContainer, ToggleSource, ToggleTerminal, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
+actions!(onyx, [ExportPdf, PrintNote, GoHome, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, CloseVault, ChooseContainer, ToggleSource, ToggleEditing, ToggleEmaki, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
 
 /// The key context of the main window.
 pub const KEY_CONTEXT: &str = "Shell";
@@ -67,6 +67,7 @@ pub(crate) enum NameAt {
 
 pub(crate) mod library;
 pub(crate) mod places;
+mod editing;
 mod tree;
 pub(crate) use tree::{Choice, TreeDrag};
 
@@ -150,12 +151,14 @@ fn fly_top() -> Pixels {
 }
 /// How many lines of a note the search shows under it.
 const SEARCH_LINES: usize = 3;
-/// The path's row under the tabs, and how far its path keeps from the
-/// card's sides.
-fn path_bar_h() -> Pixels {
-    px(crate::widgets::hand(30.))
+/// Where what shows is (`Shell::place_shown`): its icon, the folders it is
+/// in, its name, and its path.
+pub(crate) struct PlaceShown {
+    pub icon: &'static str,
+    pub parents: String,
+    pub name: String,
+    pub path: PathBuf,
 }
-const PATH_BAR_PAD: f32 = 6.;
 /// How far the tabs' row keeps its squares from the card's sides: what
 /// they keep from its top and foot, so the room round them is even.
 fn strip_end() -> Pixels {
@@ -170,6 +173,46 @@ fn toggle_w() -> Pixels {
 /// The least the source pane and the note beside it are drawn.
 const SOURCE_LEAST: f32 = 320.;
 const NOTE_LEAST: f32 = 420.;
+/// The note's least with a pane at each side of it: narrower than beside
+/// one, so a laptop's window has room for the three.
+const NOTE_BETWEEN: f32 = 340.;
+/// How far past the width a pane was put away at the card is widened
+/// before it comes back, so a hand that wavers there does not bring it in
+/// and out.
+const PANE_SLACK: f32 = 40.;
+
+/// What can stand beside the note: its source at the left, Emaki at the
+/// right.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Pane {
+    Source,
+    Emaki,
+}
+
+impl Pane {
+    fn least(self) -> f32 {
+        match self {
+            Pane::Source => SOURCE_LEAST,
+            Pane::Emaki => crate::emaki::EMAKI_LEAST,
+        }
+    }
+}
+
+/// Of the panes asked for, the one that gives its room up in a card this
+/// wide: the last of the rank, where the two do not fit beside the note.
+/// One alone always has its room.
+fn pane_unfit(rank: [Pane; 2], wanted: impl Fn(Pane) -> bool, card_w: f32) -> Option<Pane> {
+    let both = Pane::Source.least() + NOTE_BETWEEN + Pane::Emaki.least();
+    (wanted(Pane::Source) && wanted(Pane::Emaki) && card_w < both).then_some(rank[1])
+}
+
+/// Whether a pane put away for the card's width fits again, with room to
+/// spare.
+fn pane_back(pane: Pane, wanted: impl Fn(Pane) -> bool, card_w: f32) -> bool {
+    let other = if pane == Pane::Source { Pane::Emaki } else { Pane::Source };
+    !wanted(other) || Pane::Source.least() + NOTE_BETWEEN + Pane::Emaki.least() + PANE_SLACK <= card_w
+}
+
 /// Between each end of the tabs' row and the row.
 fn strip_end_gap() -> Pixels {
     px(crate::widgets::hand(6.))
@@ -290,10 +333,9 @@ pub struct Shell {
     /// scroll begun, a finger lifted), so the light under a finger held
     /// comes only for the press it was asked for (`finger_down`).
     /// Whether the bar over the keyboard shows (`render_keys_bar`), said
-    /// as each frame is built; its tools' scroller, and where it stands
-    /// for the scroll router.
+    /// as each frame is built, and where it and the card over it stand for
+    /// the scroll router.
     keys_bar: bool,
-    keys_scroll: ScrollHandle,
     keys_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Whether notes are read and not written (`toggle_reading`): in a
     /// compact window on an iPhone and an iPad, where a touch in a note's
@@ -362,25 +404,25 @@ pub struct Shell {
     /// out it was then, when, and its number; its share of the card; and
     /// whether its edge is held.
     source_on: bool,
+    /// Whether Editing Tools show (`shell/editing.rs`): the app's, kept.
+    editing_on: bool,
     source_anim: Option<(f32, Instant, u32)>,
     source_share: f32,
     source_drag: bool,
-    /// The terminal at the page's right (`terminal.rs`), the vault's
-    /// shells: made the first time it shows; whether it shows, not kept
-    /// past a launch, as its shells are not; its coming or going as the
-    /// source's; its width, kept; and whether its edge is held.
-    terminal: Option<Entity<TermPanel>>,
-    term_on: bool,
-    term_anim: Option<(f32, Instant, u32)>,
-    term_w: f32,
-    term_drag: bool,
-    _term_sub: Option<Subscription>,
-    /// Whether the terminal was asked for after the source: in a card too
-    /// narrow for both, the one asked for last shows.
-    term_latest: bool,
-    /// The card less the terminal at this frame: the room the source's
-    /// share is of, for a drag of its edge to measure by.
-    source_room: f32,
+    /// Emaki's panel at the page's right (`emaki.rs`), made the first time
+    /// it is asked for: whether it shows, not kept past a launch; its
+    /// coming or going as the source's; its width, kept; and whether its
+    /// edge is held.
+    emaki: Option<Entity<EmakiPanel>>,
+    emaki_on: bool,
+    emaki_anim: Option<(f32, Instant, u32)>,
+    emaki_w: f32,
+    emaki_drag: bool,
+    _emaki_sub: Option<Subscription>,
+    /// The panes as they were last asked for, the last first, and the one
+    /// put away because the card was too narrow for both (`fit_panes`).
+    pane_rank: [Pane; 2],
+    pane_away: Option<Pane>,
     /// The card's place and width, and the note's page beside the source,
     /// figured as each frame is built, so the sheet is never a frame
     /// behind a window being resized.
@@ -859,6 +901,10 @@ impl Shell {
                                 this.settle_mark(choice, cx);
                                 return;
                             }
+                            EditChoice::Insert => {
+                                this.insert_at_caret(cx);
+                                return;
+                            }
                             EditChoice::Cut => Box::new(gpui_component::input::Cut),
                             EditChoice::Copy => Box::new(gpui_component::input::Copy),
                             EditChoice::Paste => Box::new(gpui_component::input::Paste),
@@ -897,17 +943,18 @@ impl Shell {
         let mut shell = Self {
             look: Self::look_of(&cfg.editor, cx),
             source_on: ui.source_open.unwrap_or(false),
+            editing_on: ui.editing_open.unwrap_or(false),
             source_anim: None,
             source_share: ui.source_share.unwrap_or(0.5).clamp(0.1, 0.9),
             source_drag: false,
-            terminal: None,
-            term_on: false,
-            term_anim: None,
-            term_w: ui.term_w.unwrap_or(crate::terminal::TERM_W).max(crate::terminal::TERM_LEAST),
-            term_drag: false,
-            _term_sub: None,
-            term_latest: false,
-            source_room: 0.,
+            emaki: None,
+            emaki_on: false,
+            emaki_anim: None,
+            emaki_w: ui.emaki_w.unwrap_or(crate::emaki::EMAKI_W).max(crate::emaki::EMAKI_LEAST),
+            emaki_drag: false,
+            _emaki_sub: None,
+            pane_rank: [Pane::Source, Pane::Emaki],
+            pane_away: None,
             go_ends: 0,
             card_x: px(0.),
             card_w: 0.,
@@ -943,7 +990,6 @@ impl Shell {
             side_swipe: None,
             fetching: None,
             keys_bar: false,
-            keys_scroll: ScrollHandle::new(),
             keys_at: Rc::default(),
             reading: cfg!(target_os = "ios") && ui.reading,
             reading_anim: None,
@@ -1104,9 +1150,11 @@ impl Shell {
         ui.sidebar_w = Some(f32::from(self.sidebar_w));
         ui.settings_section = Some(self.settings_section.to_string());
         ui.reading = self.reading;
-        ui.source_open = Some(self.source_on);
+        // Put away for the window's width, it is still asked for.
+        ui.source_open = Some(self.source_on || self.pane_away == Some(Pane::Source));
+        ui.editing_open = Some(self.editing_on);
         ui.source_share = Some(self.source_share);
-        ui.term_w = Some(self.term_w);
+        ui.emaki_w = Some(self.emaki_w);
         if std::env::var_os("ONYX_VAULT").is_none() {
             ui.vault = self.vault.as_ref().map(|v| v.root.clone());
             ui.note = self.shown.clone();
@@ -1151,10 +1199,6 @@ impl Shell {
             if let Some(pane) = &tab.source {
                 pane.update(cx, |p, cx| p.set_look(look.clone(), cx));
             }
-        }
-        if let Some(term) = &self.terminal {
-            let cfg = self.cfg.terminal.clone();
-            term.update(cx, |t, cx| t.set_look(cfg, look.mono_family.clone(), cx));
         }
         crate::menubar::push_look(look, cx);
     }
@@ -2475,6 +2519,12 @@ impl Shell {
 
     /// The menu of a note or a folder, at the pointer.
     pub(crate) fn show_entry_menu(&mut self, path: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
+        self.show_entry_menu_led(path, at, Vec::new(), cx);
+    }
+
+    /// The same, `lead` over its choices: an iPhone's More has Insert's
+    /// there.
+    fn show_entry_menu_led(&mut self, path: PathBuf, at: Point<Pixels>, lead: Vec<Entry>, cx: &mut Context<Self>) {
         // A right click on one of several chosen is their menu; on any
         // other row it chooses that row alone.
         if self.choice.marked.len() > 1 && self.choice.marked.contains(&path) {
@@ -2485,7 +2535,8 @@ impl Shell {
             self.choice.anchor = Some(path.clone());
             self.choice.cursor = Some(path.clone());
         }
-        let entries = self.entry_menu(&path);
+        let mut entries = lead;
+        entries.extend(self.entry_menu(&path));
         self.pressed = Some(path);
         self.menus.show("entry", at, entries);
         cx.notify();
@@ -2526,15 +2577,20 @@ impl Shell {
 
     /// The path over the page.
     fn show_path_menu(&mut self, target: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let entries = self.path_menu(&target);
+        self.pressed = Some(target);
+        self.menus.show("entry", at, entries);
+        cx.notify();
+    }
+
+    fn path_menu(&self, target: &Path) -> Vec<Entry> {
         let mut entries = vec![Entry::choice("copy-path", "icons/link.svg", t("Copy Path"))];
-        if self.vault_root() != Some(target.as_path()) {
+        if self.shown.is_some() && self.vault_root() != Some(target) {
             entries.push(Entry::choice("copy-rel", "icons/link.svg", t("Copy Relative Path")));
         }
         entries.push(Entry::Rule);
         entries.push(if target.is_dir() { Entry::choice("open-finder", "icons/folder-open.svg", t(crate::sys::OPEN_FOLDER_LABEL)) } else { Entry::choice("reveal", "icons/folder-open.svg", t(crate::sys::REVEAL_LABEL)) });
-        self.pressed = Some(target);
-        self.menus.show("entry", at, entries);
-        cx.notify();
+        entries
     }
 
     /// A note found in the search.
@@ -2654,7 +2710,21 @@ impl Shell {
     fn menu_pick(&mut self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         let pressed = self.pressed.take();
         self.menus.close(cx);
+        // More is the file's menu with its place over it.
+        let what = if what == "more" { "entry" } else { what };
         match (what, id.as_ref()) {
+            ("tools", id) => self.tool_pick(id, window, cx),
+            ("entry", "open-app") => {
+                if let Some(p) = pressed {
+                    self.open_outside(&p.to_string_lossy());
+                }
+            }
+            // Insert's menu, and its choices over an iPhone's More.
+            ("insert" | "entry", id) if crate::insert::kind(id).is_some() => {
+                if let (Some(kind), Some(editor)) = (crate::insert::kind(id), self.shown_editor()) {
+                    crate::insert::bring(editor, kind, window, cx);
+                }
+            }
             ("marked", id) => self.marked_pick(id, window, cx),
             ("asset", id) => {
                 if let Some(p) = pressed {
@@ -2762,12 +2832,8 @@ impl Shell {
                 }
                 crate::note_menu::Asked::Learn(issue) => self.settle_issue(issue, true, cx),
                 crate::note_menu::Asked::Ignore(issue) => self.settle_issue(issue, false, cx),
+                crate::note_menu::Asked::Insert(kind, editor) => crate::insert::bring(editor, kind, window, cx),
             },
-            ("terminal", id) => {
-                if let Some(term) = self.terminal.clone() {
-                    term.update(cx, |t, cx| t.menu_do(id, window, cx));
-                }
-            }
             ("edit", id) => {
                 if let Some(focus) = self.menu_focus.take() {
                     crate::menu::do_edit(id, &focus, window, cx);
@@ -2986,14 +3052,6 @@ impl Shell {
         });
     }
 
-    /// Whether a swipe along the keyboard's bar can move its tools no
-    /// further the way it goes.
-    fn keys_spent(&self, e: &ScrollEvent) -> bool {
-        let dx = e.delta.pixel_delta(px(20.)).x;
-        let at = self.keys_scroll.offset().x;
-        self.keys_bar && self.keys_at.get().contains(&e.position) && ((dx > px(0.) && at >= px(0.)) || (dx < px(0.) && at <= -self.keys_scroll.max_offset().x))
-    }
-
     /// A finger's pan begins, before it is routed: one that begins with
     /// no movement is a touch that landed while a fling still went, which
     /// gpui reads as stopping the fling wherever it lands.
@@ -3147,9 +3205,13 @@ impl Shell {
             }
     }
 
-    /// What the bar over the keyboard covers of the page's foot.
+    /// What the bar over the keyboard covers of the page's foot, and the
+    /// card of tools over it while they show.
     fn keys_room(&self) -> f32 {
-        if self.keys_bar { KEYS_BAR_H + 2. * KEYS_BAR_GAP } else { 0. }
+        if !self.keys_bar {
+            return 0.;
+        }
+        KEYS_BAR_H + 2. * KEYS_BAR_GAP + if self.editing_on { editing::PANEL_H + KEYS_BAR_GAP } else { 0. }
     }
 
     fn sheet_gutter(&self) -> f32 {
@@ -4986,7 +5048,8 @@ impl Shell {
                 // The menu's bottom right over the bar's top right, under the button pressed.
                 let b = this.foot_at.get();
                 this.menu_at = NameAt::Title;
-                this.show_entry_menu(path, point(b.right(), b.top() - px(6.)), cx);
+                let lead = if this.editable(cx) { crate::insert::entries().into_iter().chain([Entry::Rule]).collect() } else { Vec::new() };
+                this.show_entry_menu_led(path, point(b.right(), b.top() - px(6.)), lead, cx);
                 if let Some(m) = this.menus.open.as_mut() {
                     m.corner = Anchor::BottomRight;
                 }
@@ -5008,132 +5071,6 @@ impl Shell {
         Some(div().absolute().left_0().right_0().bottom(self.foot() + px(FOOT_BAR_GAP)).flex().justify_center().child(bar).into_any_element())
     }
 
-    /// The bar over the keyboard in a compact window, while a note's words
-    /// have it, as Obsidian has one: what a keyboard on glass has no keys
-    /// for. On a round bar, in the order they are reached for, more of
-    /// them a swipe along it away: Undo and Redo, a heading (a size
-    /// smaller at each press, then none), bold, italic, struck, code, a
-    /// link, bullets, numbers, a task, a quote, and a list's item out and
-    /// in. Each is the editor's own action, sent to the words that have
-    /// the keyboard, which keep it. Beside the bar, a round button that
-    /// puts the keyboard away. It fades in and out with the keyboard.
-    fn render_keys_bar(&self, ground: Hsla, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if !self.compact {
-            return None;
-        }
-        let on = self.keys_bar;
-        let theme = cx.theme().clone();
-        let glass = crate::glass::on();
-        let ink = theme.foreground.opacity(if glass { 0.86 } else { 0.8 });
-        type Act = fn() -> Box<dyn Action>;
-        let tools: [(&'static str, &'static str, Act); 14] = [
-            ("keys-undo", "icons/arrow-back-up.svg", || Box::new(gpui_component::input::Undo)),
-            ("keys-redo", "icons/arrow-forward-up.svg", || Box::new(gpui_component::input::Redo)),
-            ("keys-heading", "icons/heading.svg", || Box::new(crate::editor::MakeHeading)),
-            ("keys-bold", "icons/bold.svg", || Box::new(crate::editor::Bold)),
-            ("keys-italic", "icons/italic.svg", || Box::new(crate::editor::Italic)),
-            ("keys-strike", "icons/strikethrough.svg", || Box::new(crate::editor::MakeStrike)),
-            ("keys-code", "icons/code.svg", || Box::new(crate::editor::MakeCode)),
-            ("keys-link", "icons/link.svg", || Box::new(crate::editor::MakeLink)),
-            ("keys-bullets", "icons/list-bullets.svg", || Box::new(crate::editor::MakeBullets)),
-            ("keys-numbers", "icons/list-numbers.svg", || Box::new(crate::editor::MakeNumbers)),
-            ("keys-task", "icons/checkbox.svg", || Box::new(crate::editor::ToggleTask)),
-            ("keys-quote", "icons/blockquote.svg", || Box::new(crate::editor::MakeQuote)),
-            ("keys-out", "icons/indent-decrease.svg", || Box::new(crate::editor::Outdent)),
-            ("keys-in", "icons/indent-increase.svg", || Box::new(crate::editor::MakeIndent)),
-        ];
-        // As wide as its room, so what is past its end scrolls: as wide as
-        // its tools, it had nothing to scroll and was only cut.
-        let row = h_flex().id("keys-row").size_full().items_center().overflow_x_scroll().track_scroll(&self.keys_scroll).children(tools.into_iter().map(|(id, icon, act)| {
-            div()
-                .id(id)
-                .w(px(KEYS_TOOL_W))
-                .h(px(KEYS_BAR_H - 8.))
-                .flex_shrink_0()
-                .rounded_full()
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .children(crate::widgets::press_light(999.))
-                .child(crate::glass::icon(icon, 20., ink))
-                .on_click(cx.listener(move |_, _, window, cx| {
-                    swallow_click(window, cx);
-                    window.dispatch_action(act(), cx);
-                }))
-        }));
-        // The tools stop short of the bar's round ends, and fade where
-        // more of them are a swipe away, as far as there is to go.
-        let (at, most) = (f32::from(-self.keys_scroll.offset().x), f32::from(self.keys_scroll.max_offset().x));
-        let fade = |left: bool| {
-            let far = (if left { at } else { most - at } / 20.).clamp(0., 1.);
-            let (from, to) = if left { (theme.popover, theme.popover.opacity(0.)) } else { (theme.popover.opacity(0.), theme.popover) };
-            div().absolute().top_0().bottom_0().w(px(20.)).map(|d| if left { d.left_0() } else { d.right_0() }).opacity(far).bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.)))
-        };
-        let place = self.keys_at.clone();
-        let material = |d: Div, key: &'static str| d.relative().h(px(KEYS_BAR_H)).rounded_full().border_1().border_color(gpui::transparent_black()).when(!glass, |d| d.bg(theme.popover).border_color(theme.border).shadow(float_shadow(&theme))).children(crate::glass::plate(key, 999.));
-        let tools = material(h_flex(), "keys")
-            .id("keys-tools")
-            .flex_1()
-            .min_w_0()
-            .occlude()
-            .px(px(12.))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().relative().flex_1().min_w_0().h_full().overflow_hidden().children(crate::glass::within()).child(row).children(crate::glass::within_end()).when(!glass, |d| d.child(fade(true)).child(fade(false))).child(canvas(move |b, _, _| place.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full()));
-        let away = material(div(), "keys-away")
-            .id("keys-away")
-            .w(px(KEYS_BAR_H))
-            .flex_shrink_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .children(crate::widgets::press_light(999.))
-            .child(crate::glass::icon("icons/keyboard-hide.svg", 20., ink))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                window.focus(&this.focus, cx);
-                cx.notify();
-            }));
-        let bar = h_flex().gap(px(KEYS_BAR_GAP)).child(tools).child(away).into_any_element();
-        let bar = match self.motion.amount("keys-bar", on, cx) {
-            Some(shown) => {
-                crate::glass::show("keys", shown);
-                crate::glass::show("keys-away", shown);
-                div().opacity(shown).child(bar).child(crate::widgets::next_frame()).into_any_element()
-            }
-            None if on => bar,
-            None => return None,
-        };
-        // A swipe along the tools is theirs, not the page's under them, and
-        // moves them here (`scroll.rs`): passed on to the row's own
-        // scrolling, a finger's swipe moved nothing.
-        if on {
-            let moved = self.keys_scroll.clone();
-            self.scrollers.name_side(
-                self.keys_at.get(),
-                Rc::new(move |e: &ScrollEvent, window: &mut Window, _: &mut App| {
-                    let x = (moved.offset().x + e.delta.pixel_delta(px(20.)).x).clamp(-moved.max_offset().x, px(0.));
-                    moved.set_offset(point(x, moved.offset().y));
-                    window.refresh();
-                }),
-            );
-        }
-        // The note fades out behind the bar, as it does at a page's foot,
-        // and none of its words show in the strip between the bar and the
-        // keyboard.
-        // Glass needs no such ground: what is under it shows through it.
-        let fade = div().absolute().left_0().right_0().bottom_0().h(px(KEYS_BAR_H + 2. * KEYS_BAR_GAP + 16.)).when(!glass, |d| d.bg(linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.55))));
-        let fade = match self.motion.presence("keys-fade", on, cx) {
-            Some((coming, serial)) => fade.with_animation(("keys-fade", serial as u64), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.opacity(if coming { t } else { 1. - t })).into_any_element(),
-            None => fade.into_any_element(),
-        };
-        // The page runs under the keyboard (`foot`): the bar stands on its top.
-        Some(div().absolute().left_0().right_0().bottom(self.foot()).h(px(KEYS_BAR_H + 2. * KEYS_BAR_GAP + 16.)).child(fade).child(div().absolute().left(px(KEYS_BAR_GAP + 2.)).right(px(KEYS_BAR_GAP + 2.)).bottom(px(KEYS_BAR_GAP)).child(bar)).into_any_element())
-    }
-
     /// The room a button at an end of the tabs' row has: `toggle_w()`, and
     /// in a compact window a finger's, where the sidebar's button and the
     /// search's stand there.
@@ -5141,20 +5078,17 @@ impl Shell {
         if self.compact { px(44.) } else { toggle_w() }
     }
 
-    /// The bar under the strip, after emaki's path line: at the left the
-    /// note's name with its folder before it, from the vault's name, or
-    /// the vault's own place while its page shows, each a press away from
-    /// the file manager; at the right how the note is shown and how wide.
-    fn render_path_bar(&self, room: Pixels, cx: &mut Context<Self>) -> Option<AnyElement> {
-        // Before a vault is shown, the container's.
+    /// Where what shows is: the note or the asset, its folders from the
+    /// vault's name; with none open the vault's own place, and before a
+    /// vault the container's.
+    pub(crate) fn place_shown(&self) -> Option<PlaceShown> {
         let root = self.vault_root().map(Path::to_path_buf).or_else(|| self.container())?;
-        let theme = cx.theme().clone();
-        let (icon, parents, name, target) = match &self.shown {
+        Some(match &self.shown {
             Some(path) => {
                 let folder = path.parent().and_then(|d| d.strip_prefix(&root).ok()).map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
                 let vault = root.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 let parents = if folder.is_empty() { format!("{vault}/") } else { format!("{vault}/{folder}/") };
-                (if vault::is_note(path) { "icons/file-text.svg" } else { "icons/file.svg" }, parents, Self::tab_title(path), path.clone())
+                PlaceShown { icon: if vault::is_note(path) { "icons/file-text.svg" } else { "icons/file.svg" }, parents, name: Self::tab_title(path), path: path.clone() }
             }
             None => {
                 let shown = crate::sys::short_path(&root);
@@ -5162,9 +5096,17 @@ impl Shell {
                     Some(at) => (shown[..at + 1].to_string(), shown[at + 1..].to_string()),
                     None => (String::new(), shown),
                 };
-                ("icons/folder.svg", parents, name, root.clone())
+                PlaceShown { icon: "icons/folder.svg", parents, name, path: root }
             }
-        };
+        })
+    }
+
+    /// The path in the middle of a compact window's title row, a press
+    /// away from the file manager. A wide window has it on More's first
+    /// line (`open_more`).
+    fn render_path(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let PlaceShown { icon, parents, name, path: target } = self.place_shown()?;
+        let theme = cx.theme().clone();
         let hover_bg = theme.muted;
         let chip = h_flex()
             .id("path-chip")
@@ -5197,209 +5139,7 @@ impl Shell {
             }))
             .child(Icon::default().path(icon).with_size(px(if crate::widgets::in_hand() { 14. } else { 12. })).text_color(theme.muted_foreground).flex_shrink_0())
             .child(h_flex().min_w_0().child(div().min_w_0().truncate().text_color(theme.muted_foreground).child(parents)).child(div().flex_shrink_0().font_weight(FontWeight::MEDIUM).text_color(theme.foreground).child(name)));
-        Some(
-            h_flex()
-                .w_full()
-                .h(path_bar_h())
-                .flex_shrink_0()
-                // No ground and no line of its own: it stands on the
-                // page's tint, which begins under the tabs' row.
-                .px(px(PATH_BAR_PAD))
-                .justify_center()
-                .items_center()
-                .relative()
-                .child(chip)
-                // In a compact window More is on the bar at the page's
-                // foot, and on an iPad's wide one at the tabs' row's right
-                // end (`render_strip_ends`).
-                .when(self.shown.as_deref().is_some_and(vault::is_note) && !self.compact && cfg!(not(target_os = "ios")), |d| d.child(h_flex().absolute().right(strip_end() + room).top_0().bottom_0().items_center().child(self.render_more(&theme, cx))))
-                // An asset: the system's app for it, where the note has its
-                // paper; a picture or a PDF has its frame's bar and menu.
-                .when(self.shown.as_deref().is_some_and(|p| !vault::is_note(p)) && !self.shown_framed() && cfg!(not(target_os = "ios")), |d| {
-                    d.child(
-                        h_flex()
-                            .absolute()
-                            .right(px(PATH_BAR_PAD))
-                            .top_0()
-                            .bottom_0()
-                            .gap(px(2.))
-                            .items_center()
-                            .child(self.path_button("path-open", "icons/external-link.svg", t("Open with Default App"), Self::press_open_app, &theme, cx)),
-                    )
-                })
-                .into_any_element(),
-        )
-    }
-
-    /// Whether the shown tab is a picture or a PDF in its frame.
-    fn shown_framed(&self) -> bool {
-        let Some(shown) = self.shown.as_deref() else { return false };
-        self.tabs.iter().find(|t| t.path == shown).and_then(|t| t.asset.as_ref()).is_some_and(|a| a.framed())
-    }
-
-    /// A quiet square at the path bar's end.
-    fn path_button(&self, id: &'static str, icon: &'static str, label: &'static str, press: fn(&mut Self, &mut Window, &mut Context<Self>), theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let hover = theme.muted;
-        div()
-            .id(id)
-            .size(px(22.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .cursor_pointer()
-            .hover(move |s| s.bg(hover))
-            .children(crate::widgets::press_light(6.))
-            .managed_tooltip(move |window, cx| tip(label, window, cx))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                swallow_click(window, cx);
-                press(this, window, cx);
-            }))
-            .child(Icon::default().path(icon).with_size(px(13.)).text_color(theme.muted_foreground))
-    }
-
-    fn press_open_app(&mut self, _: &mut Window, _: &mut Context<Self>) {
-        if let Some(path) = self.shown.clone() {
-            self.open_outside(&path.to_string_lossy());
-        }
-    }
-
-    /// The note's own menu at the path bar's end: the one its row in the
-    /// sidebar opens on a right click (`entry_menu`), Export… with the rest,
-    /// opened at the button. It stands in the strip's column of buttons,
-    /// square and placed as the terminal's over it (`toggle_button`,
-    /// `strip_end()`), so the two line up; lit while its menu is open. A
-    /// compact window has no path row: its More is on the bar at the
-    /// page's foot (`render_foot_bar`).
-    fn render_more(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Stateful<Div> {
-        let (lit, wash) = (theme.foreground, theme.muted);
-        // Lit while its own menu is open: the one it drops, under it at
-        // its right, not the same menu opened from the file's row or tab.
-        let open = self.menus.open.as_ref().is_some_and(|m| m.what == "entry" && matches!(m.corner, Anchor::TopRight)) && self.pressed.is_some() && self.pressed == self.shown;
-        let button = div()
-            .id("path-more")
-            .relative()
-            .child(crate::widgets::anchor(&self.anchors, "path-more"))
-            .size(toggle_w())
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(7.))
-            .cursor_pointer()
-            .text_color(if open { lit } else { theme.muted_foreground })
-            .when(open, |d| d.bg(wash))
-            .hover(move |s| s.bg(wash).text_color(lit))
-            .children(crate::widgets::press_light(7.))
-            .managed_tooltip(|window, cx| tip(t("More"), window, cx))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
-                swallow_click(window, cx);
-                // A second press puts its menu away.
-                if this.menus.open.as_ref().is_some_and(|m| m.what == "entry" && matches!(m.corner, Anchor::TopRight)) {
-                    this.menus.close(cx);
-                    cx.notify();
-                    return;
-                }
-                if let Some(path) = this.shown.clone() {
-                    this.menu_at = if crate::sys::one_file() { NameAt::Title } else { NameAt::Tab };
-                    // Dropped from under the button, its right edge at the button's.
-                    let Some(b) = this.anchors.borrow().get("path-more").copied() else {
-                        return this.show_entry_menu(path, ev.position(), cx);
-                    };
-                    this.show_entry_menu(path, point(b.right(), b.bottom() + px(4.)), cx);
-                    if let Some(m) = this.menus.open.as_mut() {
-                        m.corner = Anchor::TopRight;
-                    }
-                }
-            }));
-        crate::widgets::glass_button(button, "path-more", "icons/file-dots.svg", crate::widgets::hand(15.), if open { lit } else { theme.muted_foreground }, open.then(|| theme.foreground.opacity(0.08)), theme.mode.is_dark())
-    }
-
-    /// The ends of the tabs' row, after Emaki's panel buttons: at the
-    /// left the note's source (a note's only), at the right the terminal
-    /// (while a vault is open), each its icon alone, only while what it
-    /// acts on shows. Both ends keep their width with or without them, so
-    /// the tabs keep one center line, and the buttons fade as they come
-    /// and go.
-    fn render_strip_ends(&self, cx: &mut Context<Self>) -> (AnyElement, AnyElement) {
-        let note = self.shown_tab().is_some_and(|t| t.asset.is_none());
-        let end = |id: &'static str, on: bool, button: AnyElement, cx: &mut Context<Self>| -> Option<AnyElement> {
-            match self.motion.amount(id, on, cx) {
-                Some(shown) => Some(div().opacity(shown).child(button).child(crate::widgets::next_frame()).into_any_element()),
-                None => on.then_some(button),
-            }
-        };
-        let source = self.toggle_button("strip-source", "icons/file-code.svg", t("Markdown Source (⌘⇧M)"), self.pressed_line(self.source_anim, self.source_shown()), Rc::new(|this, window, cx| this.toggle_source(window, cx)), cx);
-        let term = self.toggle_button("strip-term", "icons/terminal.svg", t("Shell Terminal (⌘⇧S)"), self.pressed_line(self.term_anim, self.term_shown()), Rc::new(|this, window, cx| this.toggle_terminal(window, cx)), cx);
-        // A compact window has room for no pane beside the note, and its
-        // row's ends are the sidebar's button's and the search's
-        // (`render_strip`); an iPhone and an iPad have no shell.
-        let source = end("strip-source", note && !self.compact, source, cx);
-        let term = end("strip-term", (self.vault.is_some() || self.term_on) && !self.compact && cfg!(not(target_os = "ios")), term, cx);
-        // An iPad's wide window has no shell, and the note's More in its
-        // place, where the Mac's has it under the terminal's button on
-        // the path's row; reading is a compact window's, on the bar at its
-        // foot (`reading`).
-        let theme = cx.theme().clone();
-        let more = self.render_more(&theme, cx).into_any_element();
-        let more = end("strip-more", self.shown.as_deref().is_some_and(vault::is_note) && !self.compact && cfg!(target_os = "ios"), more, cx);
-        let left = h_flex().w(self.toggle_w()).flex_shrink_0().items_center().children(source).into_any_element();
-        let right = h_flex().w(self.toggle_w()).flex_shrink_0().justify_end().items_center().children(term).children(more).into_any_element();
-        (left, right)
-    }
-
-    /// What a button's line grows or shrinks from, whether it shows, and
-    /// the press's number: what was before the press while the press is a
-    /// moment old, after that what is, as Emaki's `pressed_from`.
-    fn pressed_line(&self, press: Option<(f32, Instant, u32)>, on: bool) -> (bool, bool, u32) {
-        match press {
-            Some((from, at, serial)) => (if at.elapsed() < Duration::from_millis(300) { from >= 0.5 } else { on }, on, serial + 1),
-            None => (on, on, 0),
-        }
-    }
-
-    /// A button that shows a thing and puts it away, as Emaki's: its icon
-    /// alone, gray and washed under the pointer, in the ink while what it
-    /// shows is out, with a short line of the accent under it that grows
-    /// out from its middle and shrinks back.
-    #[allow(clippy::type_complexity)]
-    fn toggle_button(&self, id: &'static str, icon: &'static str, label: &'static str, (was, on, serial): (bool, bool, u32), click: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let lit = theme.foreground;
-        let wash = theme.muted;
-        let label: SharedString = label.into();
-        let accent = theme.primary;
-        let button = h_flex()
-            .id(id)
-            .relative()
-            .size(toggle_w())
-            .flex_shrink_0()
-            .items_center()
-            .justify_center()
-            .rounded(px(7.))
-            .cursor_pointer()
-            .text_color(if on { lit } else { theme.muted_foreground })
-            .hover(move |s| s.bg(wash).text_color(lit))
-            .children(crate::widgets::press_light(7.))
-            .managed_tooltip(move |window, cx| tip(label.clone(), window, cx))
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(move |this, _, window, cx| {
-                swallow_click(window, cx);
-                click(this, window, cx);
-            }));
-        // On glass, on is a wash of the accent under the icon, where the
-        // line under it would be under the glass.
-        crate::widgets::glass_button(button, id, icon, crate::widgets::hand(15.), if on { lit } else { theme.muted_foreground }, on.then(|| accent.opacity(0.22)), theme.mode.is_dark())
-            .when(!crate::glass::on(), |d| d.children((on || was).then(|| {
-                let (a, b) = (if was { 1. } else { 0. }, if on { 1. } else { 0. });
-                let w = 14.;
-                div().absolute().bottom(px(1.)).left(toggle_w() / 2.).h(px(2.)).rounded(px(1.)).bg(accent).with_animation(ElementId::Name(format!("{id}-mark-{serial}").into()), Animation::new(Duration::from_millis(260)).with_easing(ease_out_quint()), move |d, t| {
-                    let now = w * (a + (b - a) * t);
-                    d.w(px(now)).ml(px(-now / 2.))
-                })
-            })))
-            .into_any_element()
+        Some(h_flex().w_full().h(px(crate::widgets::hand(30.))).flex_shrink_0().px(px(6.)).justify_center().items_center().child(chip).into_any_element())
     }
 
     /// The note's source beside it, or put away: ⌘⇧M, the View menu and
@@ -5407,13 +5147,13 @@ impl Shell {
     /// with it: in the note as it opens, it goes to the same place in the
     /// source; in the source as it goes, back to the note.
     pub(crate) fn toggle_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let was = self.panes_now();
-        // Put away for the terminal in a card too narrow for both, it comes
-        // back in the terminal's place.
-        if !(self.source_on && !self.source_shown()) {
-            self.source_on = !self.source_on;
+        // A press with no note to show has nothing to change.
+        if !self.source_on && !self.shown_tab().is_some_and(|t| t.asset.is_none()) {
+            return;
         }
-        self.term_latest = false;
+        let was = self.panes_now();
+        self.source_on = !self.source_on;
+        self.pane_asked(Pane::Source, self.source_on, cx);
         self.panes_moved(was);
         if let Some(ix) = self.shown_index().filter(|&i| self.tabs[i].asset.is_none()) {
             let editor = self.tabs[ix].editor.clone();
@@ -5452,11 +5192,12 @@ impl Shell {
     /// The source pane's width when all the way out, in a card this wide:
     /// its share of the card, each side keeping its least; in a card too
     /// narrow for both, half of it.
+    /// With Emaki at the other side it is what that leaves it, as far as
+    /// that is out, so neither jumps as the other comes or goes.
     fn source_full_w(&self, card_w: f32) -> f32 {
-        if card_w < SOURCE_LEAST + NOTE_LEAST {
-            return (card_w / 2.).round();
-        }
-        (card_w * self.source_share).clamp(SOURCE_LEAST, card_w - NOTE_LEAST).round()
+        let alone = if card_w < SOURCE_LEAST + NOTE_LEAST { card_w / 2. } else { (card_w * self.source_share).clamp(SOURCE_LEAST, card_w - NOTE_LEAST) };
+        let beside = (card_w * self.source_share).min(card_w - self.emaki_beside_w(card_w) - NOTE_BETWEEN).max(SOURCE_LEAST.min(alone));
+        (alone + (beside - alone) * self.emaki_t()).round()
     }
 
     /// The tab's source pane, made the first time it shows.
@@ -5626,13 +5367,10 @@ impl Shell {
             self.source_drag_end(window, cx);
             return;
         }
-        // The share is of the room beside the terminal, as the pane is
-        // drawn (`source_full_w(rest)`): of the whole card, the edge stood
-        // left of the pointer by the terminal's share.
-        let room = self.source_room;
-        if room >= SOURCE_LEAST + NOTE_LEAST {
+        let most = if self.emaki_on { self.card_w - self.emaki_full_w(self.card_w) - NOTE_BETWEEN } else { self.card_w - NOTE_LEAST };
+        if most >= SOURCE_LEAST {
             let x = f32::from(e.position.x - self.card_x) - self.page_pad.0 / 2.;
-            self.source_share = x.clamp(SOURCE_LEAST, room - NOTE_LEAST) / room;
+            self.source_share = x.clamp(SOURCE_LEAST, most) / self.card_w;
             cx.notify();
         }
     }
@@ -5661,211 +5399,275 @@ impl Shell {
     fn width_level(&self) -> f32 {
         let note = self.shown_tab().is_some_and(|t| t.asset.is_none());
         let source = if note { self.source_t() } else { 0. };
-        source.max(self.term_t())
+        source.max(self.emaki_t())
     }
 
-    /// The terminal at the page's right, or put away: ⌘⇧S, the View menu
+    /// Emaki's panel at the page's right, or put away: ⌘⇧A, the View menu
     /// and the strip's button. The keyboard goes with it, and back to the
     /// note as it goes.
-    pub(crate) fn toggle_terminal(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn toggle_emaki(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // With no vault there is no folder to open one in; one open still
         // goes away.
         let root = self.vault_root().map(Path::to_path_buf);
-        if (root.is_none() && !self.term_on) || cfg!(target_os = "ios") {
+        if !cfg!(target_os = "macos") || (root.is_none() && !self.emaki_on) {
             return;
         }
         let was = self.panes_now();
-        // Put away for the source in a card too narrow for both, it comes
-        // back in the source's place.
-        let back = self.term_on && !self.term_shown();
-        if !back {
-            self.term_on = !self.term_on;
-        }
-        self.term_latest = true;
+        self.emaki_on = !self.emaki_on;
+        self.pane_asked(Pane::Emaki, self.emaki_on, cx);
         self.panes_moved(was);
-        let term = self.term_panel(window, cx);
-        if back {
-            window.focus(&term.focus_handle(cx), cx);
-        } else if self.term_on {
-            term.update(cx, |t, cx| {
-                if let Some(root) = root {
-                    t.set_cwd(root);
-                }
-                t.set_shown(true, cx);
-            });
-            window.focus(&term.focus_handle(cx), cx);
-        } else {
-            let had = term.focus_handle(cx).contains_focused(window, cx);
-            term.update(cx, |t, cx| t.set_shown(false, cx));
-            if had {
-                match self.shown_editor() {
-                    Some(e) => window.focus(&e.focus_handle(cx), cx),
-                    None => window.focus(&self.focus, cx),
+        match root.filter(|_| self.emaki_on) {
+            Some(root) => {
+                let panel = self.emaki_panel(root, window, cx);
+                panel.update(cx, |e, cx| e.set_open(true, cx));
+                window.focus(&panel.focus_handle(cx), cx);
+            }
+            None => {
+                let had = self.emaki.as_ref().is_some_and(|e| e.focus_handle(cx).is_focused(window));
+                self.emaki_gone(cx);
+                if had {
+                    self.keys_to_note(window, cx);
                 }
             }
-            // The terminal left is drawn while it goes: once more when it has.
-            cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SLIDE + Duration::from_millis(20)).await;
-                let _ = this.update(cx, |_, cx| cx.notify());
-            })
-            .detach();
-        }
-        cx.notify();
-    }
-
-    /// The terminal, made the first time it is asked for: its menu is the
-    /// window's, and ⌘W with no tab left in it puts it away.
-    fn term_panel(&mut self, window: &mut Window, cx: &mut Context<Self>) -> Entity<TermPanel> {
-        if let Some(t) = &self.terminal {
-            return t.clone();
-        }
-        let this = cx.entity().downgrade();
-        let menu: crate::terminal::TermMenu = Rc::new(move |at, items, _, cx| {
-            let _ = this.update(cx, |this, cx| {
-                this.menu_focus = None;
-                this.menus.show("terminal", at, items);
-                cx.notify();
-            });
-        });
-        let root = self.vault_root().map(Path::to_path_buf).unwrap_or_else(onyx_core::paths::home);
-        let (cfg, mono) = (self.cfg.terminal.clone(), self.look.mono_family.clone());
-        let term = cx.new(|cx| TermPanel::new(root, cfg, mono, menu, cx));
-        self._term_sub = Some(cx.subscribe_in(&term, window, |this: &mut Self, _, ev: &TermEvent, window, cx| match ev {
-            TermEvent::Away => {
-                if this.term_on {
-                    this.toggle_terminal(window, cx);
-                }
-            }
-        }));
-        self.terminal = Some(term.clone());
-        term
-    }
-
-    /// How far the terminal is out, 0 to 1, eased on the window's clock.
-    fn term_t(&self) -> f32 {
-        let to = if self.term_shown() { 1. } else { 0. };
-        match self.term_anim {
-            Some((from, at, _)) if at.elapsed() < SLIDE => from + (to - from) * ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()),
-            _ => to,
-        }
-    }
-
-    /// Whether the source and the terminal both fit beside the note, each
-    /// at its least.
-    fn panes_fit(&self) -> bool {
-        self.card_w >= crate::terminal::TERM_LEAST + SOURCE_LEAST + NOTE_LEAST
-    }
-
-    /// Whether the source pane shows: asked for, on a note, and not put
-    /// away for the terminal asked for after it in a card too narrow for
-    /// both, as Emaki's panels give way. It comes back when there is room;
-    /// its button says what shows.
-    fn source_shown(&self) -> bool {
-        let note = self.shown_tab().is_some_and(|t| t.asset.is_none());
-        self.source_on && note && !(self.term_on && self.term_latest && !self.panes_fit())
-    }
-
-    /// Whether the terminal shows: asked for, and not put away for the
-    /// source asked for after it in a card too narrow for both.
-    fn term_shown(&self) -> bool {
-        let note = self.shown_tab().is_some_and(|t| t.asset.is_none());
-        self.term_on && !(self.source_on && note && !self.term_latest && !self.panes_fit())
-    }
-
-    /// What shows of the two, and how far out each is, before a change.
-    fn panes_now(&self) -> ((bool, f32), (bool, f32)) {
-        ((self.source_shown(), self.source_t()), (self.term_shown(), self.term_t()))
-    }
-
-    /// After a change, each pane whose showing changed comes or goes from
-    /// where it stood.
-    fn panes_moved(&mut self, ((source, s_at), (term, t_at)): ((bool, f32), (bool, f32))) {
-        let now = Instant::now();
-        if self.source_shown() != source {
-            self.source_anim = Some((s_at, now, self.source_anim.map_or(0, |(_, _, n)| n + 1)));
-        }
-        if self.term_shown() != term {
-            self.term_anim = Some((t_at, now, self.term_anim.map_or(0, |(_, _, n)| n + 1)));
-        }
-    }
-
-    /// The source and the terminal put away together, each from where it
-    /// stood, the terminal's shells kept for when it comes back.
-    fn put_panes_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.source_on && !self.term_on {
-            return;
-        }
-        let was = self.panes_now();
-        self.source_on = false;
-        self.term_on = false;
-        self.panes_moved(was);
-        if let Some(term) = self.terminal.clone() {
-            term.update(cx, |t, cx| t.set_shown(false, cx));
         }
         self.save_ui(window);
         cx.notify();
     }
 
-    fn term_moving(&self) -> bool {
-        self.term_anim.is_some_and(|(_, at, _)| at.elapsed() < SLIDE)
-    }
-
-    /// The terminal's width when all the way out, in a card this wide: its
-    /// own, leaving the note and the source their least; in a card too
-    /// narrow for them all, a share as the others have.
-    fn term_full_w(&self, card_w: f32) -> f32 {
-        let source = self.source_shown();
-        let others = NOTE_LEAST + if source { SOURCE_LEAST } else { 0. };
-        if card_w < crate::terminal::TERM_LEAST + others {
-            return (card_w / if source { 3. } else { 2. }).round();
+    fn keys_to_note(&self, window: &mut Window, cx: &mut Context<Self>) {
+        match self.shown_editor() {
+            Some(e) => window.focus(&e.focus_handle(cx), cx),
+            None => window.focus(&self.focus, cx),
         }
-        self.term_w.clamp(crate::terminal::TERM_LEAST, card_w - others).round()
     }
 
-    /// The terminal at the page's right, `w` wide at this draw: a sheet of
-    /// its own ground, full height, at the width it has all the way out,
-    /// so its screen keeps its columns as it slides.
-    fn render_terminal(&mut self, w: f32, full_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// A pane was asked for or put away by the person: asked for, it is
+    /// the last to give its room up, and the other goes where the two do
+    /// not fit. That one was their choice, and stays away; so does
+    /// whatever the card's width had put away, once its button is pressed.
+    fn pane_asked(&mut self, pane: Pane, on: bool, cx: &mut Context<Self>) {
+        if self.pane_away == Some(pane) {
+            self.pane_away = None;
+        }
+        if on {
+            self.pane_rank = if pane == Pane::Source { [Pane::Source, Pane::Emaki] } else { [Pane::Emaki, Pane::Source] };
+            if let Some(unfit) = pane_unfit(self.pane_rank, |p| self.pane_wanted(p), self.card_w) {
+                self.pane_go(unfit, false, cx);
+                self.pane_away = None;
+            }
+        }
+    }
+
+    /// Whether a pane is asked for on what shows now.
+    fn pane_wanted(&self, pane: Pane) -> bool {
+        match pane {
+            Pane::Source => self.source_shown(),
+            Pane::Emaki => self.emaki_on,
+        }
+    }
+
+    fn pane_go(&mut self, pane: Pane, on: bool, cx: &mut Context<Self>) {
+        match pane {
+            Pane::Source => self.source_on = on,
+            Pane::Emaki => {
+                self.emaki_on = on;
+                if !on {
+                    self.emaki_gone(cx);
+                } else if let Some(e) = self.emaki.clone() {
+                    e.update(cx, |e, cx| e.set_open(true, cx));
+                }
+            }
+        }
+    }
+
+    /// The panes by the card's width, at each draw, as Emaki's side panels
+    /// go by its window's: the one asked for first gives its room up where
+    /// the two no longer fit beside the note, and comes back once they do,
+    /// a little past it. What the keyboard was in gives it to the note.
+    fn fit_panes(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.compact || self.card_w <= 0. {
+            return;
+        }
+        let was = self.panes_now();
+        if let Some(unfit) = pane_unfit(self.pane_rank, |p| self.pane_wanted(p), self.card_w) {
+            let had = match unfit {
+                Pane::Emaki => self.emaki.as_ref().is_some_and(|e| e.focus_handle(cx).is_focused(window)),
+                Pane::Source => self.shown_tab().and_then(|t| t.source.clone()).is_some_and(|p| p.focus_handle(cx).contains_focused(window, cx)),
+            };
+            self.pane_go(unfit, false, cx);
+            self.pane_away = Some(unfit);
+            if had {
+                let this = cx.entity();
+                window.defer(cx, move |window, cx| this.update(cx, |s, cx| s.keys_to_note(window, cx)));
+            }
+        } else if let Some(pane) = self.pane_away.filter(|p| pane_back(*p, |p| self.pane_wanted(p), self.card_w)) {
+            self.pane_away = None;
+            self.pane_go(pane, true, cx);
+        } else {
+            return;
+        }
+        self.panes_moved(was);
+        window.request_animation_frame();
+    }
+
+    /// Emaki's panel, made the first time it is asked for, and what it
+    /// asks of the window.
+    fn emaki_panel(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Entity<EmakiPanel> {
+        if let Some(e) = &self.emaki {
+            return e.clone();
+        }
+        let panel = cx.new(|cx| EmakiPanel::new(root, window, cx));
+        self._emaki_sub = Some(cx.subscribe_in(&panel, window, |this: &mut Self, _, ev: &EmakiEvent, window, cx| match ev {
+            EmakiEvent::Away => {
+                if this.emaki_on {
+                    this.toggle_emaki(window, cx);
+                }
+            }
+            EmakiEvent::Open(path) => this.open_from_emaki(path.clone(), window, cx),
+        }));
+        self.emaki = Some(panel.clone());
+        panel
+    }
+
+    /// A file of the vault's followed in Emaki's panel: in a tab here, the
+    /// panel staying.
+    fn open_from_emaki(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !path.is_file() {
+            return;
+        }
+        if vault::is_note(&path) {
+            self.open_note(path, window, cx);
+        } else {
+            self.open_asset(path, window, cx);
+        }
+    }
+
+    /// Emaki's panel told it is put away, its sessions kept. It is drawn
+    /// while it goes: once more when it has.
+    fn emaki_gone(&mut self, cx: &mut Context<Self>) {
+        if let Some(emaki) = self.emaki.clone() {
+            emaki.update(cx, |e, cx| e.set_open(false, cx));
+        }
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(SLIDE + Duration::from_millis(20)).await;
+            let _ = this.update(cx, |_, cx| cx.notify());
+        })
+        .detach();
+    }
+
+    /// How far Emaki's panel is out, 0 to 1, eased on the window's clock.
+    fn emaki_t(&self) -> f32 {
+        let to = if self.emaki_on { 1. } else { 0. };
+        match self.emaki_anim {
+            Some((from, at, _)) if at.elapsed() < SLIDE => from + (to - from) * ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()),
+            _ => to,
+        }
+    }
+
+    /// Whether the source pane shows: asked for, on a note.
+    fn source_shown(&self) -> bool {
+        self.source_on && self.shown_tab().is_some_and(|t| t.asset.is_none())
+    }
+
+    /// What shows of the two, and how far out each is, before a change.
+    fn panes_now(&self) -> ((bool, f32), (bool, f32)) {
+        ((self.source_shown(), self.source_t()), (self.emaki_on, self.emaki_t()))
+    }
+
+    /// After a change, each pane whose showing changed comes or goes from
+    /// where it stood.
+    fn panes_moved(&mut self, ((source, s_at), (emaki, e_at)): ((bool, f32), (bool, f32))) {
+        let now = Instant::now();
+        if self.source_shown() != source {
+            self.source_anim = Some((s_at, now, self.source_anim.map_or(0, |(_, _, n)| n + 1)));
+        }
+        if self.emaki_on != emaki {
+            self.emaki_anim = Some((e_at, now, self.emaki_anim.map_or(0, |(_, _, n)| n + 1)));
+        }
+    }
+
+    /// The source and Emaki put away together, each from where it stood,
+    /// Emaki's sessions kept for when it comes back.
+    fn put_panes_away(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.pane_away = None;
+        if !self.source_on && !self.emaki_on {
+            return;
+        }
+        let was = self.panes_now();
+        self.source_on = false;
+        self.emaki_on = false;
+        self.panes_moved(was);
+        self.emaki_gone(cx);
+        self.save_ui(window);
+        cx.notify();
+    }
+
+    fn emaki_moving(&self) -> bool {
+        self.emaki_anim.is_some_and(|(_, at, _)| at.elapsed() < SLIDE)
+    }
+
+    /// Emaki's width with the source at the note's other side: its own,
+    /// leaving those two their least.
+    fn emaki_beside_w(&self, card_w: f32) -> f32 {
+        self.emaki_w.min(card_w - SOURCE_LEAST - NOTE_BETWEEN).max(crate::emaki::EMAKI_LEAST)
+    }
+
+    /// Emaki's width when all the way out, in a card this wide: its own,
+    /// leaving the note its least; in a card too narrow for both, half.
+    /// The source at the other side takes of it as far as that is out.
+    fn emaki_full_w(&self, card_w: f32) -> f32 {
+        let least = crate::emaki::EMAKI_LEAST;
+        let alone = if card_w < least + NOTE_LEAST { card_w / 2. } else { self.emaki_w.clamp(least, card_w - NOTE_LEAST) };
+        let beside = self.emaki_beside_w(card_w).min(alone);
+        (alone + (beside - alone) * self.source_t()).round()
+    }
+
+    /// Emaki's panel at the page's right, `w` wide at this draw: a sheet
+    /// as the source's is, full height, at the width it has all the way
+    /// out, so nothing in it wraps anew as it slides.
+    fn render_emaki(&mut self, w: f32, full_w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         if w < 1. {
             return None;
         }
-        let term = self.terminal.clone()?;
+        let panel = self.emaki.clone()?;
+        // Another vault opened: its folder is what the panel is for.
+        if let Some(root) = self.vault_root().map(Path::to_path_buf) {
+            panel.update(cx, |e, _| e.set_folder(root));
+        }
         let theme = cx.theme().clone();
-        let ground = term.read(cx).ground(cx);
         Some(
             div()
                 .w(px(w))
                 .h_full()
                 .flex_shrink_0()
                 .overflow_hidden()
-                .opacity(self.term_t())
                 .child(
                     div().w(px(full_w)).h_full().pr(SHEET_MARGIN).py(SHEET_MARGIN).child(
                         div()
                             .size_full()
-                            .rounded(px(crate::terminal::SHEET_R))
+                            .rounded(px(crate::emaki::SHEET_R))
                             .border_1()
                             .border_color(theme.border)
-                            .bg(ground)
+                            .bg(theme.background)
                             .overflow_hidden()
                             // A press in it is its own, not the margin's.
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                            .child(term),
+                            .child(panel),
                     ),
                 )
                 .into_any_element(),
         )
     }
 
-    /// The edge between the note and the terminal, as the source's: the
-    /// terminal as wide as from the pointer to the card's edge; a double
+    /// The edge between the note and Emaki's panel, as the source's: the
+    /// panel as wide as from the pointer to the card's edge; a double
     /// click puts its width back.
-    fn render_term_grip(&self, x: f32, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_emaki_grip(&self, x: f32, cx: &mut Context<Self>) -> impl IntoElement {
         let line = cx.theme().primary.opacity(0.55);
-        let held = self.term_drag;
+        let held = self.emaki_drag;
         div()
-            .id("term-grip")
-            .group("term-grip")
+            .id("emaki-grip")
+            .group("emaki-grip")
             .absolute()
             .top(SHEET_MARGIN)
             .bottom(SHEET_MARGIN)
@@ -5878,33 +5680,32 @@ impl Shell {
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     swallow_click(window, cx);
                     if ev.click_count == 2 {
-                        this.term_drag = false;
-                        this.term_w = crate::terminal::TERM_W;
+                        this.emaki_drag = false;
+                        this.emaki_w = crate::emaki::EMAKI_W;
                         this.save_ui(window);
                     } else {
-                        this.term_drag = true;
+                        this.emaki_drag = true;
                     }
                     cx.notify();
                 }),
             )
-            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.)).w(px(2.)).rounded(px(1.)).when(held, |d| d.bg(line)).group_hover("term-grip", move |s| s.bg(line)))
+            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.)).w(px(2.)).rounded(px(1.)).when(held, |d| d.bg(line)).group_hover("emaki-grip", move |s| s.bg(line)))
             .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(CursorStyle::ResizeLeftRight)).absolute().size_0()))
     }
 
-    /// The pointer moved with the terminal's edge held.
-    fn term_drag_to(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
+    /// The pointer moved with the panel's edge held.
+    fn emaki_drag_to(&mut self, e: &MouseMoveEvent, window: &mut Window, cx: &mut Context<Self>) {
         if e.pressed_button != Some(MouseButton::Left) {
-            if std::mem::take(&mut self.term_drag) {
+            if std::mem::take(&mut self.emaki_drag) {
                 self.save_ui(window);
                 cx.notify();
             }
             return;
         }
         let w = f32::from(self.card_x) + self.card_w - f32::from(e.position.x) - self.page_pad.1 / 2.;
-        let source = self.source_shown();
-        let most = self.card_w - NOTE_LEAST - if source { SOURCE_LEAST } else { 0. };
-        if most >= crate::terminal::TERM_LEAST {
-            self.term_w = w.clamp(crate::terminal::TERM_LEAST, most);
+        let most = self.card_w - if self.source_shown() { SOURCE_LEAST + NOTE_BETWEEN } else { NOTE_LEAST };
+        if most >= crate::emaki::EMAKI_LEAST {
+            self.emaki_w = w.clamp(crate::emaki::EMAKI_LEAST, most);
             cx.notify();
         }
     }
@@ -6639,10 +6440,6 @@ impl crate::tabs::TabHost for Shell {
     fn pill_menu(&mut self, folder: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.show_pill_menu(folder, at, cx);
     }
-
-    fn tab_plus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.new_note(&NewNote, window, cx);
-    }
 }
 
 pub(crate) fn greeting(name: &str) -> String {
@@ -6691,7 +6488,7 @@ impl Render for Shell {
             self.ground.set(Some(frame));
             crate::sys::set_window_ground(window, frame.to_rgb());
         }
-        if self.sidebar_moving() || self.source_moving() || self.term_moving() {
+        if self.sidebar_moving() || self.source_moving() || self.emaki_moving() {
             window.request_animation_frame();
         }
         // The window less what the system keeps of it, and whether the
@@ -6768,36 +6565,35 @@ impl Render for Shell {
         // The source pane's room, as far out as it is, a note's only.
         // A compact window has no room for it: a pane left out there shows no button to put it away by.
         let note = self.shown_tab().is_some_and(|t| t.asset.is_none()) && !compact;
-        // The terminal's room at the right, as far out as it is.
-        let term_full = self.term_full_w(self.card_w);
-        let term_w = if self.terminal.is_some() { (term_full * self.term_t()).round() } else { 0. };
-        let rest = self.card_w - term_w;
-        self.source_room = rest;
-        let source_full = self.source_full_w(rest);
+        self.fit_panes(window, cx);
+        // Emaki's room at the right, as far out as it is.
+        let emaki_full = self.emaki_full_w(self.card_w);
+        let emaki_w = if self.emaki.is_some() { (emaki_full * self.emaki_t()).round() } else { 0. };
+        let rest = self.card_w - emaki_w;
+        let source_full = self.source_full_w(self.card_w);
         let source_w = if note { (source_full * self.source_t()).round() } else { 0. };
         self.page_w = rest - source_w;
         let margin = self.sheet_margin();
         let ease = |t: f32| margin - (margin - PANE_GAP.min(margin)) * t;
-        self.page_pad = (if note { ease(self.source_t()) } else { margin }, if self.terminal.is_some() { ease(self.term_t()) } else { margin });
-        let strip_inner = self.card_w - f32::from(strip_end() * 2. + crate::csd::room(window, cx).1 + (self.toggle_w() + strip_end_gap()) * 2.);
+        self.page_pad = (if note { ease(self.source_t()) } else { margin }, if self.emaki.is_some() { ease(self.emaki_t()) } else { margin });
+        let strip_inner = self.card_w - f32::from(strip_end() * 2. + crate::csd::room(window, cx).1 + (self.end_w() + strip_end_gap()) * 2.);
         self.tabs_row.sync(strip_inner - crate::tabs::STRIP_GAP * 2., &items, self.shown.as_deref(), window, cx);
         if self.tabs_row.moving() {
             window.request_animation_frame();
         }
         let root = self.vault_root().map(Path::to_path_buf);
-        // No tab, no row: the plus alone on the strip said nothing.
-        let path_bar = self.render_path_bar(crate::csd::room(window, cx).1, cx);
         // A compact window has no tabs' row: one file shows at a time, and
         // where it is, the path, is the title row's middle.
-        let (center, path_bar) = if compact {
-            (div().flex_1().min_w_0().children(path_bar).into_any_element(), None)
+        let center = if compact {
+            div().flex_1().min_w_0().children(self.render_path(cx)).into_any_element()
         } else if items.is_empty() {
-            (div().flex_1().min_w_0().into_any_element(), path_bar)
+            div().flex_1().min_w_0().into_any_element()
         } else {
             let naming = self.rename.clone().filter(|_| self.rename_at == NameAt::Tab).map(|p| (p, self.place_field("name-tab", crate::tabs::tab_text(), cx)));
-            (self.tabs_row.render(&items, self.shown.as_deref(), root.as_deref(), naming, cx), path_bar)
+            self.tabs_row.render(&items, self.shown.as_deref(), root.as_deref(), naming, cx)
         };
-        let (modes, widths) = self.render_strip_ends(cx);
+        let (left, right) = self.render_strip_ends(cx);
+        let edit_bar = self.render_edit_bar(cx);
         let notice = self.render_notice(&theme, cx);
         let find_bar = (self.find_open && self.shown.is_some() && !self.safari()).then(|| {
             div().w_full().flex_shrink_0().overflow_hidden().child(self.render_find_bar(cx)).with_animation("find-bar-in", Animation::new(crate::widgets::MENU_IN).with_easing(ease_out_quint()), |d, t| if t >= 1. { d } else { d.max_h(px(64. * t)).opacity(t) })
@@ -6805,10 +6601,10 @@ impl Render for Shell {
         let page = self.render_page(window, cx);
         let source = self.render_source(source_w, source_full, window, cx);
         let source_grip = (source.is_some() && self.source_shown()).then(|| self.render_source_grip(source_w, cx));
-        let terminal = self.render_terminal(term_w, term_full, cx);
-        let term_grip = (terminal.is_some() && self.term_shown()).then(|| self.render_term_grip(rest, cx));
+        let emaki = self.render_emaki(emaki_w, emaki_full, cx);
+        let emaki_grip = (emaki.is_some() && self.emaki_on).then(|| self.render_emaki_grip(rest, cx));
         // Under the tabs' row the card is the page's tint, one ground for
-        // the path bar, the find bar and the page, with no line between
+        // the Editing Tools, the find bar and the page, with no line between
         // them: the sheet's edge is the one line below the tabs. The card
         // is its two grounds and paints none of its own, each rounding its
         // two corners: `overflow_hidden` clips to a square, so nothing in
@@ -6820,7 +6616,7 @@ impl Render for Shell {
             .h_full()
             .text_color(theme.foreground)
             .overflow_hidden()
-            .child(Self::drag_region(h_flex().h(if compact { HAND_TITLE_H + reach_top } else { titlebar_h() - FRAME }).pt(reach_top).flex_shrink_0().pl(strip_end()).pr(strip_end() + crate::csd::room(window, cx).1).items_center().gap(strip_end_gap()).when(!compact, |d| d.rounded_t(CARD_R)).bg(theme.background), cx).child(modes).child(center).child(widths))
+            .child(Self::drag_region(h_flex().h(if compact { HAND_TITLE_H + reach_top } else { titlebar_h() - FRAME }).pt(reach_top).flex_shrink_0().pl(strip_end()).pr(strip_end() + crate::csd::room(window, cx).1).items_center().gap(strip_end_gap()).when(!compact, |d| d.rounded_t(CARD_R)).bg(theme.background), cx).child(left).child(center).child(right))
             .child(
                 v_flex()
                     .flex_1()
@@ -6829,7 +6625,7 @@ impl Render for Shell {
                     // A compact window's note is its paper from the tabs
                     // to the screen's foot, with no sheet laid on a page.
                     .bg(foot_ground)
-                    .children(path_bar)
+                    .children(edit_bar)
                     .child(
                         // The source at the left, the note beside it.
                         h_flex()
@@ -6839,9 +6635,9 @@ impl Render for Shell {
                             .items_stretch()
                             .children(source)
                             .child(v_flex().flex_1().min_w_0().h_full().children(find_bar).child(div().relative().flex_1().min_h_0().child(page)))
-                            .children(terminal)
+                            .children(emaki)
                             .children(source_grip)
-                            .children(term_grip)
+                            .children(emaki_grip)
                             .children(notice),
                     ),
             );
@@ -6961,7 +6757,8 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &Tab8, window, cx| this.go_tab(8, window, cx)))
             .on_action(cx.listener(|this, _: &Tab9, window, cx| this.go_tab(9, window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSource, window, cx| this.toggle_source(window, cx)))
-            .on_action(cx.listener(|this, _: &ToggleTerminal, window, cx| this.toggle_terminal(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleEmaki, window, cx| this.toggle_emaki(window, cx)))
+            .on_action(cx.listener(|this, _: &ToggleEditing, window, cx| this.toggle_editing(window, cx)))
             .on_action(cx.listener(|this, _: &ToggleSearch, window, cx| this.toggle_search(window, cx)))
             .on_action(cx.listener(|this, _: &FindInNote, window, cx| this.find_in_note(window, cx)))
             .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(1, cx)))
@@ -7007,10 +6804,10 @@ impl Render for Shell {
                                     if s.source_drag {
                                         s.source_drag_to(e, window, cx);
                                     }
-                                    if s.term_drag {
-                                        s.term_drag_to(e, window, cx);
+                                    if s.emaki_drag {
+                                        s.emaki_drag_to(e, window, cx);
                                     }
-                                    s.side_drag || s.source_drag || s.term_drag
+                                    s.side_drag || s.source_drag || s.emaki_drag
                                 });
                                 if held.unwrap_or(false) {
                                     cx.stop_propagation();
@@ -7056,15 +6853,14 @@ impl Render for Shell {
                                     return;
                                 }
                                 let system = crate::sys::sheet_over(window);
-                                // A fling with nothing left to move ends here.
-                                let spent = e.source == ScrollSource::Touch && e.touch_phase == TouchPhase::Moved && router.read_with(cx, |s, _| s.keys_spent(e)).unwrap_or(false);
                                 let routed = router.update(cx, |s, _| s.scrollers.route(e, system));
                                 if finger {
                                     let _ = router.update(cx, |s, cx| s.finger_pan(e, window, cx));
                                 }
                                 if e.source == ScrollSource::Touch && e.touch_phase == TouchPhase::Moved {
                                     let _ = router.update(cx, |s, cx| {
-                                        if spent || s.scrollers.spent() {
+                                        // A fling with nothing left to move ends here.
+                                        if s.scrollers.spent() {
                                             s.end_fling(e.position, window, cx);
                                         }
                                     });
@@ -7558,7 +7354,7 @@ impl Shell {
                 s if s.starts_with("attach=") => {
                     if let Some(e) = self.shown_editor() {
                         let file = PathBuf::from(&s["attach=".len()..]);
-                        e.update(cx, |e, cx| e.attach_files(vec![file], cx));
+                        e.update(cx, |e, cx| e.attach_files(vec![file], cx).detach());
                     }
                 }
                 s if s.starts_with("scroll=") => {
@@ -7648,6 +7444,24 @@ impl Shell {
                             let (Some(line), Some(at)) = (parts.next().and_then(|n| n.trim().parse().ok()), parts.next().and_then(|n| n.trim().parse().ok())) else { return };
                             let what = parts.next().unwrap_or("").to_string();
                             let _ = editor.update(cx, |e, cx| e.layout_choice(line, at, &what, cx));
+                        })
+                        .detach();
+                    }
+                }
+                s if s.starts_with("insert=") => {
+                    // `insert=table|image|file`: Insert's choice in the note
+                    // showing, at its caret; a picture or a file through the
+                    // system's picker, which stays on the screen.
+                    if let Some(kind) = crate::insert::kind(&format!("insert-{}", &s["insert=".len()..])) {
+                        let wait = later;
+                        later += GO_STEP;
+                        cx.spawn_in(window, async move |this, cx| {
+                            cx.background_executor().timer(Duration::from_millis(wait)).await;
+                            let _ = this.update_in(cx, |this, window, cx| {
+                                if let Some(editor) = this.shown_editor() {
+                                    crate::insert::bring(editor, kind, window, cx);
+                                }
+                            });
                         })
                         .detach();
                     }
@@ -7893,7 +7707,26 @@ impl Shell {
                         .detach();
                     }
                 }
-                "term" => self.toggle_terminal(window, cx),
+                "emaki" => self.toggle_emaki(window, cx),
+                // Words in Emaki's panel as an input method hands them over:
+                // `compose=<words>` still being composed, `commit=<words>`
+                // put in.
+                s if s.starts_with("compose=") || s.starts_with("commit=") => {
+                    let (wait, step) = (later, s.to_string());
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = this.update_in(cx, |this, window, cx| {
+                            let Some(panel) = this.emaki.clone() else { return };
+                            panel.update(cx, |e, cx| match step.split_once('=') {
+                                Some(("compose", words)) => e.replace_and_mark_text_in_range(None, words, None, window, cx),
+                                Some((_, words)) => e.replace_text_in_range(None, words, window, cx),
+                                None => {}
+                            });
+                        });
+                    })
+                    .detach();
+                }
                 // The menu bar note, in its turn (`menubar::probe`).
                 s if s.starts_with("menunote") => {
                     let step = s.to_string();
@@ -7915,20 +7748,6 @@ impl Shell {
                     cx.spawn(async move |_, cx| {
                         cx.background_executor().timer(Duration::from_millis(wait)).await;
                         eprintln!("mark");
-                    })
-                    .detach();
-                }
-                // On the terminal's screen once it is drawn, in its turn.
-                s if s.starts_with("term") => {
-                    let (wait, step) = (later, s.to_string());
-                    later += GO_STEP;
-                    cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_millis(wait)).await;
-                        let _ = this.update_in(cx, |this, window, cx| {
-                            if let Some(term) = this.terminal.clone() {
-                                term.update(cx, |t, cx| t.probe(&step, window, cx));
-                            }
-                        });
                     })
                     .detach();
                 }
@@ -7963,7 +7782,23 @@ impl Focusable for Shell {
 #[cfg(test)]
 mod tests {
     // By name: a glob here would bring in gpui's own `test`.
-    use super::{FADE_ROOM, READ_W, SHEET_MOST, fade_strength, one_line, sheet_width};
+    use super::{FADE_ROOM, PANE_SLACK, Pane, READ_W, SHEET_MOST, fade_strength, one_line, pane_back, pane_unfit, sheet_width};
+
+    #[test]
+    fn the_pane_asked_for_last_keeps_its_room() {
+        let both = |_| true;
+        let room = 320. + 340. + 400.;
+        assert_eq!(pane_unfit([Pane::Emaki, Pane::Source], both, room - 1.), Some(Pane::Source));
+        assert_eq!(pane_unfit([Pane::Source, Pane::Emaki], both, room - 1.), Some(Pane::Emaki));
+        assert_eq!(pane_unfit([Pane::Emaki, Pane::Source], both, room), None);
+        // One alone has its room in any card.
+        assert_eq!(pane_unfit([Pane::Emaki, Pane::Source], |p| p == Pane::Emaki, 300.), None);
+        // It comes back past the width it went at, or when the other goes.
+        let emaki = |p| p == Pane::Emaki;
+        assert!(!pane_back(Pane::Source, emaki, room + PANE_SLACK - 1.));
+        assert!(pane_back(Pane::Source, emaki, room + PANE_SLACK));
+        assert!(pane_back(Pane::Source, |_| false, 300.));
+    }
 
     #[test]
     fn full_width_is_the_page() {

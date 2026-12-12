@@ -35,7 +35,8 @@ impl Editor {
     /// The selection's two handles in the window: each end's
     /// bar, the start's knob above it and the end's below.
     pub(super) fn handle_bars(&self) -> Option<(Bounds<Pixels>, Bounds<Pixels>)> {
-        if !cfg!(target_os = "ios") || !self.focused || self.sel.is_caret() {
+        // A piece selected is ringed, and has no ends to drag.
+        if !cfg!(target_os = "ios") || !self.focused || self.sel.is_caret() || self.object_selected().is_some() {
             return None;
         }
         let (a, b) = self.sel.range();
@@ -51,8 +52,9 @@ impl Editor {
     }
 
     /// The edit menu's place in the window: over the selection, or the
-    /// caret, or the mark the caret is in.
-    fn menu_rect(&self) -> Option<Bounds<Pixels>> {
+    /// caret, or the mark the caret is in. Insert's menu, chosen in it,
+    /// drops from there too.
+    pub(crate) fn menu_rect(&self) -> Option<Bounds<Pixels>> {
         let (a, b) = match self.mark_here() {
             Some(r) => (self.doc.pos_of(r.start), self.doc.pos_of(r.end)),
             None => self.sel.range(),
@@ -93,6 +95,11 @@ impl Editor {
         }
         if !self.sel.is_caret() && self.sel.range() != (Pos::default(), self.doc.end()) {
             choices.push(SelectAll);
+        }
+        // Insert's menu, at a caret in words that take a change, as the
+        // system's Notes has its attachments in this menu.
+        if self.sel.is_caret() && !self.locked() {
+            choices.push(Insert);
         }
         choices
     }
@@ -172,7 +179,12 @@ impl Editor {
         if matches!(self.hit(x, y), Some(Hit::Link(_)) | Some(Hit::Task(_))) {
             return false;
         }
-        let p = if self.under_words(y) { Some(self.doc.end()) } else { self.pos_at(x, y, &self.cache.borrow()) };
+        let p = if self.below_all(x, y) {
+            self.open_last_line(cx);
+            Some(self.doc.end())
+        } else {
+            self.beside_picture(x, y).unwrap_or_else(|| self.pos_at(x, y, &self.cache.borrow()))
+        };
         let Some(p) = p else { return false };
         cx.emit(EditorEvent::Pressed);
         if !self.focus.is_focused(window) {
@@ -203,8 +215,9 @@ impl Editor {
         }
         let near = |cx_: f32, cy: f32| (x - cx_).hypot(y - cy);
         // A caret is not taken at its landing: a second tap of a double
-        // one lands where the first put it. A held finger moves it.
-        if self.sel.is_caret() {
+        // one lands where the first put it. A held finger moves it. A piece
+        // selected has no handles.
+        if self.sel.is_caret() || self.object_selected().is_some() {
             return false;
         }
         let (a, b) = self.sel.range();
@@ -231,6 +244,8 @@ impl Editor {
         };
         let Some(p) = self.pos_at(x, (y + dy).max(0.), &self.cache.borrow()) else { return };
         let sel = match grab {
+            // A picture on the way is passed over, the caret where it was.
+            Grab::Hold { word: None } if self.object_line(p.line) => return,
             Grab::Hold { word: None } => Sel::caret(p),
             Grab::Hold { word: Some((a, b)) } => {
                 let (pa, pb) = self.grain_range(p, Grain::Word);

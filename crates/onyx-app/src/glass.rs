@@ -140,8 +140,6 @@ struct Frame {
     shows: Vec<(&'static str, f32)>,
     order: usize,
     dark: bool,
-    /// The room the marks named now may show in (`within`).
-    room: Option<Bounds<Pixels>>,
 }
 
 thread_local! {
@@ -219,39 +217,13 @@ fn mark(at: Bounds<Pixels>, icon: Option<SharedString>, ink: Hsla, round: f32) {
     put(Mark { at, icon, ink, round, show: 1., field: None, label: None, pressed: false });
 }
 
-fn put(mut m: Mark) {
-    let at = m.at;
+fn put(m: Mark) {
     FRAME.with(|f| {
         let mut f = f.borrow_mut();
-        // A mark leaving its room fades by how much of it is out.
-        let show = f.room.map_or(1., |room| {
-            let inside = at.right().min(room.right()) - at.left().max(room.left());
-            (inside / at.size.width.max(px(1.))).clamp(0., 1.)
-        });
-        m.show = show;
         if let Some(plate) = f.plates.last_mut() {
             plate.marks.push(m);
         }
     });
-}
-
-/// The marks of what is laid between this and `within_end` show only in
-/// the room this is laid in: a row of tools that scrolls along its bar
-/// under gpui's own clip, which the system's views know nothing of. Laid
-/// before the row, in the box that clips it.
-pub fn within() -> Option<AnyElement> {
-    if !on() {
-        return None;
-    }
-    Some(canvas(|at, _, _| FRAME.with(|f| f.borrow_mut().room = Some(at)), |_, _, _, _| ()).absolute().top_0().left_0().size_full().into_any_element())
-}
-
-/// The end of what `within` holds, laid after the row.
-pub fn within_end() -> Option<AnyElement> {
-    if !on() {
-        return None;
-    }
-    Some(canvas(|_, _, _| FRAME.with(|f| f.borrow_mut().room = None), |_, _, _, _| ()).absolute().size_0().into_any_element())
 }
 
 /// An icon on the plate named last: the system's to draw there, gpui's

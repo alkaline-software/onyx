@@ -70,12 +70,15 @@ winresource = "0.1"
 core-text = "21"
 objc2 = "0.6"
 block2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSColor", "NSSpellChecker", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "NSPrinter", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSEvent", "NSScreen", "NSRunningApplication"] }
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "NSImageRep", "NSBitmapImageRep", "NSColor", "NSSpellChecker", "NSPrintInfo", "NSPrintOperation", "NSPrintPanel", "NSPrinter", "NSStatusBar", "NSStatusItem", "NSStatusBarButton", "NSButton", "NSControl", "NSMenu", "NSMenuItem", "NSEvent", "NSScreen", "NSRunningApplication", "NSWorkspace"] }
 objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 # The menu bar item's pictures, drawn from the window's SVGs by the resvg
 # gpui already builds.
 resvg = "0.46"
-objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSFileManager", "NSURL", "NSRange", "NSGeometry", "NSOrthography", "NSTextCheckingResult", "NSError"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSFileManager", "NSURL", "NSRange", "NSGeometry", "NSOrthography", "NSTextCheckingResult", "NSError", "NSValue"] }
+# The frames Emaki's panel is shown by (`sys::Frame`), as gpui paints them.
+objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
+objc2-core-foundation = { version = "=0.3.2", default-features = false }
 raw-window-handle = "0.6"
 # A picture decoded at the size it is drawn by the system's ImageIO
 # (`sys::picture_at_most`), at the versions gpui already builds.

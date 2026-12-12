@@ -4,15 +4,16 @@
 //! A bar comes over a picture's top while the pointer is on it, as over
 //! a file in a frame (`embed.rs` draws both): its name, which takes a
 //! new one, where it stands across the page, its size against its own,
-//! View, the pencil and a menu. The bar is a view of its own laid over
+//! View and a menu. The bar is a view of its own laid over
 //! the row's top; the picture under it is painted here.
 //!
 //! A picture's line, and a frame's, is one piece to the
 //! caret, as a block is in Craft: a press on the picture selects it whole
 //! and ringed in the accent, and so do ↑ ↓ ← → arriving on its line and
 //! ⌫ from the start of the line under it; ⌫ or ⌦ then takes it out, ⌘C
-//! copies it, ↩ opens a line under it. The pencil on the bar puts the
-//! caret in the line itself, which then shows under it as written.
+//! copies it, ↩ opens a line under it, and so does a word typed. The
+//! line as written never shows on the canvas: the name is the bar's, and
+//! the markdown the source pane's.
 //!
 //! Its whole edge takes a drag, as a window's does, and so does a PDF's
 //! frame's, which is sized as a picture is: a side, the top or the foot,
@@ -176,9 +177,9 @@ impl Editor {
     // -- one piece ----------------------------------------------------------
 
     /// Whether `line` is drawn as a picture or a file's frame and is one
-    /// piece to the caret, unless the pencil opened it.
+    /// piece to the caret: its words never show, whatever the caret does.
     pub(super) fn object_line(&self, line: usize) -> bool {
-        if self.editing == Some(line) || line >= self.doc.line_count() {
+        if line >= self.doc.line_count() {
             return false;
         }
         let Some(on) = self.reader().picture_on(line) else { return false };
@@ -207,7 +208,6 @@ impl Editor {
         if line >= self.doc.line_count() {
             return;
         }
-        self.editing = None;
         self.sel = self.object_sel(line);
         self.preferred_x = None;
         // Under a finger the keyboard stays where it is: in the note it
@@ -224,33 +224,118 @@ impl Editor {
         if line >= self.doc.line_count() || self.object_selected() == Some(line) {
             return;
         }
-        self.editing = None;
         self.sel = self.object_sel(line);
         self.preferred_x = None;
         cx.notify();
     }
 
-    /// A caret come to rest on a piece's line selects the piece; one gone
-    /// from the line the pencil opened closes it.
+    /// A caret come to rest on a piece's line selects the piece.
     pub(super) fn hold_objects(&mut self) {
-        if self.editing.is_some_and(|l| l != self.sel.head.line || l >= self.doc.line_count()) {
-            self.editing = None;
-        }
         if self.sel.is_caret() && self.object_line(self.sel.head.line) && !self.doc.line(self.sel.head.line).is_empty() {
             self.sel = self.object_sel(self.sel.head.line);
         }
     }
 
-    /// A piece a paste or a file brought in, selected whole as a press
-    /// on it would, not opened as words: the caret the paste leaves at the
-    /// end of its line would show the line as written under it. Only
-    /// typing and the pencil open a piece's line.
-    pub(super) fn hold_brought(&mut self) {
-        let Some(line) = self.editing.filter(|&l| self.sel.is_caret() && l == self.sel.head.line) else { return };
-        self.editing = None;
-        if self.object_line(line) {
-            self.sel = self.object_sel(line);
+    /// The place at the end of `line`.
+    pub(super) fn foot_of(&self, line: usize) -> Pos {
+        Pos::new(line, self.doc.line(line).len())
+    }
+
+    /// Words typed or pasted with a piece selected go on a line of their
+    /// own under it, never in its place: one key would take a picture out
+    /// of the note. True when a line was opened.
+    pub(super) fn open_under_object(&mut self) -> bool {
+        let Some(line) = self.object_selected() else { return false };
+        let end = self.foot_of(line);
+        self.doc.replace(end, end, "\n", self.sel);
+        self.sel = Sel::caret(Pos::new(line + 1, 0));
+        self.marked = None;
+        self.reanalyze();
+        true
+    }
+
+    /// Where Insert puts a block: in place of an empty line the caret is
+    /// on, else after the selection's last line, and after the whole of a
+    /// table or a block of code the caret is in. Never inside a line's
+    /// words, and never over a selection.
+    pub(super) fn block_place(&self) -> (Pos, Pos) {
+        let (a, b) = self.sel.range();
+        let around = self.analysis.table_at(b.line).map(|t| t.last).or_else(|| self.analysis.code_block_at(b.line).map(|c| c.last));
+        match around {
+            Some(last) => (self.foot_of(last), self.foot_of(last)),
+            None if a.line == b.line && self.blank_line(a.line) => (Pos::new(a.line, 0), self.foot_of(a.line)),
+            None => (self.foot_of(b.line), self.foot_of(b.line)),
         }
+    }
+
+    fn blank_line(&self, line: usize) -> bool {
+        self.doc.line(line).trim().is_empty()
+    }
+
+    /// A block put in place of what is between `from` and `to`, a blank
+    /// line between it and the words on either side (right under a table's
+    /// rows, words are read as one more row), as one step of undo. At the
+    /// note's end a line to write on is left under it, since that is where
+    /// one goes on. The caret goes to `col` of the block's first line, or
+    /// with none to the line after it.
+    pub(super) fn put_block(&mut self, from: Pos, to: Pos, text: &str, col: Option<usize>, cx: &mut Context<Self>) {
+        let count = self.doc.line_count();
+        let lead = if !self.doc.line(from.line).get(..from.col).unwrap_or("").trim().is_empty() {
+            "\n\n"
+        } else if from.line > 0 && !self.blank_line(from.line - 1) {
+            "\n"
+        } else {
+            ""
+        };
+        let trail = if !self.doc.line(to.line).get(to.col..).unwrap_or("").trim().is_empty() || to.line + 1 >= count {
+            "\n\n"
+        } else if !self.blank_line(to.line + 1) || to.line + 2 >= count {
+            "\n"
+        } else {
+            ""
+        };
+        self.doc.end_step();
+        self.doc.replace(from, to, &format!("{lead}{text}{trail}"), self.sel);
+        self.reanalyze();
+        let first = from.line + lead.len();
+        let under = first + text.matches('\n').count() + 2;
+        self.sel = Sel::caret(match col {
+            Some(col) => Pos::new(first, col),
+            // Another piece right after: the blank line between the two.
+            None if self.object_line(under) => Pos::new(under - 1, 0),
+            None => self.doc.clamp(Pos::new(under, 0)),
+        });
+        self.after_edit(cx);
+        self.doc.end_step();
+    }
+
+    /// A line to write on under a piece or a table the note ends in: there
+    /// is no other place under it for the caret.
+    pub(super) fn open_last_line(&mut self, cx: &mut Context<Self>) {
+        if self.locked() {
+            return;
+        }
+        let last = self.doc.line_count() - 1;
+        let more = if self.object_line(last) || self.analysis.table_at(last).is_some() {
+            "\n\n"
+        } else if last > 0 && self.blank_line(last) && self.analysis.table_at(last - 1).is_some() {
+            "\n"
+        } else {
+            return;
+        };
+        let end = self.doc.end();
+        self.doc.end_step();
+        self.doc.replace(end, end, more, self.sel);
+        self.sel = Sel::caret(self.doc.end());
+        self.after_edit(cx);
+        self.doc.end_step();
+    }
+
+    /// Whether (`x`, `y`) is beside or under the lower half of a picture the
+    /// note ends in, where the line after it would be.
+    pub(super) fn beside_last(&self, x: f32, y: f32) -> bool {
+        let last = self.doc.line_count() - 1;
+        self.control_rect(last).is_some_and(|r| y >= r.y + r.h / 2.) && !self.on_picture(last, x, y)
     }
 
     /// Where a selection from `anchor` may end on a piece's line: the
@@ -359,7 +444,6 @@ impl Editor {
             Some(l) => Pos::new(l, self.doc.line(l).len()),
             None => Pos::new(0, 0),
         };
-        self.editing = None;
         self.sel = Sel::caret(self.doc.clamp(caret));
         self.after_edit(cx);
         self.doc.end_step();
@@ -393,23 +477,22 @@ impl Editor {
         super::MenuAt { file, link, picture, layout, remove: changes.then_some(line), ..Default::default() }
     }
 
-    /// A press beside a picture, not on it nor on its caption: the line
+    /// A press beside a picture and not on it: the line
     /// nearest it that is not a picture's, the one before it for the
     /// picture's upper half, the one after for its lower. None when the
     /// press is not beside a picture.
     pub(super) fn beside_picture(&self, x: f32, y: f32) -> Option<Option<Pos>> {
-        let (line, top, h, caption) = {
+        let (line, top, h) = {
             let cache = self.cache.borrow();
             if cache.entries.is_empty() {
                 return None;
             }
             let line = self.line_at(y, &cache);
             let Row::Picture(p) = &*cache.entries.get(line)?.row else { return None };
-            (line, cache.tops[line] + p.pad, p.h, p.source.is_some())
+            (line, cache.tops[line] + p.pad, p.h)
         };
-        // Its caption takes a press as words do; the room over and under
-        // it, as beside it.
-        if (caption && y > top + h) || self.on_picture(line, x, y) {
+        // The room over it and under it counts as beside it.
+        if self.on_picture(line, x, y) {
             return None;
         }
         let picture = |l: usize| self.cache.borrow().entries.get(l).is_some_and(|e| matches!(&*e.row, Row::Picture(_)));

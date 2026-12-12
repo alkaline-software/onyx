@@ -404,6 +404,14 @@ impl Doc {
         Some(sel)
     }
 
+    pub fn can_undo(&self) -> bool {
+        !self.undo.is_empty()
+    }
+
+    pub fn can_redo(&self) -> bool {
+        !self.redo.is_empty()
+    }
+
     /// A step that is not typing: the next keystroke begins a new one.
     pub fn end_step(&mut self) {
         if let Some(last) = self.undo.last_mut() {

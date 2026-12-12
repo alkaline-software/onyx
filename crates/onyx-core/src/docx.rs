@@ -290,7 +290,10 @@ impl Writer<'_> {
         }
         let pic = &self.doc.pictures[n];
         let made = match (pic.ext.as_str(), pic.size) {
-            ("png" | "jpeg" | "gif" | "bmp", Some(size)) => Some((pic.ext.clone(), pic.bytes.clone(), size)),
+            // Word shows a photo as the sensor saw it, whatever turn is
+            // written beside it: it goes in turned.
+            ("jpeg", Some(size)) => Some((pic.ext.clone(), crate::preview::upright(&pic.bytes).unwrap_or_else(|| pic.bytes.clone()), size)),
+            ("png" | "gif" | "bmp", Some(size)) => Some((pic.ext.clone(), pic.bytes.clone(), size)),
             // Word does not read WebP: it goes in as a PNG.
             ("webp", Some(size)) => image::load_from_memory(&pic.bytes).ok().and_then(|img| {
                 let mut png = Vec::new();

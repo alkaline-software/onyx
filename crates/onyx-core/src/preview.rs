@@ -882,6 +882,34 @@ fn text_string(bytes: &[u8]) -> String {
     bytes.iter().map(|&b| b as char).collect()
 }
 
+/// A picture's width and height as it is shown: the two change places
+/// where its camera says it stands on its side (a phone keeps a photo as
+/// the sensor saw it and writes the turn beside it).
+pub fn picture_size<R: std::io::BufRead + std::io::Seek>(from: R) -> Option<(u32, u32)> {
+    use image::ImageDecoder as _;
+    use image::metadata::Orientation as O;
+    let mut decoder = image::ImageReader::new(from).with_guessed_format().ok()?.into_decoder().ok()?;
+    let (w, h) = decoder.dimensions();
+    match decoder.orientation() {
+        Ok(O::Rotate90 | O::Rotate270 | O::Rotate90FlipH | O::Rotate270FlipH) => Some((h, w)),
+        _ => Some((w, h)),
+    }
+}
+
+/// A JPEG turned as its camera says, for what shows a file's pixels as
+/// they are kept (Word). None when it stands upright already.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn upright(bytes: &[u8]) -> Option<Vec<u8>> {
+    use image::ImageDecoder as _;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    let turn = decoder.orientation().ok().filter(|o| *o != image::metadata::Orientation::NoTransforms)?;
+    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
+    picture.apply_orientation(turn);
+    let mut out = Vec::new();
+    picture.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)).ok()?;
+    Some(out)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -891,6 +919,29 @@ mod tests {
         let path = dir.join(name);
         std::fs::write(&path, bytes).unwrap();
         path
+    }
+
+    #[test]
+    fn a_photo_on_its_side_is_measured_as_it_is_shown() {
+        use image::ImageEncoder as _;
+        // Exif with the turn alone: 6, a quarter turn to the right.
+        let exif = |turn: u8| [b"MM\0*\0\0\0\x08\0\x01\x01\x12\0\x03\0\0\0\x01\0".as_slice(), &[turn], &[0; 6]].concat();
+        let photo = |turn: u8| {
+            let mut out = Vec::new();
+            let mut encoder = image::codecs::jpeg::JpegEncoder::new(&mut out);
+            encoder.set_exif_metadata(exif(turn)).unwrap();
+            encoder.write_image(&[90; 40 * 30 * 3], 40, 30, image::ExtendedColorType::Rgb8).unwrap();
+            out
+        };
+        let size = |bytes: &[u8]| picture_size(std::io::Cursor::new(bytes));
+        assert_eq!(size(&photo(1)), Some((40, 30)));
+        assert_eq!(size(&photo(3)), Some((40, 30)));
+        assert_eq!(size(&photo(6)), Some((30, 40)));
+        assert!(upright(&photo(1)).is_none());
+        // Turned once for Word, it is measured the same and turns no more.
+        let turned = upright(&photo(6)).unwrap();
+        assert_eq!(size(&turned), Some((30, 40)));
+        assert!(upright(&turned).is_none());
     }
 
     fn markdown(p: Preview) -> (String, bool) {

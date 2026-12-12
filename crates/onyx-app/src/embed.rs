@@ -18,7 +18,7 @@
 //! comes over its top as the pointer comes onto it and goes as it
 //! leaves, fading both ways, so at rest the file stands alone. The bar
 //! holds the file's icon and name, which a click renames in place, what
-//! its kind has, the pencil and a menu with Delete last; a right click
+//! its kind has and a menu with Delete last; a right click
 //! on it opens that menu, and a press on its empty part selects the
 //! whole in the note. A picture's view is its bar alone: the note paints
 //! the picture under it.
@@ -31,7 +31,7 @@
 //! The note's editor makes a frame for each line that embeds such a file
 //! and lays it out over the line's row (`editor/pages.rs`), so it moves
 //! with the note. A press in a frame stays in it and never moves the
-//! note's caret; the pencil on the bar does. `docs/editor.md`, Pictures.
+//! note's caret. `docs/editor.md`, Pictures.
 //!
 //! A picture or a PDF opened in a tab of its own stands in the same
 //! frame (`for_tab`): its bar coming over its top on the pointer as in a
@@ -1707,10 +1707,10 @@ impl Embed {
     }
 
     /// The bar every file has, a picture's as a frame's: the file's icon
-    /// and name, which a click renames, then what its kind has, the pencil
-    /// and the menu. A bar is as wide as its file, so what it holds goes
+    /// and name, which a click renames, then what its kind has and
+    /// the menu. A bar is as wide as its file, so what it holds goes
     /// by its room: the menu always, then a PDF's page, View, the size,
-    /// the pencil, the place, the sidebar's button, the icon, and the name
+    /// the place, the sidebar's button, the icon, and the name
     /// while a few letters of it fit.
     fn render_head(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use onyx_core::html::Across;

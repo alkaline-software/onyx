@@ -100,11 +100,6 @@ impl Asset {
         matches!(self.body, Body::Words)
     }
 
-    /// Whether it stands in a frame, with the frame's bar.
-    pub(crate) fn framed(&self) -> bool {
-        matches!(self.body, Body::Frame(_))
-    }
-
     /// Its file renamed or moved: the frame follows.
     pub(crate) fn moved_to(&self, to: PathBuf, cx: &mut App) {
         if let Body::Frame(frame) = &self.body {
@@ -141,7 +136,7 @@ fn render_image(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Arc<Render
 /// thread: read no larger than its shorter side needs to fill the square
 /// (`sys::picture_at_most`), never whole.
 fn thumb(path: &Path) -> Option<Arc<RenderImage>> {
-    let most = image::image_dimensions(path).ok().map_or(THUMB_PX * 4, |(w, h)| {
+    let most = crate::sys::picture_size(path).map_or(THUMB_PX * 4, |(w, h)| {
         let (long, short) = (w.max(h) as f32, w.min(h).max(1) as f32);
         ((THUMB_PX as f32 * long / short).ceil() as u32).clamp(THUMB_PX, THUMB_PX * 16)
     });
@@ -436,12 +431,14 @@ impl Shell {
     /// Mac has them on the vault's row, which a compact window leaves
     /// out, and its title row: New Note and
     /// New Folder at the vault's top, Collapse All Folders, and Search.
-    /// Each is a finger's size, spread across the drawer.
+    /// Each is a finger's size, spread across the drawer. The first three
+    /// are the notes': over Assets they stand pale and take nothing, as the
+    /// Mac's do on the tabs' row.
     fn render_side_tools(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let root = self.vault_root().map(Path::to_path_buf);
         let (lit, wash, muted) = (theme.foreground, theme.foreground.opacity(0.1), theme.muted_foreground);
         // Each on the system's glass where there is glass; a tool that
-        // acts on nothing now (`quiet`) stands pale.
+        // acts on nothing now (`quiet`) stands pale and answers no press.
         let tool = |id: &'static str, icon: &'static str, quiet: bool| {
             let d = div()
                 .id(id)
@@ -451,23 +448,21 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .rounded_full()
-                .cursor_pointer()
                 .text_color(muted)
-                .hover(move |s| s.bg(wash).text_color(lit))
-                .children(crate::widgets::press_light(999.))
-                .active(move |s| s.bg(wash).text_color(lit))
+                .when(!quiet, |d| d.cursor_pointer().hover(move |s| s.bg(wash).text_color(lit)).children(crate::widgets::press_light(999.)).active(move |s| s.bg(wash).text_color(lit)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(quiet && !crate::glass::on(), |d| d.opacity(0.35));
             crate::widgets::glass_button(d, id, icon, 22., if quiet { muted.opacity(0.35) } else { muted }, None, theme.mode.is_dark())
         };
         let notes = self.side_view == SideView::Notes;
+        let root = root.filter(|_| notes);
         h_flex()
             .flex_shrink_0()
             .mx(px(8.))
             .mb(px(6.))
             .justify_around()
             .items_center()
-            .child(tool("side-tool-note", "icons/file-plus.svg", false).on_click(cx.listener({
+            .child(tool("side-tool-note", "icons/file-plus.svg", !notes).on_click(cx.listener({
                 let root = root.clone();
                 move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -476,7 +471,7 @@ impl Shell {
                     }
                 }
             })))
-            .child(tool("side-tool-folder", "icons/folder-plus.svg", false).on_click(cx.listener({
+            .child(tool("side-tool-folder", "icons/folder-plus.svg", !notes).on_click(cx.listener({
                 let root = root.clone();
                 move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -847,7 +842,7 @@ impl Shell {
             let path = path.clone();
             async move {
                 let read = preview::read(&path);
-                let size = matches!(read, preview::Preview::Picture).then(|| image::image_dimensions(&path).ok()).flatten();
+                let size = matches!(read, preview::Preview::Picture).then(|| crate::sys::picture_size(&path)).flatten();
                 let sizes = if matches!(read, preview::Preview::Pdf { .. }) { preview::pdf_sizes(&path).unwrap_or_default() } else { Vec::new() };
                 (read, size, sizes)
             }

@@ -5,6 +5,7 @@
 # and the steps are done by XCTest's own touches, which pass through the
 # system's hit test, its gesture recognizers and its menus.
 #   Rscript scripts/touch.R <sim> <steps> [ONYX_VAR=value ...]
+# <sim> is a simulator's name, or its id where two have one name.
 # Steps are split by ";": tap x,y | double x,y | hold x,y[,ms] |
 # drag x,y,tx,ty[,held ms] | holddrag x,y,tx,ty[,held ms] | wait ms |
 # type words | shot <file.png> | menu | pick <item> | turn left|right|upright
@@ -23,8 +24,10 @@ run <- list.files(file.path(built, "Build", "Products"), "\\.xctestrun$", full.n
 fresh <- length(run) == 0 || file.mtime(run[1]) < max(file.mtime(list.files(file.path(repo, "scripts", "touch"), recursive = TRUE, full.names = TRUE)))
 # By its identifier: xcodebuild finds no device by a name on an older system.
 devs <- do.call(c, unname(lapply(jsonlite::fromJSON(paste(system2("xcrun", c("simctl", "list", "devices", "-j"), stdout = TRUE), collapse = ""))$devices, function(d) if (length(d) && nrow(d)) setNames(d$udid, d$name))))
-if (is.na(devs[sim])) stop("no simulator named ", sim)
-dest <- paste0("platform=iOS Simulator,id=", devs[[sim]])
+# A name, or a simulator's id where two have one name.
+id <- if (sim %in% devs) sim else devs[sim]
+if (is.na(id)) stop("no simulator named ", sim)
+dest <- paste0("platform=iOS Simulator,id=", id)
 if (fresh) {
   proj <- file.path(repo, "scripts", "touch")
   system2("xcodegen", c("generate", "--spec", shQuote(file.path(proj, "project.yml")), "--project", shQuote(proj)), stdout = FALSE)

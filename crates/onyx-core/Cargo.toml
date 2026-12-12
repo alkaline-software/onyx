@@ -38,8 +38,7 @@ hayro = "0.7"
 # Typst already brings.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
-# Whether the program in the terminal reads its line a key at a time, and
-# the folders' watcher on an iPhone and an iPad (`watch.rs`).
+# The folders' watcher on an iPhone and an iPad (`watch.rs`).
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 
@@ -62,10 +61,6 @@ comemo = "0.5"
 trash = "5"
 # The vault's folder watched, so the tree and an open note follow the disk.
 notify = "7"
-# The terminal beside a note (`pty.rs`): a pty of the system's and a
-# screen model with no renderer, which the window draws.
-vt100 = "0.16"
-portable-pty = "0.9"
 
 # The system's trash on an iPhone and an iPad (`vault::trash`), at the
 # versions the window already builds.

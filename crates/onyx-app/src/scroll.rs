@@ -28,13 +28,13 @@
 //! its own listener, and nothing scrolls.
 //!
 //! A place that scrolls by a count of its own and not by a handle (the
-//! terminal's rows back, the toolkit's code editor) names itself too, by
+//! Emaki's panel, the toolkit's code editor) names itself too, by
 //! where it is and what moves it (`name_own`): it owns a gesture begun
 //! over it as a handle's scroller does. While the pointer stays on it the
 //! wheel is its own listener's, as the toolkit gives it; carried off it,
 //! the router hands each event to what moves it and nothing else hears it.
 //!
-//! A gesture begun over nothing that scrolls (the tabs' row, the path bar,
+//! A gesture begun over nothing that scrolls (the tabs' row, the Editing Tools,
 //! a margin) moves no named scroller: carried onto one, it is stopped
 //! there. What is not named (a sideways strip) still has the events over
 //! it, so a sideways flick there works.

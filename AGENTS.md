@@ -47,7 +47,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - Every word the window shows goes through `i18n::t` and is in `locales/words.json` in every language; `cargo test -p onyx-app` fails otherwise.
 - A picture of the vault's is never handed to gpui as a path or as bytes (the app's own icons and the person's picture, few and small, may be). (`docs/optimize.md`)
 - A key is drawn on caps through `key_text`, `kbd_hint` or `tip`, named as the Mac has it and bound as `secondary-<key>` through `sys::key`, never `KeyBinding::new`, which panics on `secondary-` (`docs/platform.md`).
-- Every child process starts through `onyx_core::process::command`, never `Command::new`; the terminal's shell is the one exception, a pty's child that portable-pty starts (`pty.rs`).
+- Every child process starts through `onyx_core::process::command`, never `Command::new`.
 - Per-system calls live in `sys.rs`, each with a body for every system, an iPhone and an iPad among them. (`docs/platform.md`, `docs/ios.md`)
 - Nothing on the window's thread reads a file that is not on the device (`vault::at_hand`). (`docs/ios.md`, What a device showed)
 - What a finger presses lays `widgets::press_light` first in itself: gpui draws no hover after a touch and acts on a tap only at the lift, so without it a press says nothing until the finger has left; and the window takes a press that rolled, or that landed while a scroll still coasted, only where the light was laid. (`docs/ios.md`)
@@ -63,10 +63,11 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 | You are about to touch | Read first |
 |---|---|
 | `editor.rs`, `editor/`, `embed.rs`, `viewer.rs`, `layout.rs`, `lines.rs`, `markdown.rs`, `tables.rs`, `source.rs`, `sublime.rs`; `onyx-core/src/rhythm.rs`, `html.rs`, `check.rs`: the live preview, the source pane, spacing, the caret, the keys, tables, HTML, pictures, spelling | `docs/editor.md` |
-| `shell.rs`, `shell/library.rs`, `shell/places.rs`, `tabs.rs`, `terminal.rs`, `menubar.rs`, `note_menu.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the terminal, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `pty.rs`, `shell_marks.rs`, `shortcut.rs` | `docs/window.md` |
+| `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `tabs.rs`, `menubar.rs`, `note_menu.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `shortcut.rs` | `docs/window.md` |
+| `emaki.rs`, `vendor/gpui_apple/`, Emaki's panel beside the note; a new key of the window's, which the panel has to leave to it | `docs/emaki.md` |
 | `settings.rs`, `look.rs`, `fonts.rs`, `assets.rs`, `themes/onyx.json`, `scripts/icon/`; anything a person sees, new or changed | `docs/design.md`, then the doc of the part it is in |
-| `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `terminal_none.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |
-| An iPhone and an iPad: `ios/`, `glass.rs`, `editor/touch.rs`, `sys/text_touch.rs`, `export_none.rs`, `terminal_none.rs`, `onyx-core/src/watch.rs`, `vendor/gpui_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md` |
+| `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |
+| An iPhone and an iPad: `ios/`, `glass.rs`, `editor/touch.rs`, `sys/text_touch.rs`, `export_none.rs`, `onyx-core/src/watch.rs`, `vendor/gpui_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md` |
 | `export.rs`, `onyx-core/src/pdf.rs`, `docx.rs`, `web.rs`, `reading.rs`, `pdf/template.typ`: Export (PDF, image, Word, web page), printing, its sheet, how a note looks on paper | `docs/export.md` |
 | An optimization pass, or anything that runs at every frame, in a row, on a timer or in a loop, or that decodes or keeps a picture | `docs/optimize.md`, its log first |
 | Checking a change in the window from a script | `docs/probing.md` |

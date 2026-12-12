@@ -45,8 +45,6 @@ pub trait TabHost: Sized + 'static {
     /// A right click on a tab, and on a pill's folder mark.
     fn tab_menu(&mut self, _path: PathBuf, _at: Point<Pixels>, _cx: &mut Context<Self>) {}
     fn pill_menu(&mut self, _folder: PathBuf, _at: Point<Pixels>, _cx: &mut Context<Self>) {}
-    /// The plus after the last pill: a new note.
-    fn tab_plus(&mut self, window: &mut Window, cx: &mut Context<Self>);
     /// A second click on a tab: its name written on it, as Emaki's.
     fn tab_rename(&mut self, _path: PathBuf, _window: &mut Window, _cx: &mut Context<Self>) {}
 }
@@ -79,29 +77,20 @@ pub const STRIP_GAP: f32 = 14.;
 /// between two pills.
 pub const TAB_H: f32 = 24.;
 pub const PILL_PAD: f32 = 3.;
-/// A pill's corners, and the plus's.
+/// A pill's corners.
 pub const PILL_RADIUS: f32 = 9.;
 const PILL_HANDLE: f32 = 20.;
 const PILL_GAP: f32 = 6.;
 /// Where a pill's first tab starts.
 const PILL_LEAD: f32 = PILL_PAD + PILL_HANDLE + TAB_GAP;
-/// The square after the last tab, with a plus on it, which shows the
-/// vault's page and leaves every tab open: a tab's height on a track
-/// of its own, and the gap before it.
-pub const PLUS_W: f32 = TAB_H + 2. * PILL_PAD;
-const PLUS_ROOM: f32 = PLUS_W + PILL_GAP;
+/// How high a track is: a tab's height with the track's padding.
+pub const TRACK_H: f32 = TAB_H + 2. * PILL_PAD;
 /// A measure of the row as it is drawn: itself, and larger in a compact
 /// window, where the tabs are a hand's size (`widgets::hand_exact`, not
 /// rounded, so a sum of these is the sum drawn and the plate stands
 /// exactly under its tab).
 fn sz(x: f32) -> f32 {
     crate::widgets::hand_exact(x)
-}
-
-/// The plus's room after the tabs. A compact window has no plus there:
-/// New Note is in the bar at the page's foot, under the thumb.
-fn plus_room() -> f32 {
-    if crate::widgets::compact() { 0. } else { sz(PLUS_ROOM) }
 }
 
 /// How long ⌘ (Ctrl elsewhere) is held, alone, before every tab shows
@@ -362,9 +351,7 @@ impl Tabs {
                 self.born.insert(folder.clone(), if first { now.checked_sub(TAB_ANIM * 2).unwrap_or(now) } else { now });
             }
         }
-        // The row less the plus square's room, which is always there where
-        // there is a plus.
-        let row = (row_w - if self.start { 0. } else { plus_room() }).max(0.);
+        let row = row_w.max(0.);
         let n = keys.len();
         let chrome: f32 = self.groups.iter().map(|(_, keys)| pill_chrome(keys.len())).sum::<f32>() + sz(PILL_GAP) * (self.groups.len() as f32 - 1.).max(0.);
         let wanted: Vec<f32> = keys.iter().map(|k| items.iter().find(|i| i.path == *k).map(|i| self.fit(&i.title, window, cx)).unwrap_or(sz(TAB_MIN))).collect();
@@ -586,8 +573,7 @@ impl Tabs {
         let plate_bg = if dark { theme.secondary_active } else { theme.popover };
         let settled = Width::at_rest(sz(TAB_MIN), Instant::now());
         let hints = self.hints;
-        // The tabs scroll as they need; the plus stands beside them, never
-        // scrolled away (`render`'s end).
+        // The tabs scroll as they need.
         let mut row = h_flex()
             .id("tabs")
             .flex_shrink(1.)
@@ -782,45 +768,8 @@ impl Tabs {
             let wrap = div().flex_shrink_0().when_some(born, |d, t| d.overflow_hidden().w(px(pill_w * t)).opacity(t)).child(pill);
             row = row.child(if self.pill_top.as_deref() == Some(folder.as_path()) { deferred(wrap).into_any_element() } else { wrap.into_any_element() });
         }
-        // The plus after the last tab: a new note, in the folder of the
-        // note showing, its name asked first.
-        let hover_bg = plate_bg.opacity(0.5);
-        let plus = div()
-                .id("tab-plus")
-                .size(px(sz(PLUS_W)))
-                .flex_shrink_0()
-                .p(px(sz(PILL_PAD)))
-                .rounded(px(PILL_RADIUS))
-                .bg(track_bg)
-                .cursor_pointer()
-                .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.tab_press()))
-                .managed_tooltip(|window, cx| tip(t("New Note (⌘N)"), window, cx))
-                .on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.tab_plus(window, cx)
-                }))
-                .map(|d| {
-                    // On glass a round button of its own, as the system's
-                    // single buttons are, where elsewhere it is a pill of
-                    // the tabs' track.
-                    if crate::glass::on() {
-                        crate::widgets::glass_button(d.p_0().bg(gpui::transparent_black()).flex().items_center().justify_center(), "tab-plus", "icons/plus.svg", crate::widgets::hand(14.), theme.muted_foreground, None, theme.mode.is_dark())
-                    } else {
-                        d.child(
-                            div()
-                                .size(px(sz(TAB_H)))
-                                .rounded(px(7.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .hover(move |s| s.bg(hover_bg))
-                                .child(Icon::default().path("icons/plus.svg").with_size(px(14.)).text_color(theme.muted_foreground)),
-                        )
-                    }
-                });
-        // The tabs as wide as they are, as far as the room goes, and the
-        // plus right after them: once they fill the row it stays at its
-        // end and the tabs scroll under the fades beside it.
+        // The tabs as wide as they are, as far as the room goes; once they
+        // fill the row they scroll under the fades at its sides.
         let ground = theme.background;
         let tabs = div().relative().flex().flex_shrink(1.).min_w_0().h_full().child(row).child(side_fade(&self.scroll, ground, true)).child(side_fade(&self.scroll, ground, false));
         h_flex()
@@ -831,9 +780,7 @@ impl Tabs {
             // up to what stands after, its window's own gap between.
             .when(!self.start, |d| d.mx(px(STRIP_GAP)))
             .items_center()
-            .gap(px(sz(PILL_GAP)))
             .child(tabs)
-            .when(!self.start && !crate::widgets::compact(), |d| d.child(plus))
             .into_any_element()
     }
 }

@@ -665,6 +665,42 @@
     "de": "Tabelle einfügen",
     "es": "Insertar tabla"
   },
+  "Insert": {
+    "zh-Hans": "插入",
+    "zh-Hant": "插入",
+    "ja": "挿入",
+    "ko": "삽입",
+    "fr": "Insérer",
+    "de": "Einfügen",
+    "es": "Insertar"
+  },
+  "Insert…": {
+    "zh-Hans": "插入…",
+    "zh-Hant": "插入…",
+    "ja": "挿入…",
+    "ko": "삽입…",
+    "fr": "Insérer…",
+    "de": "Einfügen…",
+    "es": "Insertar…"
+  },
+  "Insert Image…": {
+    "zh-Hans": "插入图片…",
+    "zh-Hant": "插入圖片…",
+    "ja": "画像を挿入…",
+    "ko": "이미지 삽입…",
+    "fr": "Insérer une image…",
+    "de": "Bild einfügen…",
+    "es": "Insertar imagen…"
+  },
+  "Insert File…": {
+    "zh-Hans": "插入文件…",
+    "zh-Hant": "插入檔案…",
+    "ja": "ファイルを挿入…",
+    "ko": "파일 삽입…",
+    "fr": "Insérer un fichier…",
+    "de": "Datei einfügen…",
+    "es": "Insertar archivo…"
+  },
   "It was not moved to the trash: {why}": {
     "zh-Hans": "未能移到废纸篓：{why}",
     "zh-Hant": "未能移到垃圾桶：{why}",
@@ -2051,15 +2087,6 @@
     "de": "↩ zum Erstellen, Esc zum Abbrechen",
     "es": "↩ para crear, Esc para cancelar"
   },
-  "New Tab": {
-    "zh-Hans": "新建标签页",
-    "zh-Hant": "新增標籤頁",
-    "ja": "新規タブ",
-    "ko": "새로운 탭",
-    "fr": "Nouvel onglet",
-    "de": "Neuer Tab",
-    "es": "Nueva pestaña"
-  },
   "Clear": {
     "zh-Hans": "清除",
     "zh-Hant": "清除",
@@ -2068,105 +2095,6 @@
     "fr": "Effacer",
     "de": "Löschen",
     "es": "Borrar"
-  },
-  "Terminal": {
-    "zh-Hans": "终端",
-    "zh-Hant": "終端機",
-    "ja": "ターミナル",
-    "ko": "터미널",
-    "fr": "Terminal",
-    "de": "Terminal",
-    "es": "Terminal"
-  },
-  "Copied": {
-    "zh-Hans": "已拷贝",
-    "zh-Hant": "已拷貝",
-    "ja": "コピーしました",
-    "ko": "복사됨",
-    "fr": "Copié",
-    "de": "Kopiert",
-    "es": "Copiado"
-  },
-  "New Shell": {
-    "zh-Hans": "新 Shell",
-    "zh-Hant": "新 Shell",
-    "ja": "新規シェル",
-    "ko": "새 셸",
-    "fr": "Nouveau shell",
-    "de": "Neue Shell",
-    "es": "Nuevo shell"
-  },
-  "The shell has ended.": {
-    "zh-Hans": "Shell 已结束。",
-    "zh-Hant": "Shell 已結束。",
-    "ja": "シェルは終了しました。",
-    "ko": "셸이 종료되었습니다.",
-    "fr": "Le shell s’est terminé.",
-    "de": "Die Shell ist beendet.",
-    "es": "La shell ha terminado."
-  },
-  "No shell open. Press + for a new one.": {
-    "zh-Hans": "没有打开的 Shell。按 + 新建一个。",
-    "zh-Hant": "沒有開啟的 Shell。按 + 新增一個。",
-    "ja": "開いているシェルはありません。+ を押すと新しく開きます。",
-    "ko": "열린 셸이 없습니다. +를 눌러 새로 여세요.",
-    "fr": "Aucun shell ouvert. Appuyez sur + pour en ouvrir un.",
-    "de": "Keine Shell offen. Drücke +, um eine neue zu öffnen.",
-    "es": "No hay ninguna shell abierta. Pulsa + para abrir una."
-  },
-  "Could not start a shell: {error}": {
-    "zh-Hans": "无法启动 Shell：{error}",
-    "zh-Hant": "無法啟動 Shell：{error}",
-    "ja": "シェルを起動できませんでした: {error}",
-    "ko": "셸을 시작할 수 없음: {error}",
-    "fr": "Impossible de lancer un shell : {error}",
-    "de": "Shell konnte nicht gestartet werden: {error}",
-    "es": "No se pudo iniciar una shell: {error}"
-  },
-  "{n} line back": {
-    "zh-Hans": "已向上 {n} 行",
-    "zh-Hant": "已向上 {n} 行",
-    "ja": "{n} 行前",
-    "ko": "{n}줄 위",
-    "fr": "{n} ligne plus haut",
-    "de": "{n} Zeile zurück",
-    "es": "{n} línea atrás"
-  },
-  "{n} lines back": {
-    "zh-Hans": "已向上 {n} 行",
-    "zh-Hant": "已向上 {n} 行",
-    "ja": "{n} 行前",
-    "ko": "{n}줄 위",
-    "fr": "{n} lignes plus haut",
-    "de": "{n} Zeilen zurück",
-    "es": "{n} líneas atrás"
-  },
-  "New Tab (⌘T)": {
-    "zh-Hans": "新建标签页 (⌘T)",
-    "zh-Hant": "新增標籤頁 (⌘T)",
-    "ja": "新規タブ (⌘T)",
-    "ko": "새로운 탭 (⌘T)",
-    "fr": "Nouvel onglet (⌘T)",
-    "de": "Neuer Tab (⌘T)",
-    "es": "Nueva pestaña (⌘T)"
-  },
-  "Look": {
-    "zh-Hans": "外观",
-    "zh-Hant": "外觀",
-    "ja": "外観",
-    "ko": "모양",
-    "fr": "Aspect",
-    "de": "Aussehen",
-    "es": "Aspecto"
-  },
-  "Behavior": {
-    "zh-Hans": "行为",
-    "zh-Hant": "行為",
-    "ja": "動作",
-    "ko": "동작",
-    "fr": "Comportement",
-    "de": "Verhalten",
-    "es": "Comportamiento"
   },
   "Theme": {
     "zh-Hans": "主题",
@@ -2177,42 +2105,6 @@
     "de": "Design",
     "es": "Tema"
   },
-  "Match window": {
-    "zh-Hans": "跟随窗口",
-    "zh-Hant": "跟隨視窗",
-    "ja": "自動",
-    "ko": "창에 맞춤",
-    "fr": "Automatique",
-    "de": "Automatisch",
-    "es": "Automático"
-  },
-  "Cursor": {
-    "zh-Hans": "光标",
-    "zh-Hant": "游標",
-    "ja": "カーソル",
-    "ko": "커서",
-    "fr": "Curseur",
-    "de": "Cursor",
-    "es": "Cursor"
-  },
-  "Bar": {
-    "zh-Hans": "竖线",
-    "zh-Hant": "直線",
-    "ja": "バー",
-    "ko": "막대",
-    "fr": "Barre",
-    "de": "Balken",
-    "es": "Barra"
-  },
-  "Block": {
-    "zh-Hans": "方块",
-    "zh-Hant": "方塊",
-    "ja": "ブロック",
-    "ko": "블록",
-    "fr": "Bloc",
-    "de": "Block",
-    "es": "Bloque"
-  },
   "Underline": {
     "zh-Hans": "下划线",
     "zh-Hant": "底線",
@@ -2221,69 +2113,6 @@
     "fr": "Soulignement",
     "de": "Unterstrich",
     "es": "Subrayado"
-  },
-  "Blinking cursor": {
-    "zh-Hans": "光标闪烁",
-    "zh-Hant": "游標閃爍",
-    "ja": "カーソルの点滅",
-    "ko": "커서 깜박임",
-    "fr": "Curseur clignotant",
-    "de": "Blinkender Cursor",
-    "es": "Cursor parpadeante"
-  },
-  "Open Fonts": {
-    "zh-Hans": "打开字体",
-    "zh-Hant": "打開字體",
-    "ja": "フォントを開く",
-    "ko": "서체 열기",
-    "fr": "Ouvrir Polices",
-    "de": "Schriften öffnen",
-    "es": "Abrir Tipos de letra"
-  },
-  "Ligatures": {
-    "zh-Hans": "连字",
-    "zh-Hant": "連字",
-    "ja": "合字",
-    "ko": "합자",
-    "fr": "Ligatures",
-    "de": "Ligaturen",
-    "es": "Ligaduras"
-  },
-  "Joins {arrow} and {unequal} into one mark.": {
-    "zh-Hans": "将 {arrow} 和 {unequal} 连成一个符号。",
-    "zh-Hant": "將 {arrow} 和 {unequal} 連成一個符號。",
-    "ja": "{arrow} や {unequal} を 1 つの記号にします。",
-    "ko": "{arrow}와 {unequal}을 하나의 기호로 잇습니다.",
-    "fr": "Lie {arrow} et {unequal} en un seul signe.",
-    "de": "Verbindet {arrow} und {unequal} zu einem Zeichen.",
-    "es": "Une {arrow} y {unequal} en un solo signo."
-  },
-  "Copy on select": {
-    "zh-Hans": "选中即复制",
-    "zh-Hant": "選取即拷貝",
-    "ja": "選択時にコピー",
-    "ko": "선택 시 복사",
-    "fr": "Copier la sélection",
-    "de": "Beim Auswählen kopieren",
-    "es": "Copiar al seleccionar"
-  },
-  "The styling and UI design are from {kaku}, made by {tw93}.": {
-    "zh-Hans": "样式与界面设计来自 {tw93} 制作的 {kaku}。",
-    "zh-Hant": "樣式與介面設計來自 {tw93} 製作的 {kaku}。",
-    "ja": "スタイルと UI デザインは {tw93} による {kaku} のものです。",
-    "ko": "스타일과 UI 디자인은 {tw93}이 만든 {kaku}에서 가져왔습니다.",
-    "fr": "Le style et l’interface viennent de {kaku}, créé par {tw93}.",
-    "de": "Stil und UI-Design stammen von {kaku}, gemacht von {tw93}.",
-    "es": "El estilo y el diseño de la interfaz vienen de {kaku}, creado por {tw93}."
-  },
-  "Find in this terminal": {
-    "zh-Hans": "在此终端中查找",
-    "zh-Hant": "在此終端機中尋找",
-    "ja": "このターミナル内を検索",
-    "ko": "이 터미널에서 찾기",
-    "fr": "Rechercher dans ce terminal",
-    "de": "In diesem Terminal suchen",
-    "es": "Buscar en este terminal"
   },
   "A name can't be empty or have a slash.": {
     "zh-Hans": "名称不能为空，也不能含有斜杠。",
@@ -2617,24 +2446,6 @@
     "fr": "Source Markdown (⌘⇧M)",
     "de": "Markdown-Quelltext (⌘⇧M)",
     "es": "Código Markdown (⌘⇧M)"
-  },
-  "Shell Terminal": {
-    "zh-Hans": "Shell 终端",
-    "zh-Hant": "Shell 終端機",
-    "ja": "シェルターミナル",
-    "ko": "셸 터미널",
-    "fr": "Terminal shell",
-    "de": "Shell-Terminal",
-    "es": "Terminal de shell"
-  },
-  "Shell Terminal (⌘⇧S)": {
-    "zh-Hans": "Shell 终端 (⌘⇧S)",
-    "zh-Hant": "Shell 終端機 (⌘⇧S)",
-    "ja": "シェルターミナル (⌘⇧S)",
-    "ko": "셸 터미널 (⌘⇧S)",
-    "fr": "Terminal shell (⌘⇧S)",
-    "de": "Shell-Terminal (⌘⇧S)",
-    "es": "Terminal de shell (⌘⇧S)"
   },
   "Auto-Hide Window (⌘⇧P)": {
     "zh-Hans": "自动隐藏窗口 (⌘⇧P)",
@@ -2977,5 +2788,194 @@
     "fr": "{name} n’est plus à sa place.",
     "de": "{name} ist nicht mehr an seinem Ort.",
     "es": "{name} ya no está donde estaba."
+  },
+  "Editing Tools": {
+    "zh-Hans": "编辑工具",
+    "zh-Hant": "編輯工具",
+    "ja": "編集ツール",
+    "ko": "편집 도구",
+    "fr": "Outils d’édition",
+    "de": "Bearbeitungswerkzeuge",
+    "es": "Herramientas de edición"
+  },
+  "Heading 1": {
+    "zh-Hans": "一级标题",
+    "zh-Hant": "標題 1",
+    "ja": "見出し 1",
+    "ko": "제목 1",
+    "fr": "Titre 1",
+    "de": "Überschrift 1",
+    "es": "Título 1"
+  },
+  "Heading 2": {
+    "zh-Hans": "二级标题",
+    "zh-Hant": "標題 2",
+    "ja": "見出し 2",
+    "ko": "제목 2",
+    "fr": "Titre 2",
+    "de": "Überschrift 2",
+    "es": "Título 2"
+  },
+  "Heading 3": {
+    "zh-Hans": "三级标题",
+    "zh-Hant": "標題 3",
+    "ja": "見出し 3",
+    "ko": "제목 3",
+    "fr": "Titre 3",
+    "de": "Überschrift 3",
+    "es": "Título 3"
+  },
+  "Headings": {
+    "zh-Hans": "标题",
+    "zh-Hant": "標題",
+    "ja": "見出し",
+    "ko": "제목",
+    "fr": "Titres",
+    "de": "Überschriften",
+    "es": "Títulos"
+  },
+  "Format": {
+    "zh-Hans": "格式",
+    "zh-Hant": "格式",
+    "ja": "書式",
+    "ko": "서식",
+    "fr": "Format",
+    "de": "Format",
+    "es": "Formato"
+  },
+  "Lists": {
+    "zh-Hans": "列表",
+    "zh-Hant": "列表",
+    "ja": "リスト",
+    "ko": "목록",
+    "fr": "Listes",
+    "de": "Listen",
+    "es": "Listas"
+  },
+  "Bulleted List": {
+    "zh-Hans": "项目符号列表",
+    "zh-Hant": "項目符號列表",
+    "ja": "箇条書き",
+    "ko": "글머리 기호 목록",
+    "fr": "Liste à puces",
+    "de": "Aufzählung",
+    "es": "Lista con viñetas"
+  },
+  "Numbered List": {
+    "zh-Hans": "编号列表",
+    "zh-Hant": "編號列表",
+    "ja": "番号付きリスト",
+    "ko": "번호 매기기 목록",
+    "fr": "Liste numérotée",
+    "de": "Nummerierte Liste",
+    "es": "Lista numerada"
+  },
+  "Task List": {
+    "zh-Hans": "任务列表",
+    "zh-Hant": "任務列表",
+    "ja": "タスクリスト",
+    "ko": "작업 목록",
+    "fr": "Liste de tâches",
+    "de": "Aufgabenliste",
+    "es": "Lista de tareas"
+  },
+  "Quote": {
+    "zh-Hans": "引用",
+    "zh-Hant": "引用",
+    "ja": "引用",
+    "ko": "인용",
+    "fr": "Citation",
+    "de": "Zitat",
+    "es": "Cita"
+  },
+  "Outdent": {
+    "zh-Hans": "减少缩进",
+    "zh-Hant": "減少縮排",
+    "ja": "インデントを減らす",
+    "ko": "내어쓰기",
+    "fr": "Diminuer le retrait",
+    "de": "Einzug verkleinern",
+    "es": "Reducir sangría"
+  },
+  "Indent": {
+    "zh-Hans": "增加缩进",
+    "zh-Hant": "增加縮排",
+    "ja": "インデントを増やす",
+    "ko": "들여쓰기",
+    "fr": "Augmenter le retrait",
+    "de": "Einzug vergrößern",
+    "es": "Aumentar sangría"
+  },
+  "Emaki isn't installed": {
+    "zh-Hans": "尚未安装 Emaki",
+    "zh-Hant": "尚未安裝 Emaki",
+    "ja": "Emaki がインストールされていません",
+    "ko": "Emaki가 설치되어 있지 않습니다",
+    "fr": "Emaki n’est pas installé",
+    "de": "Emaki ist nicht installiert",
+    "es": "Emaki no está instalado"
+  },
+  "Download it and move it to Applications. It opens here once it's there.": {
+    "zh-Hans": "下载后移到“应用程序”文件夹，它就会在这里打开。",
+    "zh-Hant": "下載後移到「應用程式」檔案夾，它就會在這裡打開。",
+    "ja": "ダウンロードして「アプリケーション」に移動すると、ここに開きます。",
+    "ko": "다운로드해 응용 프로그램 폴더로 옮기면 여기에 열립니다.",
+    "fr": "Téléchargez-le et placez-le dans Applications. Il s’ouvrira ici.",
+    "de": "Lade es und lege es in „Programme“. Dann öffnet es sich hier.",
+    "es": "Descárgalo y muévelo a Aplicaciones. Se abrirá aquí."
+  },
+  "Download Emaki": {
+    "zh-Hans": "下载 Emaki",
+    "zh-Hant": "下載 Emaki",
+    "ja": "Emaki をダウンロード",
+    "ko": "Emaki 다운로드",
+    "fr": "Télécharger Emaki",
+    "de": "Emaki laden",
+    "es": "Descargar Emaki"
+  },
+  "Your Emaki needs an update": {
+    "zh-Hans": "Emaki 需要更新",
+    "zh-Hant": "Emaki 需要更新",
+    "ja": "Emaki のアップデートが必要です",
+    "ko": "Emaki를 업데이트해야 합니다",
+    "fr": "Emaki doit être mis à jour",
+    "de": "Emaki braucht ein Update",
+    "es": "Emaki necesita una actualización"
+  },
+  "Update it in Emaki's settings, under About. It opens here once it's done.": {
+    "zh-Hans": "在 Emaki 设置的“关于”中更新，完成后它会在这里打开。",
+    "zh-Hant": "在 Emaki 設定的「關於」中更新，完成後它會在這裡打開。",
+    "ja": "Emaki の設定の「情報」でアップデートすると、ここに開きます。",
+    "ko": "Emaki 설정의 정보에서 업데이트하면 여기에 열립니다.",
+    "fr": "Mettez-le à jour dans les réglages d’Emaki, sous À propos. Il s’ouvrira ici.",
+    "de": "Aktualisiere es in den Emaki-Einstellungen unter „Über“. Dann öffnet es sich hier.",
+    "es": "Actualízalo en los ajustes de Emaki, en Acerca de. Se abrirá aquí."
+  },
+  "Open Emaki": {
+    "zh-Hans": "打开 Emaki",
+    "zh-Hant": "打開 Emaki",
+    "ja": "Emaki を開く",
+    "ko": "Emaki 열기",
+    "fr": "Ouvrir Emaki",
+    "de": "Emaki öffnen",
+    "es": "Abrir Emaki"
+  },
+  "Emaki didn't open": {
+    "zh-Hans": "Emaki 未能打开",
+    "zh-Hant": "Emaki 未能打開",
+    "ja": "Emaki を開けませんでした",
+    "ko": "Emaki를 열지 못했습니다",
+    "fr": "Emaki ne s’est pas ouvert",
+    "de": "Emaki wurde nicht geöffnet",
+    "es": "Emaki no se abrió"
+  },
+  "Try Again": {
+    "zh-Hans": "重试",
+    "zh-Hant": "重試",
+    "ja": "もう一度試す",
+    "ko": "다시 시도",
+    "fr": "Réessayer",
+    "de": "Erneut versuchen",
+    "es": "Reintentar"
   }
 }

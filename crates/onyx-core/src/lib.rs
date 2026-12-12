@@ -19,15 +19,10 @@ pub mod paths;
 pub mod pdf;
 pub mod preview;
 pub mod process;
-// No shell on an iPhone or an iPad: an app there starts no process.
-#[cfg(not(target_os = "ios"))]
-pub mod pty;
 #[cfg(not(target_os = "ios"))]
 mod reading;
 pub mod rhythm;
 pub mod search;
-#[cfg(not(target_os = "ios"))]
-pub mod shell_marks;
 pub mod shortcut;
 pub mod update;
 pub mod vault;
