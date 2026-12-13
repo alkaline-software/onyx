@@ -21,6 +21,9 @@ url = "2"
 # A note changed on the disk while the window had changes of its own,
 # joined line by line (`merge.rs`).
 similar = "2"
+# Names and links told alike however their accents are written, as Obsidian
+# does (`obsidian.rs`); the version the dependencies already build.
+unicode-normalization = "0.1"
 # A note read as the editor reads it.
 pulldown-cmark = { version = "0.13", default-features = false }
 # Spelling and grammar in English, in the process, nothing sent anywhere.

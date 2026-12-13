@@ -144,13 +144,22 @@ pub fn day(at: std::time::SystemTime) -> String {
     day_of(at.date_naive(), chrono::Local::now().date_naive(), lang())
 }
 
+/// `day` by its date alone, for a column of dates.
+pub fn date(at: std::time::SystemTime) -> String {
+    let at: chrono::DateTime<chrono::Local> = at.into();
+    date_of(at.date_naive(), chrono::Local::now().date_naive(), lang())
+}
+
 fn day_of(day: chrono::NaiveDate, today: chrono::NaiveDate, lang: &str) -> String {
-    use chrono::Datelike as _;
     match (today - day).num_days() {
-        0 => return t("Today").to_string(),
-        1 => return t("Yesterday").to_string(),
-        _ => {}
+        0 => t("Today").to_string(),
+        1 => t("Yesterday").to_string(),
+        _ => date_of(day, today, lang),
     }
+}
+
+fn date_of(day: chrono::NaiveDate, today: chrono::NaiveDate, lang: &str) -> String {
+    use chrono::Datelike as _;
     const EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
     const FR: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
     const DE: [&str; 12] = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."];
@@ -350,7 +359,7 @@ mod tests {
     #[test]
     fn every_phrase_asked_for_is_in_the_table() {
         let table = table();
-        let sources = [include_str!("main.rs"), include_str!("shell.rs"), include_str!("export.rs"), include_str!("settings.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs"), include_str!("editor.rs"), include_str!("fonts.rs"), include_str!("tabs.rs"), include_str!("shell/library.rs"), include_str!("shell/tree.rs"), include_str!("shell/contents.rs"), include_str!("shell/places.rs"), include_str!("shell/landing.rs"), include_str!("embed.rs"), include_str!("menubar.rs"), include_str!("note_menu.rs"), include_str!("folder_look.rs"), include_str!("insert.rs"), include_str!("shell/editing.rs"), include_str!("emaki.rs"), include_str!("export_touch.rs")];
+        let sources = [include_str!("main.rs"), include_str!("shell.rs"), include_str!("export.rs"), include_str!("settings.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs"), include_str!("editor.rs"), include_str!("fonts.rs"), include_str!("tabs.rs"), include_str!("shell/library.rs"), include_str!("shell/tree.rs"), include_str!("shell/contents.rs"), include_str!("shell/places.rs"), include_str!("shell/landing.rs"), include_str!("embed.rs"), include_str!("menubar.rs"), include_str!("note_menu.rs"), include_str!("folder_look.rs"), include_str!("insert.rs"), include_str!("shell/editing.rs"), include_str!("shell/intake.rs"), include_str!("shell/obsidian.rs"), include_str!("panel.rs"), include_str!("emaki.rs"), include_str!("export_touch.rs")];
         let mut asked: Vec<String> = Vec::new();
         for src in sources {
             asked_in(src, &mut asked);

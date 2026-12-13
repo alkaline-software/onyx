@@ -105,14 +105,8 @@ fn choose(kind: Kind, _: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
     async move { rx.await.unwrap_or_default() }.boxed_local()
 }
 
-#[cfg(target_os = "macos")]
-fn choose(_: Kind, _: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
-    let rx = crate::sys::choose_files();
-    async move { rx.await.unwrap_or_default() }.boxed_local()
-}
-
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(not(target_os = "ios"))]
 fn choose(_: Kind, cx: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
-    let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t("Insert").into()) });
-    async move { rx.await.ok().and_then(Result::ok).flatten().unwrap_or_default() }.boxed_local()
+    let rx = crate::panel::ask(crate::panel::Ask::new(crate::panel::For::Insert), cx);
+    async move { rx.await.unwrap_or_default() }.boxed_local()
 }

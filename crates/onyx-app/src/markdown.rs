@@ -675,6 +675,11 @@ fn read(text: &str) -> Analysis {
                             open = l.range.start..l.range.start + 2 + bar + 1;
                         }
                     }
+                    // An embed's size in a table, whose bar is written `\|`.
+                    let words_end = match &l.kind {
+                        SpanKind::Image(_) if l.open_len == 3 => text[open.end..words_end.max(open.end)].find("\\|").map_or(words_end, |bar| open.end + bar),
+                        _ => words_end,
+                    };
                     let words_end = words_end.max(open.end);
                     a.spans.push(Span { range: l.range.clone(), kind: l.kind, open, close: words_end..l.range.end });
                 }
@@ -1267,6 +1272,14 @@ mod tests {
         assert_eq!(&text[s.inner()], "hi");
         let s = find(&SpanKind::Math);
         assert_eq!(&text[s.inner()], "x^2");
+    }
+
+    #[test]
+    fn an_embeds_size_in_a_table_is_a_mark() {
+        let text = "| a |\n|---|\n| ![[map.png\\|120]] |\n";
+        let a = analyze(text);
+        let s = a.spans.iter().find(|s| matches!(s.kind, SpanKind::Image(_))).unwrap();
+        assert_eq!((&text[s.open.clone()], &text[s.inner()], &text[s.close.clone()]), ("![[", "map.png", "\\|120]]"));
     }
 
     #[test]

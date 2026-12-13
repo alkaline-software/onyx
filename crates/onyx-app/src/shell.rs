@@ -34,13 +34,14 @@ use crate::source::SourcePane;
 use crate::emaki::{EmakiEvent, EmakiPanel};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
+use crate::panel::{self, Ask, For};
 use crate::scroll::Scrollers;
 use crate::settings::Said;
 use crate::tabs::{Item as TabItem, Tabs};
 use crate::ui_state::{Rect, UiState, VaultTabs};
 use crate::widgets::{float_shadow, hand, key_text, page_in, small_pill, swallow_click, tip, Fig, Motion, Press, SLIDE};
 
-actions!(onyx, [ExportPdf, PrintNote, GoHome, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, ChooseContainer, ToggleSource, ToggleEmaki, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
+actions!(onyx, [ExportPdf, PrintNote, GoHome, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, ChooseContainer, FromObsidian, ToggleSource, ToggleEmaki, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
 
 /// The key context of the main window.
 pub const KEY_CONTEXT: &str = "Shell";
@@ -70,6 +71,8 @@ pub(crate) mod contents;
 pub(crate) mod garden;
 pub(crate) mod landing;
 mod editing;
+mod intake;
+mod obsidian;
 mod tree;
 pub(crate) use tree::{Choice, TreeDrag};
 
@@ -231,6 +234,23 @@ struct Notice {
     done: Option<PathBuf>,
     /// An icon before the words: the line is quiet, not in the danger's ink.
     icon: Option<&'static str>,
+    /// Assets it is of: a press shows them in their card.
+    seen: Vec<PathBuf>,
+    /// A vault whose loose files it asks about: it stays until answered.
+    ask: Option<PathBuf>,
+    /// Said while the window was behind another: its time starts as the
+    /// window comes in front.
+    wait: bool,
+}
+
+impl Notice {
+    fn bad(words: String) -> Self {
+        Notice { words, at: Instant::now(), done: None, icon: None, seen: Vec::new(), ask: None, wait: false }
+    }
+
+    fn quiet(words: String, icon: &'static str) -> Self {
+        Notice { icon: Some(icon), ..Notice::bad(words) }
+    }
 }
 
 /// The sheet's width alone on the page is halfway from `READ_W`, a
@@ -551,6 +571,8 @@ pub struct Shell {
     /// where the keyboard is meanwhile, so Esc reaches the sheet.
     delete_ask: Option<PathBuf>,
     delete_focus: FocusHandle,
+    /// From Obsidian…'s window while it is open.
+    obsidian: Option<obsidian::FromObsidian>,
     /// How wide Notes' and Assets' words are on the sidebar's tabs, in
     /// their open weight and the window's language, figured as each frame
     /// is built (`Render::render`), so the tabs and the line under the one
@@ -568,6 +590,12 @@ pub struct Shell {
     /// kept while it goes.
     notice: Option<Notice>,
     last_notice: Option<Notice>,
+    /// A question a notice took the place of, back after it.
+    asking: Option<Notice>,
+    /// Whether the window is in front of the others.
+    in_front: bool,
+    /// Files on their way to where they belong (`intake.rs`).
+    pub(crate) intake: intake::Intake,
     pub(crate) export: Option<crate::export::ExportSheet>,
     /// A picture over the window, and the keyboard while it is.
     pub(crate) viewer: Option<crate::viewer::Viewer>,
@@ -801,6 +829,19 @@ impl Shell {
             // A vault deleted or added in Finder meanwhile shows in the
             // lists at once, and the one shown, gone, is let go.
             library::forget_vaults();
+            this.in_front = window.is_window_active();
+            if this.in_front {
+                // What was said behind another window has its time now.
+                if let Some(n) = this.notice.as_mut().filter(|n| n.wait) {
+                    n.wait = false;
+                    n.at = Instant::now();
+                    this.notice_goes(cx);
+                }
+                // Nothing watches an iPhone's vaults while it is away.
+                if cfg!(target_os = "ios") {
+                    this.look_all(cx);
+                }
+            }
             if this.vault.as_ref().is_some_and(|v| !v.root.is_dir()) {
                 this.vault_gone(Some(window), cx);
             } else if !window.is_window_active() {
@@ -1022,6 +1063,9 @@ impl Shell {
             lit_joins: RefCell::new(std::collections::HashMap::new()),
             drag_marked: RefCell::new(None),
             library: Library::default(),
+            intake: Default::default(),
+            asking: None,
+            in_front: true,
             side_anim: None,
             safe: Edges::default(),
             room: Size::default(),
@@ -1095,6 +1139,7 @@ impl Shell {
             container_at: Rc::default(),
             delete_ask: None,
             delete_focus: cx.focus_handle(),
+            obsidian: None,
             side_tab_w: std::cell::Cell::new((0., 0.)),
             vault_input,
             link_sheet: None,
@@ -1357,8 +1402,10 @@ impl Shell {
         self.watch_changes(changes, cx);
         self.library = Library::default();
         self.home = Default::default();
+        self.forget_question();
         self.reread_assets(cx);
         self.gather_assets(cx);
+        self.look_loose(root.clone(), cx);
         self.save_ui(window);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -1529,6 +1576,9 @@ impl Shell {
         if paths.iter().any(|p| p.starts_with(&old) && p.file_name().is_some_and(|n| n != ".DS_Store")) {
             self.gather_assets(cx);
         }
+        if Self::loose_came(&root, paths) {
+            self.look_loose(root.clone(), cx);
+        }
         if !paths.iter().any(|p| Self::change_matters(&root, p)) {
             return;
         }
@@ -1632,33 +1682,48 @@ impl Shell {
         cx.notify();
     }
 
-    /// Ask the system for the container, in its own folder panel: a
-    /// folder there already, its folders each a vault as they are, or a
-    /// new one made with the panel's New Folder. There is no sheet of
-    /// Onyx's own for it: the panel goes through every folder.
+    /// Ask for the container, in the file panel: a folder there already,
+    /// its folders each a vault as they are, or a new one made with the
+    /// panel's New Folder.
     pub(crate) fn choose_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menus.close(cx);
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: false, directories: true, multiple: false, prompt: Some(t("Choose").into()) });
+        let rx = panel::ask(Ask::new(For::Container).beside(self.container()), cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(dir) = paths.into_iter().next() else { return };
+            let Some(dir) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
             let _ = cx.update(|window, cx| {
-                let _ = this.update(cx, |s, cx| {
-                    s.use_container(dir.clone(), window, cx);
-                });
+                let _ = this.update(cx, |s, cx| s.take_container(dir, window, cx));
             });
         })
         .detach();
     }
 
-    /// A container made: where, and its name, asked in the system's save
-    /// panel, beside the one there is.
+    /// A folder chosen for the container: the container it means
+    /// (`vault::container_meant`), and where that is another than the one
+    /// chosen the window says which.
+    fn take_container(&mut self, chosen: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let from = chosen.clone();
+        let meant = cx.background_spawn(async move { vault::container_meant(&from) });
+        cx.spawn_in(window, async move |this, cx| {
+            let dir = meant.await;
+            let _ = this.update_in(cx, |s, window, cx| {
+                s.use_container(dir.clone(), window, cx);
+                if dir != chosen {
+                    let icon = if crate::sys::in_icloud(&dir) { "icons/cloud.svg" } else { "icons/folder-open.svg" };
+                    s.say_quietly(tf("The container is {place}.", &[("place", &crate::sys::short_path(&dir))]), icon, cx);
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// A container made: where, and its name, asked in the file panel,
+    /// beside the one there is.
     pub(crate) fn new_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menus.close(cx);
-        let beside = self.container().and_then(|c| c.parent().map(Path::to_path_buf)).unwrap_or_else(onyx_core::paths::documents);
-        let rx = cx.prompt_for_new_path(&beside, Some("Onyx"));
+        let at = self.container().and_then(|c| panel::folder_of(&c)).unwrap_or_else(onyx_core::paths::documents);
+        let rx = panel::ask(Ask { at: Some(at), name: Some("Onyx".into()), ..Ask::new(For::NewContainer) }, cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Ok(Ok(Some(dir))) = rx.await else { return };
+            let Some(dir) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
             let _ = cx.update(|window, cx| {
                 let _ = this.update(cx, |s, cx| match std::fs::create_dir_all(&dir) {
                     Ok(()) => s.use_container(dir.clone(), window, cx),
@@ -1677,7 +1742,7 @@ impl Shell {
         library::forget_vaults();
     }
 
-    /// A container taken from the system's panel (the page, Settings,
+    /// A container taken from the file panel (the page, Settings,
     /// File): a vault shown from another closes.
     pub(crate) fn use_container(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.menus.close(cx);
@@ -1712,6 +1777,7 @@ impl Shell {
     fn close_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menus.close(cx);
         self.library = Library::default();
+        self.forget_question();
         self.park_tabs(window, cx);
         self.forget_files(cx);
         self.vault = None;
@@ -2477,35 +2543,52 @@ impl Shell {
     }
 
     pub(crate) fn say(&mut self, words: String, cx: &mut Context<Self>) {
-        self.notice_of(Notice { words, at: Instant::now(), done: None, icon: None }, cx);
+        self.notice_of(Notice::bad(words), cx);
     }
 
     /// News that is no failure, quiet, with its icon before it.
     pub(crate) fn say_quietly(&mut self, words: String, icon: &'static str, cx: &mut Context<Self>) {
-        self.notice_of(Notice { words, at: Instant::now(), done: None, icon: Some(icon) }, cx);
+        self.notice_of(Notice::quiet(words, icon), cx);
     }
 
     /// What was asked for is done: a quiet line, and a press on it shows
     /// the file.
     #[cfg_attr(target_os = "ios", allow(dead_code))]
     pub(crate) fn say_done(&mut self, words: String, file: PathBuf, cx: &mut Context<Self>) {
-        self.notice_of(Notice { words, at: Instant::now(), done: Some(file), icon: None }, cx);
+        self.notice_of(Notice { done: Some(file), ..Notice::bad(words) }, cx);
     }
 
     fn notice_of(&mut self, notice: Notice, cx: &mut Context<Self>) {
+        // A question gives its place to news, and comes back after it.
+        if notice.ask.is_some() {
+            self.asking = None;
+        } else if let Some(asked) = self.notice.take_if(|n| n.ask.is_some()) {
+            self.asking = Some(asked);
+        }
         self.last_notice = Some(notice.clone());
+        let stays = notice.ask.is_some() || notice.wait;
         self.notice = Some(notice);
+        if !stays {
+            self.notice_goes(cx);
+        }
+        cx.notify();
+    }
+
+    /// The notice showing goes once its time is up.
+    fn notice_goes(&mut self, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(NOTICE_FOR).await;
             let _ = this.update(cx, |s, cx| {
-                if s.notice.as_ref().is_some_and(|n| n.at.elapsed() >= NOTICE_FOR) {
-                    s.notice = None;
+                if s.notice.as_ref().is_some_and(|n| n.at.elapsed() >= NOTICE_FOR && n.ask.is_none() && !n.wait) {
+                    s.notice = s.asking.take();
+                    if let Some(n) = &s.notice {
+                        s.last_notice = Some(n.clone());
+                    }
                     cx.notify();
                 }
             });
         })
         .detach();
-        cx.notify();
     }
 
     /// The line under the strip put away before its time.
@@ -2672,7 +2755,12 @@ impl Shell {
     pub(crate) fn show_vault_menu(&mut self, root: PathBuf, from: NameAt, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.pressed = Some(root);
         self.menu_at = from;
-        self.menus.show("vault", at, library::vault_menu());
+        let mut entries = library::vault_menu();
+        // Files left loose here are moved when it is asked after all.
+        if self.intake.loose > 0 && self.vault_root() == self.pressed.as_deref() {
+            entries.splice(2..2, [Entry::Rule, Entry::choice("tidy", "icons/image.svg", t("Move Files to Assets"))]);
+        }
+        self.menus.show("vault", at, entries);
         cx.notify();
     }
 
@@ -2956,6 +3044,7 @@ impl Shell {
             ("vaults", "container") => self.choose_container(window, cx),
             ("container", "container") => self.choose_container(window, cx),
             ("container", "new") => self.new_container(window, cx),
+            ("container", "obsidian") => self.open_from_obsidian(cx),
             ("container", "reveal") => {
                 if let Some(dir) = self.container() {
                     crate::sys::reveal(&dir);
@@ -3043,6 +3132,11 @@ impl Shell {
             ("vault", "look") => {
                 if let Some(p) = pressed {
                     self.open_look(p.clone(), p, window, cx);
+                }
+            }
+            ("vault", "tidy") => {
+                if let Some(root) = pressed {
+                    self.loose_answered(&root, true, cx);
                 }
             }
             ("vault", "reveal") => {
@@ -3721,6 +3815,7 @@ impl Shell {
                 .when(chosen, |d| d.bg(theme.foreground.opacity(0.13)))
                 .when(!chosen, |d| d.group_hover("tree-row", move |s| s.bg(hover_bg)))
                 .when(self.pressed.as_ref() == Some(&e.path), |d| d.bg(theme.foreground.opacity(0.1)))
+                .when(e.dir && self.drops_into(&e.path), |d| d.bg(theme.primary.opacity(0.3)))
                 .children(crate::widgets::press_light(hand(7.)).filter(|_| !chosen))
                 .child(div().w(px(cols.col)).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if is_open_folder { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground))))
                 .children(icon)
@@ -3851,7 +3946,10 @@ impl Shell {
         let family = crate::fonts::wordmark_family(cx);
         let footer = h_flex()
             .flex_shrink_0()
-            .px(px(14.))
+            // The picture's middle on the middle of the cards' icons, as
+            // emaki's foot has it.
+            .pl(px(if crate::widgets::in_hand() { 14. } else { 8. + 1. + library::SIDE_LEAD + library::SIDE_COL / 2. - 14. }))
+            .pr(px(14.))
             .py(px(10.))
             .gap(px(10.))
             .items_center()
@@ -3917,6 +4015,8 @@ impl Shell {
             .h_full()
             .flex_shrink_0()
             .text_color(theme.foreground)
+            .on_drag_move::<ExternalPaths>(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| this.files_over(e, cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.files_dropped(paths, window, cx)))
             .child(header)
             .child(self.render_notes_card(&theme, cx))
             .child(footer)
@@ -4058,10 +4158,9 @@ impl Shell {
 
     #[cfg_attr(target_os = "ios", allow(dead_code))]
     fn pick_avatar_file(&mut self, cx: &mut Context<Self>) {
-        let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: false, prompt: Some(t("Choose").into()) });
+        let rx = panel::ask(Ask::new(For::Picture), cx);
         cx.spawn(async move |this, cx| {
-            let Ok(Ok(Some(paths))) = rx.await else { return };
-            let Some(from) = paths.into_iter().next() else { return };
+            let Some(from) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
             this.update(cx, |this, cx| this.keep_avatar(&from, cx)).ok();
         })
         .detach();
@@ -4279,6 +4378,11 @@ impl Shell {
                     this.open_settings(Some("general"), window, cx);
                 })),
         );
+        // Files let go on it come into the vault, as on the sidebar.
+        let rail = rail
+            .on_drag_move::<ExternalPaths>(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| this.files_over(e, cx)))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| this.files_dropped(paths, window, cx)))
+            .when(self.files_held(), |d| d.child(div().absolute().left(px(4.)).right(px(4.)).bottom(px(4.)).top(rail_top() - px(4.)).rounded(px(9.)).border_2().border_color(theme.primary).bg(theme.primary.opacity(0.12))));
         Some(rail.into_any_element())
     }
 
@@ -5031,6 +5135,7 @@ impl Shell {
         let moving = self.motion.amount("notice", self.notice.is_some(), cx);
         let n = self.notice.clone().or_else(|| moving.and_then(|_| self.last_notice.clone()))?;
         let done = n.done.clone();
+        let (seen, ask) = (n.seen.clone(), n.ask.clone());
         let quiet = done.is_some() || n.icon.is_some();
         let pill = h_flex()
             .id("notice")
@@ -5056,9 +5161,36 @@ impl Shell {
                     crate::sys::reveal(&file);
                 })
             })
-            .child(div().min_w_0().truncate().child(n.words));
+            .when(!seen.is_empty(), |d| {
+                let hover = theme.foreground;
+                d.cursor_pointer().hover(move |s| s.text_color(hover)).children(crate::widgets::press_light(999.)).on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.show_in_assets(seen.clone(), window, cx);
+                }))
+            })
+            .child(div().min_w_0().truncate().child(n.words))
+            .when_some(ask, |d, root| {
+                let (yes, no) = (root.clone(), root);
+                d.h(px(NOTICE_H + 8.))
+                    .pr(px(6.))
+                    .child(small_pill("loose-move", "icons/image.svg", t("Move to Assets"), Press::Primary, false, theme).ml(px(6.)).on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.loose_answered(&yes, true, cx);
+                    })))
+                    .child(small_pill("loose-leave", "icons/close.svg", t("Leave Them"), Press::Quiet, false, theme).on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.loose_answered(&no, false, cx);
+                    })))
+            });
         let k = moving.unwrap_or(1.);
         Some(div().absolute().top(px(8. - 6. * (1. - k))).left_0().right_0().flex().justify_center().opacity(k).child(pill).children(moving.map(|_| crate::widgets::next_frame())).into_any_element())
+    }
+
+    /// A question about a vault no longer shown is not asked.
+    fn forget_question(&mut self) {
+        self.asking = None;
+        self.notice.take_if(|n| n.ask.is_some());
+        self.intake.loose = 0;
     }
 
     /// What the editor holds of a note open in a tab, changes and all.
@@ -6518,6 +6650,8 @@ impl Render for Shell {
             self.rename_entry(&file, &name, window, cx);
         }
         self.ensure_vault(window, cx);
+        self.watch_container(cx);
+        self.files_let_go(cx);
         let moves = std::mem::take(&mut self.pending_moves);
         if !moves.is_empty() {
             self.follow_moves(&moves, window, cx);
@@ -6720,7 +6854,7 @@ impl Render for Shell {
         if let Some((picker, _)) = &self.folder_look {
             self.scrollers.name_over(&picker.read(cx).scroll);
         }
-        let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, cx) } else { None };
+        let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, window, cx) } else { None };
         let sheet = self.render_link_sheet(cx).or_else(|| self.render_delete_vault(cx)).or_else(|| self.render_export(window, cx));
         let search = self.search_open.then(|| self.render_search(window, cx));
         let viewer = self.render_viewer(window, cx);
@@ -6785,6 +6919,7 @@ impl Render for Shell {
             .on_action(cx.listener(Self::new_folder))
             .on_action(cx.listener(|this, _: &NewVault, window, cx| this.start_new_vault(window, cx)))
             .on_action(cx.listener(|this, _: &ChooseContainer, window, cx| this.choose_container(window, cx)))
+            .on_action(cx.listener(|this, _: &FromObsidian, _, cx| this.open_from_obsidian(cx)))
             .on_action(cx.listener(|this, _: &ExportPdf, window, cx| {
                 if let Some(path) = this.shown.clone() {
                     this.open_export(path, window, cx);
@@ -6999,11 +7134,12 @@ impl Shell {
         let wait = (self.go_ends + 600).max(1100);
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(wait)).await;
-            let settings = this.update(cx, |s, _| s.settings).ok().flatten();
+            let of = std::env::var("ONYX_SHOT_OF").unwrap_or_default();
+            let settings = this.update(cx, |s, cx| if of == "panel" { panel::window(cx) } else if of == "obsidian" { s.obsidian_window() } else { s.settings }).ok().flatten();
             let _ = cx.update(|window, cx| {
                 // `ONYX_SHOT_OF=menunote`: the menu bar note's window;
+                // `panel`, the file panel's; `obsidian`, From Obsidian's;
                 // `main`, the main one while the settings are open.
-                let of = std::env::var("ONYX_SHOT_OF").unwrap_or_default();
                 let shot = match settings {
                     _ if of == "menunote" => crate::menubar::shoot(&path, cx),
                     Some(h) if of != "main" => h.update(cx, |_, w, _| crate::sys::shoot_window(w, &path)).unwrap_or_else(|e| Err(e.to_string())),
@@ -7016,6 +7152,24 @@ impl Shell {
             });
         })
         .detach();
+    }
+
+    /// For a probe: `panel:ask=<what>`, as the button that asks does it;
+    /// `panel:go=<folder>`; and the rest of `panel::probe`'s.
+    fn probe_panel(&mut self, step: &str, window: &mut Window, cx: &mut Context<Self>) {
+        match step.split_once('=') {
+            Some(("ask", "container")) => self.choose_container(window, cx),
+            Some(("ask", "new")) => self.new_container(window, cx),
+            Some(("ask", "picture")) => self.pick_avatar(cx),
+            #[cfg(not(target_os = "ios"))]
+            Some(("ask", "export")) => self.export_now(window, cx),
+            Some(("ask", "insert")) => drop(panel::ask(Ask::new(For::Insert), cx)),
+            _ => {
+                let window = panel::window(cx).or_else(|| self.obsidian_window());
+                let step = step.to_string();
+                cx.defer(move |cx| panel::probe(&step, window, cx));
+            }
+        }
     }
 
     /// For a script: steps by name (`ONYX_GO=note;sidebar;source`): the
@@ -7301,6 +7455,62 @@ impl Shell {
                         })
                         .detach();
                     }
+                }
+                s if s.starts_with("filesover=") || s.starts_with("filesdrop=") => {
+                    // `filesover=x,y,path|path`: files dragged from another
+                    // app held there; `filesdrop=` the same, let go.
+                    let drop = s.starts_with("filesdrop=");
+                    let n: Vec<String> = s.split_once('=').map(|(_, v)| v.splitn(3, ',').map(String::from).collect()).unwrap_or_default();
+                    if let [x, y, paths] = n.as_slice() {
+                        let position = point(px(x.parse().unwrap_or(0.)), px(y.parse().unwrap_or(0.)));
+                        let paths = ExternalPaths(paths.split('|').map(PathBuf::from).collect());
+                        let wait = later;
+                        later += GO_STEP;
+                        cx.spawn_in(window, async move |_, cx| {
+                            cx.background_executor().timer(Duration::from_millis(wait)).await;
+                            let _ = cx.update(|window, cx| window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Entered { position, paths }), cx));
+                            cx.background_executor().timer(Duration::from_millis(60)).await;
+                            let _ = cx.update(|window, cx| window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Pending { position }), cx));
+                            if drop {
+                                cx.background_executor().timer(Duration::from_millis(60)).await;
+                                let _ = cx.update(|window, cx| window.dispatch_event(PlatformInput::FileDrop(FileDropEvent::Submit { position }), cx));
+                            }
+                        })
+                        .detach();
+                    }
+                }
+                s if s.starts_with("panel:") => {
+                    // The file panel's window, or From Obsidian's where no
+                    // panel is open (`panel::probe`).
+                    let step = s["panel:".len()..].to_string();
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = this.update_in(cx, |s, window, cx| s.probe_panel(&step, window, cx));
+                    })
+                    .detach();
+                }
+                s if s.starts_with("container=") => {
+                    // `container=<folder>`: chosen, as the panel would answer.
+                    let dir = PathBuf::from(&s["container=".len()..]);
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = this.update_in(cx, |s, window, cx| s.take_container(dir, window, cx));
+                    })
+                    .detach();
+                }
+                s if s == "obsidian" || s.starts_with("obsidian=") => {
+                    let what = s.strip_prefix("obsidian=").unwrap_or("").to_string();
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = this.update(cx, |s, cx| s.probe_obsidian(&what, cx));
+                    })
+                    .detach();
                 }
                 "files" => {
                     // The files as the window has them, in its turn among

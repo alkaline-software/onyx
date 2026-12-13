@@ -4,6 +4,7 @@
 
 use crate::i18n::phrase;
 
+pub mod cloud;
 #[cfg(target_os = "macos")]
 mod hotkeys;
 #[cfg(target_os = "macos")]
@@ -323,106 +324,6 @@ mod photos {
             let _: () = msg_send![&*picker, setDelegate: &*delegate];
             KEPT.with(|k| *k.borrow_mut() = Some(delegate));
             let _: () = msg_send![&*top, presentViewController: &*picker, animated: true, completion: std::ptr::null::<AnyObject>()];
-        }
-    }
-}
-
-/// Files chosen in the system's open panel for Insert File…, pictures
-/// and any other kind, several at once. Its button says Insert while
-/// files are selected and Open over a folder, which it goes into. The
-/// answer is what was chosen, none when the panel is let go. A Mac's;
-/// Windows and Linux have gpui's panel (`insert.rs`).
-#[cfg(target_os = "macos")]
-pub fn choose_files() -> futures::channel::oneshot::Receiver<Vec<std::path::PathBuf>> {
-    let (tx, rx) = futures::channel::oneshot::channel();
-    match objc2::MainThreadMarker::new() {
-        Some(mtm) => insert_panel::show(tx, mtm),
-        None => {
-            let _ = tx.send(Vec::new());
-        }
-    }
-    rx
-}
-
-#[cfg(target_os = "macos")]
-mod insert_panel {
-    use std::cell::RefCell;
-    use std::path::PathBuf;
-
-    use block2::RcBlock;
-    use futures::channel::oneshot::Sender;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol};
-    use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
-    use objc2_app_kit::NSWorkspace;
-    use objc2_foundation::{NSArray, NSString, NSURL};
-
-    use crate::i18n::t;
-
-    define_class!(
-        // Asked by the panel which rows can be chosen, and told each time
-        // the selection changes.
-        #[unsafe(super = NSObject)]
-        #[thread_kind = MainThreadOnly]
-        #[name = "OnyxInsertPanel"]
-        struct Watcher;
-
-        unsafe impl NSObjectProtocol for Watcher {}
-
-        impl Watcher {
-            /// A package is a folder shown as a file, which a note cannot
-            /// keep: it stands pale.
-            #[unsafe(method(panel:shouldEnableURL:))]
-            fn enables(&self, _panel: &AnyObject, url: &NSURL) -> Bool {
-                Bool::new(!url.path().is_some_and(|p| NSWorkspace::sharedWorkspace().isFilePackageAtPath(&p)))
-            }
-
-            #[unsafe(method(panelSelectionDidChange:))]
-            fn selected(&self, panel: &AnyObject) {
-                // A folder is not among the answers while it is selected.
-                let files = chosen(panel);
-                name(panel, !files.is_empty() && files.iter().all(|f| f.is_file()));
-            }
-        }
-    );
-
-    /// The files selected in the panel.
-    fn chosen(panel: &AnyObject) -> Vec<PathBuf> {
-        // SAFETY: `panel` is the open panel, asked on the main thread.
-        let urls: Retained<NSArray<NSURL>> = unsafe { msg_send![panel, URLs] };
-        urls.iter().filter_map(|u| u.path()).map(|p| PathBuf::from(p.to_string())).collect()
-    }
-
-    /// The panel's button named for what a press on it does.
-    fn name(panel: &AnyObject, files: bool) {
-        let word = NSString::from_str(if files { t("Insert") } else { t("Open") });
-        // SAFETY: as above.
-        unsafe { msg_send![panel, setPrompt: &*word] }
-    }
-
-    pub(super) fn show(tx: Sender<Vec<PathBuf>>, mtm: MainThreadMarker) {
-        let Some(class) = AnyClass::get(c"NSOpenPanel") else {
-            let _ = tx.send(Vec::new());
-            return;
-        };
-        // SAFETY: AppKit's open panel made, set and begun on the main
-        // thread, as gpui's own is; the block holds the panel, and the
-        // watcher the panel keeps weakly, until it answers.
-        unsafe {
-            let panel: Retained<AnyObject> = msg_send![class, openPanel];
-            let watcher: Retained<Watcher> = msg_send![Watcher::alloc(mtm), init];
-            let _: () = msg_send![&*panel, setCanChooseFiles: true];
-            let _: () = msg_send![&*panel, setCanChooseDirectories: false];
-            let _: () = msg_send![&*panel, setAllowsMultipleSelection: true];
-            let _: () = msg_send![&*panel, setDelegate: &*watcher];
-            name(&panel, false);
-            let answer = RefCell::new(Some((panel.clone(), watcher, tx)));
-            let done = RcBlock::new(move |response: isize| {
-                let Some((panel, _watcher, tx)) = answer.borrow_mut().take() else { return };
-                // NSModalResponseOK.
-                let _ = tx.send(if response == 1 { chosen(&panel) } else { Vec::new() });
-            });
-            let _: () = msg_send![&*panel, beginWithCompletionHandler: &*done];
         }
     }
 }
@@ -1159,8 +1060,8 @@ mod panes {
 /// a file; on Linux the folder opens, as close as xdg gets without D-Bus.
 /// A path as a person reads it: a path in iCloud Drive from `iCloud
 /// Drive`, as the Finder names the folder, Onyx's own library in it as
-/// `iCloud Drive/Onyx`, the home folder as `~`, and
-/// the system's own separator. The same on every system but the
+/// `iCloud Drive/Onyx` and Obsidian's as `iCloud Drive/Obsidian`, the home
+/// folder as `~`, and the system's own separator. The same on every system but the
 /// separator and where iCloud Drive is.
 pub fn short_path(path: &std::path::Path) -> String {
     let home = onyx_core::paths::home();
@@ -1170,6 +1071,10 @@ pub fn short_path(path: &std::path::Path) -> String {
     let library = home.join("Library").join("Mobile Documents").join("iCloud~com~alkalinesoftware~onyx").join("Documents");
     if let Some(rest) = icloud_container().into_iter().chain([library]).find_map(|lib| path.strip_prefix(&lib).ok().map(std::path::Path::to_path_buf)) {
         return if rest.as_os_str().is_empty() { format!("iCloud Drive{sep}Onyx") } else { format!("iCloud Drive{sep}Onyx{sep}{}", rest.display()) };
+    }
+    // Obsidian's, which it shows the same way.
+    if let Ok(rest) = path.strip_prefix(home.join("Library").join("Mobile Documents").join(onyx_core::paths::OBSIDIAN_LIBRARY).join("Documents")) {
+        return if rest.as_os_str().is_empty() { format!("iCloud Drive{sep}Obsidian") } else { format!("iCloud Drive{sep}Obsidian{sep}{}", rest.display()) };
     }
     if let Ok(rest) = path.strip_prefix(&cloud) {
         return if rest.as_os_str().is_empty() { "iCloud Drive".to_string() } else { format!("iCloud Drive{sep}{}", rest.display()) };
@@ -1912,6 +1817,21 @@ pub fn status_bar(light: bool) {
     #[cfg(not(target_os = "ios"))]
     let _ = light;
 }
+
+/// The close button alone among a window's traffic lights: one that is
+/// closed and never made small or full (the file panel, From Obsidian).
+#[cfg(target_os = "macos")]
+pub fn close_only(window: &gpui::Window) {
+    use objc2_app_kit::NSWindowButton;
+    let Some(native) = ns_view(window).and_then(|v| v.window()) else { return };
+    for b in [NSWindowButton::MiniaturizeButton, NSWindowButton::ZoomButton] {
+        if let Some(b) = native.standardWindowButton(b) {
+            b.setHidden(true);
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn close_only(_: &gpui::Window) {}
 
 /// Where gpui puts the traffic lights' row on the main window: the close
 /// button's top left, from the window's top left (`main.rs`).

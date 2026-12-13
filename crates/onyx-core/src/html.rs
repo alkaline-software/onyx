@@ -449,7 +449,7 @@ fn across_of(raw: &str, name: &str) -> Option<Across> {
 }
 
 /// A text as markdown that reads as those words and nothing else.
-fn escaped(text: &str, out: &mut String) {
+pub(crate) fn escaped(text: &str, out: &mut String) {
     for c in text.chars() {
         if matches!(c, '\\' | '*' | '_' | '`' | '[' | ']' | '<' | '>' | '$' | '~' | '|' | '=') {
             out.push('\\');

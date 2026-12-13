@@ -306,9 +306,9 @@ impl EmakiPanel {
                 cx.notify();
             }
             "choose" => {
-                let chosen = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: None });
+                let chosen = crate::panel::ask(crate::panel::Ask::new(crate::panel::For::Attach), cx);
                 cx.spawn(async move |this, cx| {
-                    let Some(paths) = chosen.await.ok().and_then(Result::ok).flatten() else { return };
+                    let Ok(paths) = chosen.await else { return };
                     let _ = this.update(cx, |this, _| this.tell(json!({ "chosen": paths })));
                 })
                 .detach();

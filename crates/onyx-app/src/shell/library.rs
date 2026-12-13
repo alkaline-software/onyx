@@ -77,6 +77,8 @@ pub(crate) struct Library {
     pub files: Vec<(PathBuf, FileType)>,
     /// The types open in the card.
     pub folds: Folds,
+    /// Files to be brought in sight once the list has them.
+    pub want: Vec<PathBuf>,
     /// A picture's square: `None` while it is being drawn or could not be.
     pub thumbs: HashMap<PathBuf, Option<Arc<RenderImage>>>,
     pub scroll: ScrollHandle,
@@ -99,6 +101,12 @@ impl Folds {
         let mut all = self.0.borrow_mut();
         let at = all.entry((vault.to_path_buf(), of)).or_insert((false, Instant::now()));
         *at = (!at.0, Instant::now());
+    }
+
+    /// A type open at once, with no fold drawn.
+    fn open(&self, vault: &Path, of: FileType) {
+        let then = Instant::now().checked_sub(FOLD_ANIM * 2).unwrap_or_else(Instant::now);
+        self.0.borrow_mut().entry((vault.to_path_buf(), of)).and_modify(|at| at.0 = true).or_insert((true, then));
     }
 
     /// Whether a type is open, and how much of its files shows: 1 open, 0
@@ -247,11 +255,47 @@ impl Shell {
             let _ = this.update(cx, |s, cx| {
                 s.library.thumbs.retain(|p, _| files.iter().any(|(f, _)| f == p));
                 s.library.files = files;
+                s.assets_wanted(cx);
                 s.draw_thumbs(cx);
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// The files asked for (`show_in_assets`) in sight: their types open,
+    /// the first of them in view, and one alone chosen.
+    fn assets_wanted(&mut self, cx: &mut Context<Self>) {
+        let want: Vec<PathBuf> = std::mem::take(&mut self.library.want).into_iter().filter(|w| self.library.files.iter().any(|(p, _)| p == w)).collect();
+        let Some(root) = self.vault_root().map(Path::to_path_buf).filter(|_| !want.is_empty()) else { return };
+        for (p, of) in &self.library.files {
+            if want.contains(p) {
+                self.library.folds.open(&root, *of);
+            }
+        }
+        let mut y = super::LIST_TOP;
+        let mut first = None;
+        for of in FileType::ALL {
+            let files: Vec<&PathBuf> = self.library.files.iter().filter(|(_, k)| *k == of).map(|(p, _)| p).collect();
+            if files.is_empty() {
+                continue;
+            }
+            y += tree_row_h();
+            if self.library.folds.at(&root, of).0 {
+                let h = if of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
+                if let Some(i) = files.iter().position(|p| want.contains(p)) {
+                    first.get_or_insert(y + i as f32 * h);
+                }
+                y += files.len() as f32 * h;
+            }
+        }
+        if let Some(at) = first {
+            self.library.scroll.set_offset(point(px(0.), px(-(at - tree_row_h() * 2.).max(0.))));
+        }
+        match want.as_slice() {
+            [one] => self.choose(one, cx),
+            _ => self.choice.marked = want,
+        }
     }
 
     /// Each picture's square not drawn yet, drawn off the main thread, two
@@ -394,7 +438,7 @@ impl Shell {
         // The content fades up from a little under itself as it comes.
         let content = content.flex_1().min_h_0().when_some(run, |d, k| d.opacity(0.35 + 0.65 * k));
         let compact = self.is_compact();
-        let card = v_flex().mx(px(8.)).mt(px(if compact { 0. } else { 8. })).mb(px(8.)).flex_1().min_h_0().rounded(px(10.)).border_1().border_color(theme.foreground.opacity(0.1)).bg(ground).overflow_hidden().when(run.is_some(), |d| d.child(crate::widgets::next_frame()));
+        let card = v_flex().relative().mx(px(8.)).mt(px(if compact { 0. } else { 8. })).mb(px(8.)).flex_1().min_h_0().rounded(px(10.)).border_1().border_color(theme.foreground.opacity(0.1)).bg(ground).overflow_hidden().when(run.is_some(), |d| d.child(crate::widgets::next_frame()));
         // In a compact window, held in a hand, the drawer reads from its
         // top as what is shown: the vault's block, which names the vault
         // and lists the others, the two tabs on a track of their own with
@@ -407,7 +451,7 @@ impl Shell {
             let pills = div().relative().h(px(hand(24.))).child(plate).child(h_flex().size_full().child(tab(SideView::Notes, None)).child(tab(SideView::Assets, None)));
             let band = div().flex_shrink_0().mx(px(8.)).mb(px(8.)).p(px(4.)).rounded_full().bg(track_bg).border_1().border_color(theme.foreground.opacity(0.1)).child(pills);
             let block = self.render_vault_block(ground, theme, cx);
-            return v_flex().flex_1().min_h_0().children(block).child(band).child(card.child(content)).child(self.render_side_tools(theme, cx)).into_any_element();
+            return v_flex().flex_1().min_h_0().children(block).child(band).child(card.child(content).children(self.render_files_over(theme))).child(self.render_side_tools(theme, cx)).into_any_element();
         }
         // The tabs: each its icon in the sidebar's column and its word
         // after it, as a row has them; the line under the open one from
@@ -462,7 +506,7 @@ impl Shell {
             .child(tools);
         let head = self.render_vault_root(theme, cx);
         let block = self.render_vault_block(ground, theme, cx);
-        v_flex().flex_1().min_h_0().child(card.children(head).child(row).child(content)).children(block).into_any_element()
+        v_flex().flex_1().min_h_0().child(card.children(head).child(row).child(content).children(self.render_files_over(theme))).children(block).into_any_element()
     }
 
     /// The tools at the foot of a compact window's sidebar, where the
@@ -778,7 +822,8 @@ impl Shell {
         let chosen = match self.choice.marked.as_slice() {
             [] => self.shown.as_deref() == Some(path),
             [one] => one == path,
-            _ => false,
+            // Several just come in (`show_in_assets`).
+            many => many.iter().any(|m| m == path),
         };
         let mark: AnyElement = if !picture {
             crate::file_icons::of_file(&name, true, hand(16.)).size(px(hand(16.))).flex_shrink_0().into_any_element()
@@ -847,6 +892,12 @@ impl Shell {
     /// file's own tab (`in_tab`, its frame's bar) it is open already.
     pub(crate) fn show_asset_menu(&mut self, path: PathBuf, at: Point<Pixels>, in_tab: bool, cx: &mut Context<Self>) {
         let mut entries = vec![Entry::choice("rename", "icons/pencil-simple.svg", t("Rename")), Entry::Rule];
+        self.pressed = Some(path.clone());
+        entries.push(self.uses_entry(&path, cx));
+        if !in_tab && self.shown_note_editor(cx).is_some() {
+            entries.push(Entry::choice("insert", "icons/insert-file.svg", t("Insert in Note")));
+        }
+        entries.push(Entry::Rule);
         if !in_tab {
             entries.push(Entry::choice("open", "icons/eye.svg", t("Open")));
         }
@@ -870,6 +921,8 @@ impl Shell {
         match id {
             "rename" => self.start_rename(path, self.menu_at, window, cx),
             "open" => self.open_asset(path, window, cx),
+            "insert" => self.insert_asset(path, window, cx),
+            id if id.starts_with("use") => self.show_use(id, window, cx),
             "open-app" => self.open_outside(&path.to_string_lossy()),
             "reveal" => crate::sys::reveal(&path),
             #[cfg(target_os = "ios")]

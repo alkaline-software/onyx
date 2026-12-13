@@ -47,6 +47,14 @@ fn main() {
                 2
             }
         },
+        // An Obsidian container said, or copied as an Onyx one.
+        Some("obsidian") => match args.get(1) {
+            Some(from) => obsidian_to(std::path::Path::new(from), args.get(2).map(std::path::Path::new)),
+            None => {
+                eprintln!("usage: onyx-core obsidian <container> [<where to>]");
+                2
+            }
+        },
         Some("vault") => {
             // The tree of a vault, as the window shows it, or a note made in it.
             let Some(root) = args.get(1).map(std::path::PathBuf::from) else {
@@ -94,7 +102,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | trash <path> | pdf <note> <out> <fonts> | docx <note> <out> | html <note> <out> | --try-update <version> <bundle>");
+            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to>] | trash <path> | pdf <note> <out> <fonts> | docx <note> <out> | html <note> <out> | --try-update <version> <bundle>");
             2
         }
     };
@@ -175,6 +183,44 @@ fn document_of(kind: &str, args: &[String]) -> i32 {
         }
         Err(e) => {
             eprintln!("onyx-core: {e}");
+            1
+        }
+    }
+}
+
+/// What of Obsidian's is in `from`, and with `to` the same copied there as
+/// the window's From Obsidian… does it.
+fn obsidian_to(from: &std::path::Path, to: Option<&std::path::Path>) -> i32 {
+    use onyx_core::obsidian::{convert, look, place, Place, Progress};
+    let Some(found) = look(from) else {
+        eprintln!("onyx-core: no vault of Obsidian's there");
+        return 1;
+    };
+    for v in found.vaults() {
+        println!("vault   {}", v.display());
+    }
+    println!("{} notes, {} files", found.notes, found.files);
+    let Some(to) = to else { return 0 };
+    let Place::In(to, _) = place(to, from, None) else {
+        eprintln!("onyx-core: {} is in the container copied from", to.display());
+        return 1;
+    };
+    match convert(&found, &to, &Progress::default()) {
+        Ok(done) => {
+            for v in &done.vaults {
+                println!("made    {}", v.display());
+            }
+            println!("{} notes, {} files, {} links written anew", done.notes, done.files, done.links);
+            for m in &done.mended {
+                println!("mended  {}:{} {} {:?}", m.note.display(), m.line, m.name, m.how);
+            }
+            for (path, why) in &done.failed {
+                println!("failed  {}: {why}", path.display());
+            }
+            i32::from(!done.failed.is_empty())
+        }
+        Err(e) => {
+            eprintln!("onyx-core: {e:?}");
             1
         }
     }

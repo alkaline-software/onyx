@@ -2683,7 +2683,7 @@ impl Render for MenuNote {
         let body = h_flex().flex_1().min_h_0().children(tree).child(note);
         let pick: Rc<dyn Fn(&mut Self, &'static str, SharedString, &mut Window, &mut Context<Self>)> = Rc::new(|this, what, id, window, cx| this.menu_pick(what, id, window, cx));
         let close: Rc<dyn Fn(&mut Self, &mut Context<Self>)> = Rc::new(|this, cx| this.menus.close(cx));
-        let menu = self.menus.render(pick, close, cx);
+        let menu = self.menus.render(pick, close, window, cx);
         let head = self.render_head(window, cx);
         let router = cx.entity().downgrade();
         // The card's own shadow, a popover's: a soft wide one a little

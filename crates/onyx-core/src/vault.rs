@@ -196,7 +196,7 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
 }
 
 /// A name no entry of `dir` has yet: `stem`, then `stem 1`, `stem 2`…
-fn free_name(dir: &Path, stem: &str, ext: Option<&str>) -> PathBuf {
+pub(crate) fn free_name(dir: &Path, stem: &str, ext: Option<&str>) -> PathBuf {
     let with = |n: usize| {
         let base = if n == 0 { stem.to_string() } else { format!("{stem} {n}") };
         match ext {
@@ -258,6 +258,65 @@ pub fn vaults_in(folder: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect();
     out.sort_by(|a, b| natural_cmp(&a.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), &b.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
     out
+}
+
+/// The name of Onyx's folder wherever one is made for it, in any case.
+pub const CONTAINER: &str = "onyx";
+
+/// The container meant by a folder chosen for one:
+///
+/// - iCloud Drive is Onyx's own folder there, which the Finder shows among
+///   the others.
+/// - A vault is the container it is in, where that is one for certain.
+/// - A folder that is a container is itself: named Onyx, or with a vault of
+///   Onyx's in it.
+/// - Any other with a container named Onyx in it is that one, the folder
+///   chosen being the place it is in. A folder of the name that is another
+///   thing, a project of that name, is passed by.
+/// - Else it is the folder chosen, each folder in it a vault as it is.
+pub fn container_meant(chosen: &Path) -> PathBuf {
+    meant(chosen, paths::icloud_drive().zip(paths::icloud_library(paths::ONYX_LIBRARY)))
+}
+
+fn meant(chosen: &Path, icloud: Option<(PathBuf, PathBuf)>) -> PathBuf {
+    let ours = |dir: &Path| own(dir).is_dir();
+    let vaults = vaults_in(chosen);
+    if let Some((_, library)) = icloud.as_ref().filter(|(drive, _)| drive == chosen) {
+        // One whose every folder is Onyx's was made a container in earnest.
+        if vaults.is_empty() || !vaults.iter().all(|v| ours(v)) {
+            return library.clone();
+        }
+    }
+    if ours(chosen) {
+        let around = chosen.parent().filter(|p| called_onyx(p) || icloud.as_ref().is_some_and(|(_, library)| library == p) || vaults_in(p).iter().any(|v| v != chosen && ours(v)));
+        return around.unwrap_or(chosen).to_path_buf();
+    }
+    if called_onyx(chosen) || vaults.iter().any(|v| ours(v)) {
+        return chosen.to_path_buf();
+    }
+    vaults.into_iter().find(|v| called_onyx(v) && holds_vaults(v)).unwrap_or_else(|| chosen.to_path_buf())
+}
+
+pub(crate) fn called_onyx(dir: &Path) -> bool {
+    dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case(CONTAINER))
+}
+
+/// Whether a folder named Onyx is a container: an empty one, one with a
+/// vault of Onyx's, or folders alone with notes in one of them or nothing.
+fn holds_vaults(dir: &Path) -> bool {
+    let vaults = vaults_in(dir);
+    if vaults.iter().any(|v| own(v).is_dir()) {
+        return true;
+    }
+    let files = fs::read_dir(dir).into_iter().flatten().flatten().any(|e| !e.file_name().to_string_lossy().starts_with('.') && e.path().is_file());
+    if files || dir.join(".git").exists() {
+        return false;
+    }
+    let notes_or_none = |v: &PathBuf| {
+        let inside: Vec<PathBuf> = fs::read_dir(v).into_iter().flatten().flatten().filter(|e| !e.file_name().to_string_lossy().starts_with('.')).map(|e| e.path()).collect();
+        inside.is_empty() || inside.iter().any(|p| is_note(p) || p.is_dir() && fs::read_dir(p).into_iter().flatten().flatten().any(|e| is_note(&e.path())))
+    };
+    vaults.is_empty() || vaults.iter().any(notes_or_none)
 }
 
 /// A new vault: a folder named `name` in `parent`, made along with the
@@ -362,7 +421,7 @@ pub fn resolve_link(root: &Path, from: &Path, link: &str) -> Option<PathBuf> {
 /// `resolve_link`, the vault's notes from `notes_of`, asked for only when
 /// the note is not beside the one linking to it.
 pub fn resolve_link_with(root: &Path, from: &Path, link: &str, notes_of: &mut dyn FnMut() -> std::sync::Arc<Vec<PathBuf>>) -> Option<PathBuf> {
-    let target = link.split(['#', '|']).next().unwrap_or("").trim();
+    let target = named(link, &['#', '|']);
     if target.is_empty() {
         return None;
     }
@@ -499,8 +558,9 @@ pub fn asset_files(root: &Path) -> Vec<PathBuf> {
 
 /// The file a link or an embed names, a note's or any other: the path as
 /// written from the note's folder, then from the vault's top, then a
-/// file of that name in the assets folder, then anywhere in the vault
-/// outside a dotted folder, the shortest path first. A heading, a size or an alias after
+/// file of that name in the assets folder, at its top and then in a folder
+/// of it, then anywhere in the vault outside a dotted folder, the shortest
+/// path first. A heading, a size or an alias after
 /// `#`, `?` or `|` is dropped, and `%20` and its like are read. The path
 /// comes back with its `..` folded away, so it can be told by where it
 /// is: `../.assets/a.png` from a folder is in the assets folder.
@@ -509,9 +569,9 @@ pub fn find_file(root: Option<&Path>, from: &Path, link: &str) -> Option<PathBuf
 }
 
 /// Every file of the vault but dotted ones and those in dotted folders,
-/// as `find_file` looks through them.
+/// the assets' but for those, as `find_file` looks through them.
 pub fn all_files(root: &Path) -> Vec<PathBuf> {
-    let mut found = Vec::new();
+    let mut found = asset_files(root);
     let mut folders = vec![root.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -537,7 +597,7 @@ pub fn find_file_with(root: Option<&Path>, from: &Path, link: &str, files: &mut 
     if link.contains("://") {
         return None;
     }
-    let name = decoded(link.split(['#', '?', '|']).next().unwrap_or(link).trim());
+    let name = decoded(named(link, &['#', '?', '|']));
     if name.is_empty() {
         return None;
     }
@@ -552,10 +612,17 @@ pub fn find_file_with(root: Option<&Path>, from: &Path, link: &str, files: &mut 
     if kept.is_file() {
         return Some(kept);
     }
-    let _ = root;
+    let in_assets = assets(root);
     let mut found: Vec<PathBuf> = files().iter().filter(|p| p.file_name() == Some(bare.as_os_str())).cloned().collect();
-    found.sort_by_key(|p| p.components().count());
+    found.sort_by_key(|p| (!p.starts_with(&in_assets), p.components().count()));
     found.into_iter().next()
+}
+
+/// What a link names, less what comes after the first of `ends`: a
+/// heading, a page, an alias. In a table the bar before an alias is written
+/// `\|`, and its backslash is no part of the name.
+pub(crate) fn named<'a>(link: &'a str, ends: &[char]) -> &'a str {
+    link.split(ends).next().unwrap_or(link).trim().trim_end_matches('\\')
 }
 
 /// `%20` and its like, in a link's address.
@@ -579,7 +646,7 @@ pub fn decoded(s: &str) -> String {
 /// A name in `dir` claimed for `name`: itself, then `stem 1.ext`,
 /// `stem 2.ext`…, each tried by making it empty only where nothing is,
 /// so two assets coming in at once never take the same name.
-fn claim(dir: &Path, name: &str) -> io::Result<PathBuf> {
+pub(crate) fn claim(dir: &Path, name: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let p = Path::new(name);
     let stem = p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_else(|| name.to_string());
@@ -598,7 +665,7 @@ fn claim(dir: &Path, name: &str) -> io::Result<PathBuf> {
 /// What `write` does into a name `claim` holds: the bytes, or the copy,
 /// go to a temp file of its own and are renamed over it; on a failure
 /// the claim is let go.
-fn fill(path: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
+pub(crate) fn fill(path: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> io::Result<PathBuf> {
     let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     let tmp = path.with_file_name(format!(".{name}.tmp{}", std::process::id()));
     let result = write(&tmp).and_then(|_| fs::rename(&tmp, path));
@@ -627,7 +694,40 @@ pub fn copy_asset(root: &Path, from: &Path) -> io::Result<PathBuf> {
     }
     let name = from.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?.to_string_lossy().to_string();
     let path = claim(&assets(root), &name)?;
-    fill(&path, |tmp| fs::copy(from, tmp).map(|_| ()))
+    fill(&path, |tmp| copy_file(from, tmp))
+}
+
+/// A file copied, its dates and marks with it but for its lock: a copy of
+/// a locked or a read-only file is the vault's own, to be moved, renamed
+/// and written as any other (a locked one refuses even the rename that
+/// puts it in its place).
+pub(crate) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
+    fs::copy(from, to)?;
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        use std::os::unix::ffi::OsStrExt as _;
+        let name = std::ffi::CString::new(to.as_os_str().as_bytes())?;
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        let locked = libc::UF_IMMUTABLE | libc::UF_APPEND;
+        // SAFETY: `name` is a C string naming the file just made, and `st`
+        // is the struct `lstat` fills.
+        if unsafe { libc::lstat(name.as_ptr(), &mut st) != 0 || st.st_flags & locked != 0 && libc::chflags(name.as_ptr(), st.st_flags & !locked) != 0 } {
+            return Err(io::Error::last_os_error());
+        }
+    }
+    let mut may = fs::metadata(to)?.permissions();
+    if may.readonly() {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            may.set_mode(may.mode() | 0o200);
+        }
+        #[cfg(not(unix))]
+        #[allow(clippy::permissions_set_readonly_false)]
+        may.set_readonly(false);
+        fs::set_permissions(to, may)?;
+    }
+    Ok(())
 }
 
 /// The pictures a note draws; any other file is linked to.
@@ -655,7 +755,7 @@ pub fn reference(from: &Path, file: &Path) -> String {
 }
 
 /// The path to `file` from the folder `from` is in, each part written by `part`.
-fn path_from(from: &Path, file: &Path, part: fn(&str) -> String) -> String {
+pub(crate) fn path_from(from: &Path, file: &Path, part: fn(&str) -> String) -> String {
     let dir = from.parent().unwrap_or(from);
     let (a, b): (Vec<_>, Vec<_>) = (dir.components().collect(), file.components().collect());
     let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
@@ -699,7 +799,14 @@ pub fn moved_path(path: &Path, moves: &[(PathBuf, PathBuf)]) -> PathBuf {
 /// could be one of them is looked up: one whose name is the name of
 /// something moved, or any path while the note itself moves.
 pub fn relink_moves(root: &Path, note: &Path, moved_note: &Path, text: &str, moves: &[(PathBuf, PathBuf)]) -> Vec<(std::ops::Range<usize>, String)> {
-    use pulldown_cmark::{Event, LinkType, Options, Parser, Tag};
+    relink_as(root, note, moved_note, text, moves, false)
+}
+
+/// `relink_moves`, and with `paths` a markdown link by the bare name of a
+/// file beside the note, which is its path in any other app, is written as
+/// a path once the two are in folders of their own: for files Onyx moves
+/// unasked (`intake`).
+pub(crate) fn relink_as(root: &Path, note: &Path, moved_note: &Path, text: &str, moves: &[(PathBuf, PathBuf)], paths: bool) -> Vec<(std::ops::Range<usize>, String)> {
     use std::collections::HashSet;
     // The names of everything moved, files under a folder moved too, with
     // and without their extensions, to know a link that could be one.
@@ -720,7 +827,7 @@ pub fn relink_moves(root: &Path, note: &Path, moved_note: &Path, text: &str, mov
     let stem = |p: &Path| p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     // What a link goes to, while it may be one of the moved.
     let target = |dest: &str, wiki: bool| -> Option<PathBuf> {
-        let bare = dest.split(['#', '?', '|']).next().unwrap_or(dest).trim();
+        let bare = named(dest, &['#', '?', '|']);
         if bare.is_empty() || bare.contains("://") || bare.starts_with("mailto:") {
             return None;
         }
@@ -739,7 +846,8 @@ pub fn relink_moves(root: &Path, note: &Path, moved_note: &Path, text: &str, mov
         // A wikilink to a note may leave its extension out, and keeps it out.
         let bare_note = wiki && is_note(new) && Path::new(path).extension().is_none();
         let name_of = |p: &Path| if bare_note { title(p) } else { p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
-        let written = if !path.contains('/') {
+        let parted = paths && !wiki && old.parent() == note.parent() && new.parent() != moved_note.parent();
+        let written = if !path.contains('/') && !parted {
             if old.file_name() == new.file_name() {
                 return None;
             }
@@ -756,51 +864,171 @@ pub fn relink_moves(root: &Path, note: &Path, moved_note: &Path, text: &str, mov
         };
         (written != path).then(|| format!("{written}{tail}"))
     };
-    let mut edits = Vec::new();
+    readdressed(text, &mut |a| {
+        let old = target(a.dest, a.wiki)?;
+        let new = moved_path(&old, moves);
+        if new == old && !note_moves {
+            return None;
+        }
+        let (old_stem, new_stem) = (stem(&old), stem(&new));
+        Some(New { to: readdress(a.written, &old, &new, a.angled, a.wiki), words: (old_stem != new_stem).then_some((old_stem, new_stem)), gone: None })
+    })
+}
+
+/// A link of a note as `readdressed` finds it.
+pub(crate) struct Address<'a> {
+    /// What it names, as markdown reads it.
+    pub dest: &'a str,
+    /// The same as the note has it, its escapes and its `%20` kept.
+    pub written: &'a str,
+    /// In angle brackets, where a space needs no `%20`.
+    pub angled: bool,
+    /// `[[a wikilink]]` or an embed.
+    pub wiki: bool,
+    /// A wikilink that shows its target as its words, and has room to be
+    /// given words of its own: no embed, and no row of a table, whose bars
+    /// are its cells'.
+    pub named: bool,
+    /// A picture or an embed, shown in its place.
+    pub shown: bool,
+    /// It cannot be made words alone (`New::gone`): a reference's address,
+    /// and a tag that is no picture.
+    pub stays: bool,
+    /// Where it stands in the note.
+    pub at: usize,
+}
+
+/// What takes a link's place.
+pub(crate) struct New {
+    /// Its address, or none where it stays as it is written.
+    pub to: Option<String>,
+    /// Its words, where they were the first of these, become the second.
+    pub words: Option<(String, String)>,
+    /// It leads nowhere and is a link no more: the words it shows stay, or
+    /// with none of its own this name.
+    pub gone: Option<String>,
+}
+
+impl New {
+    pub fn to(address: String) -> Self {
+        New { to: Some(address), words: None, gone: None }
+    }
+
+    pub fn gone(name: String) -> Self {
+        New { to: None, words: None, gone: Some(name) }
+    }
+}
+
+/// A file's name as a note's words, which no mark of it is read as.
+fn as_words(name: &str) -> String {
+    let mut out = String::new();
+    crate::html::escaped(name, &mut out);
+    // What opens a list or a heading at a line's start.
+    let digits = out.len() - out.trim_start_matches(|c: char| c.is_ascii_digit()).len();
+    if digits > 0 && out[digits..].starts_with(['.', ')']) {
+        out.insert(digits, '\\');
+    } else if out.starts_with(['#', '-', '+']) {
+        out.insert(0, '\\');
+    }
+    out
+}
+
+/// Every link, picture, embed and reference of a note that could name a
+/// file, and every HTML `src` and `href`, asked of `by`: the changes that
+/// put what it hands back in their place, as byte ranges of `text`.
+pub(crate) fn readdressed(text: &str, by: &mut dyn FnMut(Address) -> Option<New>) -> Vec<(std::ops::Range<usize>, String)> {
+    use pulldown_cmark::Options;
     let options = Options::ENABLE_TABLES | Options::ENABLE_WIKILINKS | Options::ENABLE_FOOTNOTES | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS | Options::ENABLE_MATH;
-    for (event, range) in Parser::new_ext(text, options).into_offset_iter() {
+    let mut edits = Vec::new();
+    for part in crate::html::parts(text, options) {
+        let start = part.start;
+        let mut by = |a: Address| by(Address { at: a.at + start, ..a });
+        edits.extend(readdressed_in(&text[part], options, &mut by).into_iter().map(|(r, with)| (r.start + start..r.end + start, with)));
+    }
+    edits.sort_by_key(|(r, _)| r.start);
+    edits.dedup_by(|a, b| a.0 == b.0);
+    edits
+}
+
+/// `readdressed` for one part of a note (`html::parts`).
+fn readdressed_in(text: &str, options: pulldown_cmark::Options, by: &mut dyn FnMut(Address) -> Option<New>) -> Vec<(std::ops::Range<usize>, String)> {
+    use pulldown_cmark::{Event, LinkType, Parser, Tag};
+    let mut edits = Vec::new();
+    // `dest "title"` or `<dest>` at `after`: where the address itself is.
+    let address = |after: usize, rest: &str| -> (usize, usize, bool) {
+        if let Some(inner) = rest.strip_prefix('<') {
+            (after + 1, after + 1 + inner.find('>').unwrap_or(inner.len()), true)
+        } else {
+            (after, after + rest.find([' ', '\t', '\n', '\r']).unwrap_or(rest.len()), false)
+        }
+    };
+    let parser = Parser::new_ext(text, options);
+    // `[name]: dest`, which every `[words][name]` goes by.
+    for (_, def) in parser.reference_definitions().iter() {
+        let src = &text[def.span.clone()];
+        let Some(colon) = src.find("]:") else { continue };
+        let after = def.span.start + colon + 2;
+        let after = after + text[after..def.span.end].len() - text[after..def.span.end].trim_start().len();
+        let (from, to, angled) = address(after, &text[after..def.span.end]);
+        if let Some(written) = by(Address { dest: &def.dest, written: &text[from..to], angled, wiki: false, named: false, shown: false, stays: true, at: def.span.start }).and_then(|n| n.to) {
+            edits.push((from..to, written));
+        }
+    }
+    for (event, range) in parser.into_offset_iter() {
         match event {
             Event::Start(Tag::Link { link_type, ref dest_url, .. } | Tag::Image { link_type, ref dest_url, .. }) => {
                 let src = &text[range.clone()];
-                let wiki = matches!(link_type, LinkType::WikiLink { .. });
-                if !wiki && !matches!(link_type, LinkType::Inline) {
-                    continue;
-                }
-                let Some(old) = target(dest_url, wiki) else { continue };
-                let new = moved_path(&old, moves);
-                if new == old && !note_moves {
-                    continue;
-                }
-                if wiki {
+                if matches!(link_type, LinkType::WikiLink { .. }) {
                     // `[[target|alias]]`: the target is what follows the brackets' opening.
                     let Some(open) = src.find("[[") else { continue };
                     let from = range.start + open + 2;
                     let to = from + text[from..range.end].find(['|', ']']).unwrap_or(0);
-                    if let Some(written) = readdress(&text[from..to], &old, &new, true, true) {
+                    // In a table the bar before the alias is written `\|`.
+                    let to = if text[from..to].ends_with('\\') { to - 1 } else { to };
+                    let dest = dest_url.strip_suffix('\\').unwrap_or(dest_url);
+                    let line = text[..from].rfind('\n').map_or(0, |i| i + 1)..text[from..].find('\n').map_or(text.len(), |i| from + i);
+                    let named = !src.starts_with('!') && !text[line].contains('|');
+                    let shown = src.starts_with('!');
+                    let Some(new) = by(Address { dest, written: &text[from..to], angled: true, wiki: true, named, shown, stays: false, at: range.start }) else { continue };
+                    if let Some(name) = new.gone {
+                        let alias = text[to..range.end].find('|').map(|bar| to + bar + 1).filter(|from| !shown && *from + 2 < range.end);
+                        match alias {
+                            Some(words) => edits.extend([(range.start..words, String::new()), (range.end - 2..range.end, String::new())]),
+                            None => edits.push((range.clone(), as_words(&name))),
+                        }
+                    } else if let Some(written) = new.to {
                         edits.push((from..to, written));
                     }
+                    continue;
+                }
+                if !matches!(link_type, LinkType::Inline) {
                     continue;
                 }
                 // `[words](dest "title")`: the address after the last `](`.
                 let Some(close) = src.rfind("](") else { continue };
                 let after = range.start + close + 2;
-                let rest = &text[after..range.end.saturating_sub(1)];
-                let (from, to, raw) = if let Some(inner) = rest.strip_prefix('<') {
-                    let end = inner.find('>').unwrap_or(inner.len());
-                    (after + 1, after + 1 + end, true)
-                } else {
-                    let end = rest.find([' ', '\t', '\n']).unwrap_or(rest.len());
-                    (after, after + end, false)
-                };
-                if let Some(written) = readdress(&text[from..to], &old, &new, raw, false) {
+                let (from, to, angled) = address(after, &text[after..range.end.saturating_sub(1)]);
+                let shown = src.starts_with('!');
+                let Some(new) = by(Address { dest: dest_url, written: &text[from..to], angled, wiki: false, named: false, shown, stays: false, at: range.start }) else { continue };
+                let words_from = range.start + src.find('[').map_or(0, |i| i + 1);
+                let words_to = range.start + close;
+                if let Some(name) = new.gone {
+                    // A picture's words less its size, `alt|300`.
+                    let words = text.get(words_from..words_to).unwrap_or("");
+                    let words = if shown { words.split('|').next().unwrap_or(words) } else { words };
+                    if words.trim().is_empty() {
+                        edits.push((range.clone(), as_words(&name)));
+                    } else {
+                        edits.extend([(range.start..words_from, String::new()), (words_from + words.len()..range.end, String::new())]);
+                    }
+                    continue;
+                }
+                if let Some(written) = new.to {
                     edits.push((from..to, written));
                 }
                 // Words that named the file name the new one.
-                let words_from = range.start + src.find('[').map_or(0, |i| i + 1);
-                let words_to = range.start + close;
-                let (old_stem, new_stem) = (stem(&old), stem(&new));
-                if old_stem != new_stem && words_from <= words_to && text[words_from..words_to] == old_stem {
-                    edits.push((words_from..words_to, new_stem));
+                if let Some((_, now)) = new.words.filter(|(was, _)| words_from <= words_to && text[words_from..words_to] == **was) {
+                    edits.push((words_from..words_to, now));
                 }
             }
             Event::Html(ref html) | Event::InlineHtml(ref html) => {
@@ -812,15 +1040,17 @@ pub fn relink_moves(root: &Path, note: &Path, moved_note: &Path, text: &str, mov
                         let Some(quote) = html[q..].chars().next().filter(|c| *c == '"' || *c == '\'') else { continue };
                         let Some(end) = html[q + 1..].find(quote) else { continue };
                         let dest = &html[q + 1..q + 1 + end];
-                        if let Some(old) = target(dest, false) {
-                            let new = moved_path(&old, moves);
-                            if new != old || note_moves {
-                                if let Some(written) = readdress(dest, &old, &new, false, false) {
-                                    // The event's text is the source's, at its range.
-                                    let from = range.start + q + 1;
-                                    edits.push((from..from + end, written));
-                                }
+                        // The tag it is in, the whole of it. The event's text
+                        // is the source's, at its range.
+                        let tag = html[..q].rfind('<').unwrap_or(q)..html[q + 1 + end..].find('>').map_or(html.len(), |e| q + 1 + end + e + 1);
+                        let shown = html[tag.clone()].to_ascii_lowercase().starts_with("<img");
+                        match by(Address { dest, written: dest, angled: false, wiki: false, named: false, shown, stays: !shown, at: range.start + tag.start }) {
+                            Some(New { gone: Some(name), .. }) => edits.push((range.start + tag.start..range.start + tag.end, as_words(&name))),
+                            Some(New { to: Some(written), .. }) => {
+                                let from = range.start + q + 1;
+                                edits.push((from..from + end, written));
                             }
+                            _ => {}
                         }
                         at = q + 1 + end;
                     }
@@ -829,8 +1059,6 @@ pub fn relink_moves(root: &Path, note: &Path, moved_note: &Path, text: &str, mov
             _ => {}
         }
     }
-    edits.sort_by_key(|(r, _)| r.start);
-    edits.dedup_by(|a, b| a.0 == b.0);
     edits
 }
 
@@ -894,7 +1122,7 @@ pub fn apply_edits(text: &str, edits: &[(std::ops::Range<usize>, String)]) -> St
 /// A path with its `.` and `..` worked out by its words alone, as a
 /// link's path from a note's folder is read, so it can be compared with
 /// a path that never went up and down.
-fn lexical(path: &Path) -> PathBuf {
+pub(crate) fn lexical(path: &Path) -> PathBuf {
     use std::path::Component;
     let mut out = PathBuf::new();
     for c in path.components() {
@@ -952,7 +1180,7 @@ pub fn rename_asset(root: &Path, path: &Path, new: &Path, open: &[PathBuf]) -> i
 
 /// A part of a link's path with what markdown would misread written as
 /// `%20` and its like; every other character stays as it is.
-fn encoded(part: &str) -> String {
+pub(crate) fn encoded(part: &str) -> String {
     let mut out = String::with_capacity(part.len());
     for c in part.chars() {
         match c {
@@ -1036,4 +1264,60 @@ pub fn watch_folder(dir: &Path, on_change: impl Fn(Vec<PathBuf>) + Send + 'stati
     .map_err(|e| e.to_string())?;
     watcher.watch(dir, notify::RecursiveMode::NonRecursive).map_err(|e| e.to_string())?;
     Ok(watcher)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_container_meant_by_the_folder_chosen() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |p: &str| dir.path().join(p);
+        let make = |files: &[&str]| {
+            for f in files {
+                fs::create_dir_all(at(f).parent().unwrap()).unwrap();
+                fs::write(at(f), "").unwrap();
+            }
+        };
+        make(&[
+            // iCloud Drive as it is on the disk, Onyx's folder beside it.
+            "drive/Photos/a.png",
+            "drive/Work/Plan.md",
+            "library/Notes/.onyx/folders.json",
+            "docs/Onyx/Notes/.onyx/folders.json",
+            "docs/taxes/2024.pdf",
+            // Vaults Onyx has kept nothing in yet, and an empty one.
+            "plain/onyx/Notes/Trips/Rome.md",
+            // Projects of the name.
+            "code/onyx/Cargo.toml",
+            "code/onyx/docs/window.md",
+            "src/onyx/src/main.rs",
+            // A container by its vaults, with a folder of the name in it.
+            "mine/Notes/.onyx/folders.json",
+            "mine/onyx/Old/a.md",
+            "alone/Notes/.onyx/folders.json",
+            "bare/Notes/a.md",
+        ]);
+        fs::create_dir_all(at("new/Onyx")).unwrap();
+        fs::create_dir_all(at("fresh/onyx/Notes")).unwrap();
+        let icloud = Some((at("drive"), at("library")));
+        let go = |p: &str| meant(&at(p), icloud.clone()).strip_prefix(dir.path()).unwrap().to_string_lossy().replace('\\', "/");
+        assert_eq!(go("drive"), "library", "the Onyx shown in iCloud Drive");
+        assert_eq!(go("drive/Work"), "drive/Work");
+        assert_eq!(go("library"), "library");
+        assert_eq!(go("library/Notes"), "library", "a vault is the container it is in");
+        assert_eq!(go("docs"), "docs/Onyx");
+        assert_eq!(go("docs/Onyx"), "docs/Onyx");
+        assert_eq!(go("docs/Onyx/Notes"), "docs/Onyx");
+        assert_eq!(go("plain"), "plain/onyx");
+        assert_eq!(go("new"), "new/Onyx");
+        assert_eq!(go("fresh"), "fresh/onyx");
+        assert_eq!(go("code"), "code", "a project is no container");
+        assert_eq!(go("src"), "src");
+        assert_eq!(go("mine"), "mine", "it is a container itself");
+        assert_eq!(go("alone/Notes"), "alone/Notes", "nothing says its folder is a container");
+        assert_eq!(go("bare"), "bare", "a folder of vaults of any app's");
+        assert_eq!(meant(&at("drive"), None), at("drive"), "where Onyx has no folder in iCloud");
+    }
 }

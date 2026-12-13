@@ -35,6 +35,22 @@ pub fn icloud_drive() -> Option<PathBuf> {
     dir.is_dir().then_some(dir)
 }
 
+/// An app's own folder in iCloud by the name of its iCloud container,
+/// where the app has one on this Mac. The Finder shows it in iCloud Drive
+/// under the app's name, beside the folders that are there, though on the
+/// disk it is beside iCloud Drive and not in it.
+pub fn icloud_library(container: &str) -> Option<PathBuf> {
+    if !cfg!(target_os = "macos") {
+        return None;
+    }
+    let dir = home().join("Library/Mobile Documents").join(container).join("Documents");
+    dir.is_dir().then_some(dir)
+}
+
+/// Onyx's and Obsidian's, for `icloud_library`.
+pub const ONYX_LIBRARY: &str = "iCloud~com~alkalinesoftware~onyx";
+pub const OBSIDIAN_LIBRARY: &str = "iCloud~md~obsidian";
+
 /// The person's documents folder, where a vault goes when no other
 /// place is chosen; the home folder when the system names none.
 pub fn documents() -> PathBuf {

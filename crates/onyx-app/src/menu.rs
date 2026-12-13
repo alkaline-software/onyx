@@ -13,7 +13,15 @@
 //! card itself, so a row keeps its id from coming to going. The
 //! toolkit's own popover has no way out but at once, which is why this
 //! is the app's.
+//!
+//! A line may open a second menu of its own (`Entry::More`): beside the
+//! card as the pointer comes to it or at a press, its first line level
+//! with the one it is of; on a compact window, which has no room beside
+//! the card, in the card's place, with a line at its head to go back by.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
@@ -42,6 +50,12 @@ pub enum Entry {
     /// Where what the menu is of stands, on its first line: an icon, the
     /// folders, and the name. Nothing to press.
     Place { icon: &'static str, parents: SharedString, name: SharedString },
+    /// Something said where a choice would be, pale: nothing to press.
+    Quiet { id: SharedString, icon: &'static str, label: SharedString },
+    /// A line that opens a menu of its own.
+    More { id: SharedString, icon: &'static str, label: SharedString, items: Vec<Entry> },
+    /// A place in a note: the note, and where in it, said at the line's end.
+    At { id: SharedString, label: SharedString, place: SharedString },
     /// The line between two groups.
     Rule,
 }
@@ -62,6 +76,13 @@ impl Tool {
 }
 
 impl Entry {
+    fn id(&self) -> Option<&SharedString> {
+        match self {
+            Entry::Choice { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
+            Entry::Icons { .. } | Entry::Place { .. } | Entry::Rule => None,
+        }
+    }
+
     pub fn choice(id: impl Into<SharedString>, icon: &'static str, label: impl Into<SharedString>) -> Self {
         Entry::Choice { id: id.into(), icon, label: label.into(), picture: false, chosen: false }
     }
@@ -144,7 +165,25 @@ pub struct Menu {
     /// When it was first drawn: its coming is drawn off this, from the
     /// frame it first shows, as an animation's would be.
     pub born: std::cell::Cell<Option<Instant>>,
+    second: Rc<RefCell<Second>>,
 }
+
+/// A menu's second level, between draws: the line whose menu is open and
+/// since when, the line the pointer left it for and when, where each such
+/// line stands, and how far the second menu is scrolled.
+#[derive(Default)]
+struct Second {
+    open: Option<(SharedString, Instant)>,
+    left: Option<Instant>,
+    rows: HashMap<SharedString, Bounds<Pixels>>,
+    scroll: ScrollHandle,
+}
+
+/// How long the pointer may be over other lines on its way to the second
+/// menu before that menu goes.
+const SECOND_STAYS: Duration = Duration::from_millis(320);
+/// The second menu's most: past it, it scrolls.
+const SECOND_MOST: f32 = 340.;
 
 /// A view's menu: the one open, and the one going out.
 #[derive(Default)]
@@ -179,7 +218,16 @@ fn here(entries: Vec<Entry>) -> Vec<Entry> {
 
 impl Menus {
     pub fn show(&mut self, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
-        self.open = Some(Menu { what, at, corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), born: Default::default() });
+        self.open = Some(Menu { what, at, corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), born: Default::default(), second: Default::default() });
+    }
+
+    /// A line of the menu open said anew, when what it was to say is
+    /// known: the menu stays as it is around it.
+    pub fn retell(&mut self, what: &'static str, entry: Entry) {
+        let Some(m) = self.open.as_mut().filter(|m| m.what == what) else { return };
+        if let Some(line) = m.entries.iter_mut().find(|e| e.id().is_some() && e.id() == entry.id()) {
+            *line = entry;
+        }
     }
 
     /// The same, dropped from under a control that stands at `under`:
@@ -225,24 +273,141 @@ impl Menus {
     /// What to draw over the view: the open menu, or the one going out.
     /// `pick` answers a choice with the menu's `what` and the choice's id.
     #[allow(clippy::type_complexity)]
-    pub fn render<V: 'static>(&self, pick: std::rc::Rc<dyn Fn(&mut V, &'static str, SharedString, &mut Window, &mut Context<V>)>, close: std::rc::Rc<dyn Fn(&mut V, &mut Context<V>)>, cx: &mut Context<V>) -> Option<AnyElement> {
+    pub fn render<V: 'static>(&self, pick: std::rc::Rc<dyn Fn(&mut V, &'static str, SharedString, &mut Window, &mut Context<V>)>, close: std::rc::Rc<dyn Fn(&mut V, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> Option<AnyElement> {
         if let Some(m) = &self.open {
-            return Some(card(m, None, pick, close, cx));
+            return Some(card(m, None, pick, close, window, cx));
         }
         let (m, at) = self.gone.as_ref()?;
-        (at.elapsed() < MENU_OUT).then(|| card(m, Some(at.elapsed()), pick, close, cx))
+        (at.elapsed() < MENU_OUT).then(|| card(m, Some(at.elapsed()), pick, close, window, cx))
     }
 }
 
-#[allow(clippy::type_complexity)]
-fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(&mut V, &'static str, SharedString, &mut Window, &mut Context<V>)>, close: std::rc::Rc<dyn Fn(&mut V, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
+/// What a choice is answered by.
+type Pick<V> = Rc<dyn Fn(&mut V, &'static str, SharedString, &mut Window, &mut Context<V>)>;
+
+/// One line of a menu as drawn. `second` is the menu's own, for a line of
+/// its first level; none for one of the second.
+fn line<V: 'static>(entry: &Entry, what: &'static str, going: bool, second: Option<&Rc<RefCell<Second>>>, pick: &Pick<V>, cx: &mut Context<V>) -> AnyElement {
     let theme = cx.theme().clone();
     let dark = theme.mode.is_dark();
-    let what = m.what;
+    let compact = crate::widgets::compact();
+    // The pointer over another line starts the second menu's going.
+    let leave = second.cloned().filter(|_| !compact);
+    let leaving = move |d: Stateful<Div>, cx: &mut Context<V>| match leave {
+        None => d,
+        Some(second) => d.on_hover(cx.listener(move |_, on: &bool, _, cx| {
+            if !*on || second.borrow().open.is_none() || second.borrow().left.is_some() {
+                return;
+            }
+            second.borrow_mut().left = Some(Instant::now());
+            let second = second.clone();
+            cx.spawn(async move |this, cx| {
+                cx.background_executor().timer(SECOND_STAYS).await;
+                let gone = second.borrow().left.is_some_and(|at| at.elapsed() >= SECOND_STAYS);
+                if gone {
+                    let mut s = second.borrow_mut();
+                    s.open = None;
+                    s.left = None;
+                    drop(s);
+                    let _ = this.update(cx, |_, cx| cx.notify());
+                }
+            })
+            .detach();
+        })),
+    };
     // In a compact window a row is a finger's: 44 high, its words 16.
     let in_hand = crate::widgets::in_hand();
     let hand = crate::widgets::hand;
-    let rows = m.entries.iter().map(|e| match e.clone() {
+    match entry.clone() {
+        Entry::Quiet { icon, label, .. } => h_flex()
+            .h(px(if in_hand { 44. } else { 30. }))
+            .pl(px(hand(8.)))
+            .pr(px(hand(10.)))
+            .gap(px(hand(9.)))
+            .items_center()
+            .text_size(px(hand(13.)))
+            .whitespace_nowrap()
+            .text_color(theme.muted_foreground.opacity(0.75))
+            .child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(theme.muted_foreground.opacity(0.6)))
+            .child(label)
+            .into_any_element(),
+        Entry::More { id, icon, label, .. } => {
+            let Some(second) = second.cloned() else { return div().into_any_element() };
+            let open = second.borrow().open.as_ref().is_some_and(|(o, _)| *o == id);
+            let wash = if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent };
+            let (over, at, pressed, key) = (second.clone(), second.clone(), second.clone(), id.clone());
+            let (over_id, at_id) = (id.clone(), id.clone());
+            h_flex()
+                .id(ElementId::Name(format!("menu-{what}-{id}").into()))
+                .relative()
+                .h(px(if in_hand { 44. } else { 30. }))
+                .pl(px(hand(8.)))
+                .pr(px(hand(6.)))
+                .gap(px(hand(9.)))
+                .items_center()
+                .rounded(px(if crate::glass::on() && in_hand { 13. } else { hand(6.) }))
+                .text_size(px(hand(13.)))
+                .whitespace_nowrap()
+                .text_color(theme.popover_foreground)
+                .cursor_pointer()
+                .when(open && !compact, |d| d.bg(wash))
+                .hover(|s| s.bg(wash))
+                .children(crate::widgets::press_light(hand(6.)))
+                .child(canvas(move |b, _, _| { at.borrow_mut().rows.insert(at_id.clone(), b); }, |_, _, _, _| ()).absolute().inset_0())
+                .child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(theme.muted_foreground))
+                .child(div().flex_1().child(label))
+                .child(Icon::default().path("icons/chevron-right.svg").with_size(px(hand(13.))).text_color(theme.muted_foreground))
+                .when(!going, |d| {
+                    d.when(!compact, |d| {
+                        d.on_hover(cx.listener(move |_, on: &bool, _, cx| {
+                            let mut s = over.borrow_mut();
+                            if *on {
+                                s.left = None;
+                                if s.open.as_ref().is_none_or(|(o, _)| *o != over_id) {
+                                    s.open = Some((over_id.clone(), Instant::now()));
+                                }
+                                cx.notify();
+                            }
+                        }))
+                    })
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        swallow_click(window, cx);
+                        let mut s = pressed.borrow_mut();
+                        s.left = None;
+                        s.open = Some((key.clone(), Instant::now()));
+                        cx.notify();
+                    }))
+                })
+                .into_any_element()
+        }
+        Entry::At { id, label, place } => {
+            let (pick, id2) = (pick.clone(), id.clone());
+            h_flex()
+                .id(ElementId::Name(format!("menu-{what}-{id}").into()))
+                .flex_shrink_0()
+                .h(px(if in_hand { 44. } else { 30. }))
+                .pl(px(hand(8.)))
+                .pr(px(hand(10.)))
+                .gap(px(hand(9.)))
+                .items_center()
+                .rounded(px(if crate::glass::on() && in_hand { 13. } else { hand(6.) }))
+                .text_size(px(hand(13.)))
+                .whitespace_nowrap()
+                .text_color(theme.popover_foreground)
+                .cursor_pointer()
+                .hover(|s| s.bg(if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent }))
+                .children(crate::widgets::press_light(hand(6.)))
+                .child(Icon::default().path("icons/file-text.svg").with_size(px(hand(15.))).flex_shrink_0().text_color(theme.muted_foreground))
+                .child(div().flex_1().min_w_0().max_w(px(hand(240.))).truncate().child(label))
+                .child(div().flex_shrink_0().pl(px(hand(8.))).text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(place))
+                .when(!going, |d| {
+                    d.on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        pick(this, what, id2.clone(), window, cx)
+                    }))
+                })
+                .into_any_element()
+        }
         // The dark palette's border is a shade off the card and cannot be
         // seen on it: a line of the ink, as a hover is.
         Entry::Rule => div().h(px(hand(9.))).flex().items_center().child(div().h(px(1.)).w_full().mx(px(6.)).bg(if theme.mode.is_dark() { theme.foreground.opacity(0.14) } else { theme.border })).into_any_element(),
@@ -277,7 +442,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                     .when(!tool.chosen, |d| d.hover(|s| s.bg(hover)).children(crate::widgets::press_light(hand(6.))))
                     .child(Icon::default().path(tool.icon).with_size(px(hand(15.))).text_color(if tool.chosen { theme.primary } else { theme.muted_foreground }))
                     .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
-                    .when(going.is_none(), |d| {
+                    .when(!going, |d| {
                         d.on_click(cx.listener(move |this, _, window, cx| {
                             swallow_click(window, cx);
                             pick(this, what, id.clone(), window, cx)
@@ -302,12 +467,13 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, false, None),
                 Entry::Danger { id, icon, label } => (id, icon, label, false, false, true, None),
                 Entry::Mark { id, mark, label, chosen } => (id, "", label, false, chosen, false, Some(mark)),
-                Entry::Rule | Entry::Icons { .. } | Entry::Place { .. } => unreachable!(),
+                Entry::Rule | Entry::Icons { .. } | Entry::Place { .. } | Entry::Quiet { .. } | Entry::More { .. } | Entry::At { .. } => unreachable!(),
             };
             let pick = pick.clone();
             let id2 = id.clone();
-            h_flex()
-                .id(ElementId::Name(format!("menu-{what}-{id}").into()))
+            let row = h_flex()
+                .id(ElementId::Name(format!("menu-{what}-{id}").into()));
+            leaving(row, cx)
                 .h(px(if in_hand { 44. } else { 30. }))
                 // An icon's drawing stops short of its box by about two
                 // points a side, so the row is that much tighter at the
@@ -329,7 +495,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 .map(|d| if let Some(mark) = mark { d.child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.)))) } else if picture { d.child(img(icon).w(px(hand(17.))).h(px(hand(12.))).flex_shrink_0()) } else { d.child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(if danger { theme.danger } else { theme.muted_foreground })) })
                 .child(div().flex_1().child(label))
                 .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(hand(14.))).text_color(theme.primary)))
-                .when(going.is_none(), |d| {
+                .when(!going, |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         pick(this, what, id2.clone(), window, cx)
@@ -337,8 +503,60 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
                 })
                 .into_any_element()
         }
+    }
+}
+
+fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
+    let theme = cx.theme().clone();
+    let what = m.what;
+    let in_hand = crate::widgets::in_hand();
+    let hand = crate::widgets::hand;
+    let compact = crate::widgets::compact();
+    // The line whose menu is open, while it is one of these.
+    let opened = m.second.borrow().open.clone().and_then(|(id, since)| {
+        m.entries.iter().find_map(|e| match e {
+            Entry::More { id: of, items, label, .. } if *of == id => Some((id.clone(), since, label.clone(), items.clone())),
+            _ => None,
+        })
     });
+    let rows: Vec<AnyElement> = match opened.as_ref().filter(|_| compact) {
+        None => m.entries.iter().map(|e| line(e, what, going.is_some(), Some(&m.second), &pick, cx)).collect(),
+        // In the card's place, under a line that goes back.
+        Some((_, _, label, items)) => {
+            let back = m.second.clone();
+            let head = h_flex()
+                .id("menu-back")
+                .h(px(44.))
+                .flex_shrink_0()
+                .pl(px(hand(8.)))
+                .pr(px(hand(10.)))
+                .gap(px(hand(9.)))
+                .items_center()
+                .rounded(px(hand(6.)))
+                .text_size(px(hand(13.)))
+                .whitespace_nowrap()
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(theme.popover_foreground)
+                .children(crate::widgets::press_light(hand(6.)))
+                .child(Icon::default().path("icons/arrow-left.svg").with_size(px(hand(15.))).text_color(theme.primary))
+                .child(label.clone())
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    swallow_click(window, cx);
+                    back.borrow_mut().open = None;
+                    cx.notify();
+                }));
+            let mut rows = vec![head.into_any_element(), line(&Entry::Rule, what, going.is_some(), None, &pick, cx)];
+            rows.extend(items.iter().map(|e| line(e, what, going.is_some(), None, &pick, cx)));
+            rows
+        }
+    };
     let body = v_flex()
+        .id("menu-card")
+        .when(compact && opened.is_some(), |d| {
+            let scroll = m.second.borrow().scroll.clone();
+            cx.global::<crate::scroll::Router>().0.clone().name_over(&scroll);
+            d.max_h(px((f32::from(window.viewport_size().height) * 0.6).max(200.))).overflow_y_scroll().track_scroll(&scroll)
+        })
         .when_some(m.width, |d, w| d.w(w))
         .when_some(m.least, |d, w| d.min_w(w))
         .p(px(5.))
@@ -372,6 +590,41 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
             body.opacity(ease_out_quint()(left)).when(left > 0., |d| d.child(crate::widgets::next_frame())).into_any_element()
         }
     };
+    // The second menu, beside the card: at the right of its line, or at its
+    // left where the window ends.
+    let beside = opened.filter(|_| !compact).and_then(|(id, since, _, items)| {
+        let row = m.second.borrow().rows.get(&id).copied()?;
+        let scroll = m.second.borrow().scroll.clone();
+        cx.global::<crate::scroll::Router>().0.clone().name_over(&scroll);
+        let wide = window.viewport_size().width;
+        let room = px(hand(330.));
+        let left = row.right() + room > wide && row.left() > room;
+        let (at, corner) = if left { (point(row.left() - px(8.), row.top() - px(6.)), Anchor::TopRight) } else { (point(row.right() + px(8.), row.top() - px(6.)), Anchor::TopLeft) };
+        let t = ease_out_quint()((since.elapsed().as_secs_f32() / MENU_IN.as_secs_f32()).min(1.));
+        let lines: Vec<AnyElement> = items.iter().map(|e| line(e, what, going.is_some(), None, &pick, cx)).collect();
+        let keep = m.second.clone();
+        let fade = going.map_or(t, |gone| 1. - (gone.as_secs_f32() / MENU_OUT.as_secs_f32()).min(1.));
+        let more = div()
+            .id("menu-second")
+            .relative()
+            .rounded(px(hand(10.)))
+            .border_1()
+            .border_color(theme.border)
+            .bg(theme.popover)
+            .shadow(float_shadow(&theme))
+            .occlude()
+            .opacity(fade)
+            .on_hover(move |on, _, _| {
+                if *on {
+                    keep.borrow_mut().left = None;
+                }
+            })
+            .when(t < 1., |d| d.child(crate::widgets::next_frame()))
+            .child(v_flex().id("menu-second-lines").p(px(5.)).max_h(px(SECOND_MOST)).overflow_y_scroll().track_scroll(&scroll).children(lines))
+            .child(crate::shell::edge_fade(&scroll, theme.popover, true, px(0.)))
+            .child(crate::shell::edge_fade(&scroll, theme.popover, false, px(hand(9.))));
+        Some(anchored().position(at).anchor(corner).snap_to_window_with_margin(crate::widgets::float_margin(8.)).child(more))
+    });
     let sheet = div().absolute().inset_0();
     let sheet = match going {
         // A press anywhere off the card puts it away; the pointer's hover
@@ -389,5 +642,6 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: std::rc::Rc<dyn Fn(
         .child(sheet)
         // Kept inside the window, so the room at its right is the room at its left.
         .child(anchored().position(m.at).anchor(m.corner).snap_to_window_with_margin(crate::widgets::float_margin(8.)).child(body))
+        .children(beside)
         .into_any_element()
 }

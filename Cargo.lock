@@ -7543,6 +7543,7 @@ dependencies = [
  "typst-layout",
  "typst-pdf",
  "typst-render",
+ "unicode-normalization",
  "ureq 2.12.1",
  "url",
  "velopack",

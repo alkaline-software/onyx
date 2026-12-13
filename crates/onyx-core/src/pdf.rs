@@ -1088,7 +1088,7 @@ pub fn output_path(chosen: &Path) -> PathBuf {
     finished(chosen, "pdf")
 }
 
-/// `chosen` ending in `.ext`; a name finished here, not the save panel's,
+/// `chosen` ending in `.ext`; a name finished here, not where it was asked,
 /// gets a number rather than land on a file it never asked about.
 pub fn finished(chosen: &Path, ext: &str) -> PathBuf {
     if chosen.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)) {

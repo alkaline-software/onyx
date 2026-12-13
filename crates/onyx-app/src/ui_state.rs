@@ -54,6 +54,12 @@ pub struct UiState {
     pub vaults: BTreeMap<PathBuf, VaultTabs>,
     /// The vaults shown before, the latest first, for the vaults' lists.
     pub recent_vaults: Vec<PathBuf>,
+    /// Vaults whose loose files go to their place unasked, those where they
+    /// are left where they are, and those seen with none loose
+    /// (`shell/intake.rs`, `may_tidy`).
+    pub files_kept: Vec<PathBuf>,
+    pub files_left: Vec<PathBuf>,
+    pub files_seen: Vec<PathBuf>,
     /// The folders open in the sidebar's tree, by their path; the rest
     /// are shut. Only the vault shown last has any.
     pub unfolded: Vec<PathBuf>,
@@ -63,9 +69,16 @@ pub struct UiState {
     pub source_share: Option<f32>,
     /// Emaki's panel's width; whether it shows is not kept.
     pub emaki_w: Option<f32>,
-    /// The folder the last PDF went to, where the next save panel opens.
+    /// The folder the last PDF went to, where the next asking opens.
     /// One since moved or gone is passed over for the note's own.
     pub export_folder: Option<PathBuf>,
+    /// The file panel's (`panel.rs`): the folders pinned in it as the
+    /// person made them, none while they are as they began; those it was
+    /// last used in, the latest first; and its columns as dragged, Name's
+    /// width (none fits it to the names), Size's and Date Modified's.
+    pub panel_pinned: Option<Vec<PathBuf>>,
+    pub panel_recent: Vec<PathBuf>,
+    pub panel_cols: Option<(Option<f32>, f32, f32)>,
     /// The menu bar note's tabs (`menubar.rs`) and the one showing, the
     /// vault its tree showed last, and whether the tree stands beside the
     /// note.
@@ -153,6 +166,9 @@ impl UiState {
         many(&mut self.tabs);
         many(&mut self.recent_vaults);
         many(&mut self.unfolded);
+        many(&mut self.files_kept);
+        many(&mut self.files_left);
+        many(&mut self.files_seen);
         self.each_vault(crate::sys::rehome);
     }
 
@@ -166,7 +182,7 @@ impl UiState {
     /// folders open and what is kept of the vaults not showing follow.
     pub fn follow(&mut self, moves: &[(PathBuf, PathBuf)]) {
         let to = |p: PathBuf| onyx_core::vault::moved_path(&p, moves);
-        for p in self.recent_vaults.iter_mut().chain(self.unfolded.iter_mut()) {
+        for p in self.recent_vaults.iter_mut().chain(&mut self.unfolded).chain(&mut self.files_kept).chain(&mut self.files_left).chain(&mut self.files_seen) {
             *p = to(std::mem::take(p));
         }
         self.each_vault(to);
@@ -175,7 +191,9 @@ impl UiState {
     /// A vault gone for good: nothing is kept of it.
     pub fn forget(&mut self, root: &Path) {
         self.recent_vaults.retain(|p| !p.starts_with(root));
-        self.unfolded.retain(|p| !p.starts_with(root));
+        for list in [&mut self.unfolded, &mut self.files_kept, &mut self.files_left, &mut self.files_seen] {
+            list.retain(|p| !p.starts_with(root));
+        }
         self.vaults.retain(|p, _| !p.starts_with(root));
     }
 

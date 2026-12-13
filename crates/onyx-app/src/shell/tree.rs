@@ -471,7 +471,7 @@ impl Shell {
 
     /// What came back or moved is in sight and chosen, and a note that
     /// was open as it left the vault is open again, the one that showing.
-    fn arrived(&mut self, here: &[PathBuf], back: bool, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn arrived(&mut self, here: &[PathBuf], back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(first) = here.first().cloned() else { return };
         if let Some(v) = self.vault.as_mut() {
             for path in here {
@@ -531,7 +531,12 @@ impl Shell {
     /// ⌘V: what was cut moved into the folder the keys stand on, or the
     /// folder of the row they stand on, or the vault's top.
     fn tree_paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.choice.cut.is_empty() {
+        // With nothing cut here, files copied in the Finder.
+        let files = match cx.read_from_clipboard().as_ref().and_then(|c| c.entries().first().cloned()) {
+            Some(ClipboardEntry::ExternalPaths(paths)) if self.choice.cut.is_empty() => paths.paths().to_vec(),
+            _ => Vec::new(),
+        };
+        if self.choice.cut.is_empty() && files.is_empty() {
             return;
         }
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
@@ -540,6 +545,9 @@ impl Shell {
             Some(p) => p.parent().map(Path::to_path_buf).unwrap_or(root),
             None => root,
         };
+        if !files.is_empty() {
+            return self.bring_files(files, into, window, cx);
+        }
         let items = std::mem::take(&mut self.choice.cut);
         self.move_items(items, into, window, cx);
     }

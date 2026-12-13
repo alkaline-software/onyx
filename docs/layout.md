@@ -19,11 +19,15 @@ crates/onyx-core/          everything without a window
   src/docx.rs, src/web.rs    a note as a Word document and as a web page, from reading.rs's tree of its blocks
   src/rhythm.rs              the note's vertical measures, for the canvas and the page
   src/fsops.rs               what was done to the files, kept to take back and do again; Emaki's journal
+  src/intake.rs              files on their way to where they belong: brought in from outside, or loose in a vault
+  src/browse.rs              a folder as the file panel shows it, and what the panel does there
+  src/obsidian.rs            an Obsidian container copied as an Onyx one: its vaults told, its attachment settings read, every link followed
+  src/uses.rs                every place in the notes that leads to a file
   src/html.rs                the HTML a note may hold, read one way for both
   src/merge.rs               a note changed on the disk and in the window at once, joined
   src/check.rs               spelling and grammar
   src/preview.rs             any file read for the preview: as markdown where it can be (code, CSV, notebooks, HTML, Office), else its kind; a PDF's pages
-  src/bin/onyx-core.rs       paths | config | update | vault <folder> [new <name>] | trash <path> | pdf <note> <out> <fonts>
+  src/bin/onyx-core.rs       paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to>] | trash <path> | pdf <note> <out> <fonts>
   tests/core.rs
 crates/onyx-app/           the window
   src/main.rs                menus, key bindings, the main window, the probe's variables
@@ -33,10 +37,13 @@ crates/onyx-app/           the window
   src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab, a rename that follows its links
   src/shell/places.rs        the sidebar's card before there is a vault
   src/shell/landing.rs       the vault's page while no note is open: the greeting, the vaults' tabs, the frame and the two buttons
+  src/shell/obsidian.rs      From Obsidian…: its window, the two folders and the arrow between them, what could not be copied
+  src/shell/intake.rs        files and where they belong: Show in Note, files dropped on the sidebar, loose files put in the assets
   src/shell/contents.rs      what a vault holds in that frame, its folders as cards and its notes as rows with the assets beside them, and the notes alone on the menu bar note's landing page
   src/shell/garden.rs        the drawing over that page, from the layers scripts/garden.R writes
   src/tabs.rs                the tabs' drawing and motion, for either window (TabHost): a folder's on one pill, the plate, the widths
   src/export.rs              Export: the sheet, its formats, its preview, the file; printing (export_touch.rs on an iPhone and an iPad)
+  src/panel.rs               the file panel: Onyx's own, wherever a folder or a file is asked for or something is named and placed
   src/media.rs               a video or a sound in the preview, played by the system's web view
   src/viewer.rs              a note's picture over the window, grown from where it stands
   src/embed.rs               a file a note embeds, in a frame: a PDF's pages, a note, a document; the bar every embedded file has, a picture's too; zoom, selection, sidebar
@@ -69,13 +76,13 @@ crates/onyx-app/           the window
   src/assets.rs              the icons and pictures built in
   src/file_icons.rs          Catppuccin's file icons for the tree
   src/i18n.rs                the window's words in eight languages
-  src/sys.rs                 per-system calls; sys/: the menu bar item, the hot key, the shortcut's recorder (Mado's), the edit menu and loupe on an iPhone and an iPad
+  src/sys.rs                 per-system calls; sys/: the menu bar item, the hot key, the shortcut's recorder (Mado's), iCloud Drive as the Finder shows it, the edit menu and loupe on an iPhone and an iPad
   src/csd.rs                 the window's own buttons where the system draws none
   src/ui_state.rs            what the window remembers: bounds, sidebar, vault, tabs, note, source, widths, recent vaults, the menu bar note
   assets/ themes/ locales/   icons (tabler/: Tabler's whole outline set as one file), fonts, the app icon; the palette; the words
   macos/ windows/ linux/     what each system's package needs
   ios/                       an iPhone's and an iPad's bundle: Info.plist, the entitlements, the privacy manifest, the asset catalog (the icon, the launch color); store/: the App Store page's words in each language and the sample vault its pictures are taken on
 vendor/                    the toolkit, gpui's backend for an iPhone and an iPad (gpui_ios), its renderer (gpui_apple) and the blocks crate, each with an UPSTREAM.md
-scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the icon, the opening screen of an iPhone and an iPad (launch-mark.R), the garden over the vault's page (garden.R), the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), a device's idle cost from Instruments (activity.R), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
+scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the icon, the opening screen of an iPhone and an iPad (launch-mark.R), the garden over the vault's page (garden.R), From Obsidian's folders and arrow (convert-art.R), the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), a device's idle cost from Instruments (activity.R), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
 docs/                      how each part works and its traps; ios.md, everything of an iPhone's and an iPad's; release.md; probing.md
 ```

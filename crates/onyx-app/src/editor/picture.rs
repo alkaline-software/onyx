@@ -259,7 +259,12 @@ impl Editor {
     /// line, and after the whole of a table or a block of code the caret is
     /// in. Never inside a line's words, and never over a selection.
     pub(super) fn block_place(&self) -> (Pos, Pos) {
-        let (a, b) = self.sel.range();
+        self.block_place_of(self.sel)
+    }
+
+    /// The same for another selection, the one a drop would leave.
+    pub(super) fn block_place_of(&self, sel: Sel) -> (Pos, Pos) {
+        let (a, b) = sel.range();
         let around = self.analysis.table_at(b.line).map(|t| t.last).or_else(|| self.analysis.code_block_at(b.line).map(|c| c.last));
         match around {
             Some(last) => (self.foot_of(last), self.foot_of(last)),

@@ -23,6 +23,7 @@ use onyx_core::{paths, vault};
 use crate::i18n::{phrase, t, tf};
 use crate::menu::Entry;
 use crate::shell::{Shell, EXPORT_CONTEXT};
+use crate::panel::{self, Ask, For};
 use crate::ui_state::UiState;
 use crate::widgets::{float_shadow, kbd_key, small_pill, swallow_click, Press, SLIDE};
 
@@ -158,7 +159,7 @@ impl Shell {
     pub(crate) fn open_export(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         // A note only: an asset has its own app for paper. And not on an
         // iPhone or an iPad yet: the sheet is laid out for a wide window
-        // and ends in the system's save panel, which they do not have.
+        // and ends in the file panel, which they do not have.
         if !onyx_core::vault::is_note(&path) || cfg!(target_os = "ios") {
             return;
         }
@@ -318,7 +319,7 @@ impl Shell {
         sheet.laid.as_ref().filter(|(serial, _)| *serial == sheet.serial).map(|(_, laid)| laid.clone())
     }
 
-    /// Export…: where to, from the system's panel. Cancelling it leaves
+    /// Export…: where to and under what name, from the file panel. Cancelling it leaves
     /// the sheet as it was.
     pub(crate) fn export_now(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(sheet) = self.export.as_ref() else { return };
@@ -327,9 +328,9 @@ impl Shell {
         }
         let folder = UiState::load().export_folder.filter(|f| f.is_dir()).or_else(|| sheet.path.parent().map(Path::to_path_buf)).unwrap_or_default();
         let ext = extension_of(&self.cfg.pdf.format);
-        let chosen = cx.prompt_for_new_path(&folder, Some(&format!("{}.{ext}", sheet.title)));
+        let chosen = panel::ask(Ask { at: Some(folder), name: Some(format!("{}.{ext}", sheet.title)), ..Ask::new(For::Export) }, cx);
         cx.spawn_in(window, async move |this, cx| {
-            if let Ok(Ok(Some(path))) = chosen.await {
+            if let Some(path) = chosen.await.ok().and_then(|p| p.into_iter().next()) {
                 let _ = this.update_in(cx, |s, window, cx| s.export_to(&path, window, cx));
             }
         })

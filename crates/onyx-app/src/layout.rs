@@ -493,7 +493,8 @@ pub(crate) struct Pictures {
     pub found_any: HashMap<String, Option<PathBuf>>,
     pub sizes: HashMap<PathBuf, Option<(u32, u32)>>,
     pub drawn: HashMap<PathBuf, Arc<RenderImage>>,
-    /// Those a layout met and nothing has read yet, and those being read.
+    /// Those a layout met and nothing has read yet, and those being read or
+    /// that could not be.
     pub wanted: Vec<PathBuf>,
     pub reading: std::collections::HashSet<PathBuf>,
     pub pdfs: HashMap<PathBuf, PdfFile>,

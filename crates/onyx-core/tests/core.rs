@@ -1000,3 +1000,435 @@ fn a_step_that_cannot_be_run_whole_leaves_everything_where_it_was() {
     assert!(fsops::run(&moves).is_err());
     assert!(a.exists() && b.exists() && !dir.path().join("in/a.md").exists());
 }
+
+// -- files: where they are used, and on their way in ---------------------------
+
+fn put(root: &std::path::Path, files: &[(&str, &str)]) {
+    for (name, text) in files {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+}
+
+fn rels(root: &std::path::Path, paths: impl IntoIterator<Item = std::path::PathBuf>) -> Vec<String> {
+    let mut out: Vec<String> = paths.into_iter().map(|p| p.strip_prefix(root).unwrap().to_string_lossy().replace('\\', "/")).collect();
+    out.sort();
+    out
+}
+
+#[test]
+fn every_place_a_file_is_used_is_found() {
+    use onyx_core::uses::uses;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            (".onyx/assets/my map.png", "x"),
+            (".onyx/assets/sub/plan.pdf", "x"),
+            (".onyx/assets/alone.csv", "x"),
+            ("A.md", "# A\n\n![map](.onyx/assets/my%20map.png)\n\nwords [the map](.onyx/assets/my%20map.png) here\n"),
+            ("trip/B.md", "![[my map.png|300]]\n\n<img src=\"../.onyx/assets/my%20map.png\" width=\"200\">\n# under it\n\n[p](../.onyx/assets/sub/plan.pdf#page=2)\n"),
+            ("C.md", "`![map](.onyx/assets/my%20map.png)`\n\n```\n![[my map.png]]\n```\n[a web one](https://x.org/my%20map.png)\n"),
+            ("D.md", "by name ![[plan.pdf]]\n"),
+        ],
+    );
+    let none = std::collections::HashMap::new();
+    let map = uses(root, &root.join(".onyx/assets/my map.png"), &none);
+    let at: Vec<(String, usize)> = map.places.iter().map(|u| (u.note.file_name().unwrap().to_string_lossy().to_string(), u.line)).collect();
+    assert_eq!(at, [("B.md".into(), 1), ("B.md".into(), 3), ("A.md".into(), 3), ("A.md".into(), 5)]);
+    // The place is the link whole.
+    let b = std::fs::read_to_string(root.join("trip/B.md")).unwrap();
+    assert_eq!(&b[map.places[0].at.clone()], "![[my map.png|300]]");
+    assert!(b[map.places[1].at.clone()].starts_with("<img "));
+    // In a folder of the assets, by its path and by its name.
+    assert_eq!(uses(root, &root.join(".onyx/assets/sub/plan.pdf"), &none).places.len(), 2);
+    assert!(uses(root, &root.join(".onyx/assets/alone.csv"), &none).places.is_empty());
+    // A note open with changes is read as its window has it.
+    let held = [(root.join("D.md"), "now [c](.onyx/assets/alone.csv)".to_string())].into_iter().collect();
+    assert_eq!(uses(root, &root.join(".onyx/assets/alone.csv"), &held).places.len(), 1);
+}
+
+#[test]
+fn what_is_loose_in_a_vault_is_told_from_what_is_not() {
+    use onyx_core::intake::loose;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            ("Note.md", ""),
+            ("old.markdown", ""),
+            (".onyx/assets/a.png", ""),
+            (".obsidian/app.json", ""),
+            (".DS_Store", ""),
+            ("photo.png", ""),
+            ("trip/list.txt", ""),
+            ("trip/paper.qmd", ""),
+            ("README", ""),
+            ("big.zip.crdownload", ""),
+            ("~$Letter.docx", ""),
+            ("Talk.key/data", ""),
+            ("project/.git/HEAD", ""),
+            ("project/main.rs", ""),
+            ("site/node_modules/x/index.js", ""),
+        ],
+    );
+    assert_eq!(rels(root, loose(root)), ["README", "photo.png", "trip/list.txt", "trip/paper.qmd"]);
+}
+
+#[test]
+fn loose_files_go_to_their_place_and_the_links_follow() {
+    use onyx_core::intake::{loose, tidy_closed};
+    use onyx_core::vault::find_file;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            (".onyx/assets/photo.png", "the old one"),
+            ("photo.png", "the new one"),
+            ("trip/maps/a map.png", "map"),
+            ("trip/list.txt", "one\ntwo"),
+            ("trip/Plan.md", "![m](maps/a%20map.png) ![[photo.png]] [l](list.txt)"),
+            ("Top.md", "![new](photo.png)\n![old](.onyx/assets/photo.png)\n<img src=\"trip/maps/a%20map.png\">"),
+        ],
+    );
+    let wide: Vec<u8> = [0xFF, 0xFE].into_iter().chain("宽".encode_utf16().flat_map(u16::to_le_bytes)).collect();
+    std::fs::write(root.join("wide.txt"), wide).unwrap();
+    std::fs::write(root.join("odd.txt"), [0xC4, 0xE3, 0x00, 0xFF]).unwrap();
+    let done = tidy_closed(root, &loose(root));
+    assert!(done.failed.is_empty(), "{:?}", done.failed);
+    assert_eq!(rels(root, done.notes().cloned()), ["trip/list.md", "wide.md"]);
+    assert_eq!(rels(root, done.files().cloned()), [".onyx/assets/odd.txt", ".onyx/assets/photo 1.png", ".onyx/assets/trip/maps/a map.png"]);
+    assert!(loose(root).is_empty(), "nothing is left loose, so nothing is moved twice");
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    assert_eq!(read("wide.md"), "宽");
+    assert_eq!(read("trip/list.md"), "one\ntwo");
+    assert_eq!(read(".onyx/assets/photo.png"), "the old one", "a file there already is never written over");
+    assert_eq!(read(".onyx/assets/photo 1.png"), "the new one");
+    assert_eq!(read("Top.md"), "![new](.onyx/assets/photo%201.png)\n![old](.onyx/assets/photo.png)\n<img src=\".onyx/assets/trip/maps/a%20map.png\">");
+    assert_eq!(read("trip/Plan.md"), "![m](../.onyx/assets/trip/maps/a%20map.png) ![[photo 1.png]] [l](list.md)");
+    // A bare name still finds a file that went under a folder.
+    assert_eq!(find_file(Some(root), &root.join("Top.md"), "a map.png"), Some(root.join(".onyx/assets/trip/maps/a map.png")));
+}
+
+#[test]
+fn files_brought_in_are_copied_to_their_places() {
+    use onyx_core::intake::bring_in;
+    let (outside, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let (from, root) = (outside.path(), dir.path());
+    put(root, &[("Welcome.md", "mine"), ("trip/x.md", "")]);
+    put(
+        from,
+        &[
+            ("Welcome.md", "theirs"),
+            ("todo.txt", "a\nb"),
+            ("report.pdf", "pdf"),
+            ("paper.qmd", "---\n"),
+            ("export/Day.md", "![p](img/p%201.png) and [other](sub/Other.md)"),
+            ("export/sub/Other.md", "![p](../img/p%201.png)"),
+            ("export/img/p 1.png", "png"),
+            ("export/.git/HEAD", "x"),
+            ("pictures/one.png", "1"),
+        ],
+    );
+    let old = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_600_000_000);
+    std::fs::File::options().write(true).open(from.join("todo.txt")).unwrap().set_modified(old).unwrap();
+    let items: Vec<_> = ["Welcome.md", "todo.txt", "report.pdf", "paper.qmd", "export", "pictures"].iter().map(|n| from.join(n)).collect();
+    let done = bring_in(root, &items, &root.join("trip")).unwrap();
+    assert!(done.failed.is_empty(), "{:?}", done.failed);
+    assert_eq!(rels(root, done.notes().cloned()), ["trip/Welcome.md", "trip/export/Day.md", "trip/export/sub/Other.md", "trip/todo.md"]);
+    assert_eq!(rels(root, done.files().cloned()), [".onyx/assets/export/img/p 1.png", ".onyx/assets/paper.qmd", ".onyx/assets/pictures/one.png", ".onyx/assets/report.pdf"]);
+    assert!(!root.join("trip/pictures").exists(), "a folder with no notes in it makes none among the notes");
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    assert_eq!(read("trip/export/Day.md"), "![p](../../.onyx/assets/export/img/p%201.png) and [other](sub/Other.md)");
+    assert_eq!(read("trip/export/sub/Other.md"), "![p](../../../.onyx/assets/export/img/p%201.png)");
+    assert_eq!(std::fs::metadata(root.join("trip/todo.md")).unwrap().modified().unwrap(), old, "the day it was written is kept");
+    assert_eq!(std::fs::read_to_string(from.join("export/Day.md")).unwrap(), "![p](img/p%201.png) and [other](sub/Other.md)", "what is outside is left as it was");
+    // Again: the second is beside the first, and nothing is written over.
+    bring_in(root, &[from.join("Welcome.md")], root).unwrap();
+    assert_eq!((read("Welcome.md"), read("Welcome 1.md")), ("mine".into(), "theirs".into()));
+    // The vault itself, or what is in it, is not brought into it.
+    assert_eq!(bring_in(root, &[root.join("trip"), root.to_path_buf()], root).unwrap().moves, []);
+}
+
+// -- from Obsidian ---------------------------------------------------------------
+
+/// Every file of a folder with its words and the day it was written, to
+/// tell that nothing in it changed.
+fn as_it_stands(root: &std::path::Path) -> Vec<(std::path::PathBuf, Vec<u8>, std::time::SystemTime)> {
+    let mut all: Vec<_> = onyx_core::vault::every_file(root).into_iter().map(|p| (p.clone(), std::fs::read(&p).unwrap(), std::fs::metadata(&p).unwrap().modified().unwrap())).collect();
+    all.sort();
+    all
+}
+
+#[test]
+fn an_obsidian_container_becomes_an_onyx_one() {
+    use onyx_core::{intake, obsidian, uses, vault};
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let from = from.path();
+    put(
+        from,
+        &[
+            ("CLAUDE.md", "beside the vaults, in none of them"),
+            ("Photos/not a vault.png", "x"),
+            // Attachments in a folder beside each note.
+            ("Daily/.obsidian/app.json", r#"{"attachmentFolderPath":"./附件"}"#),
+            ("Daily/.obsidian/workspace.json", "{}"),
+            ("Daily/.trash/old.md", "gone"),
+            ("Daily/.DS_Store", "x"),
+            ("Daily/附件/cover.png", "top cover"),
+            ("Daily/Trip/附件/cover.png", "trip cover"),
+            ("Daily/Trip/附件/plan (1).pdf", "pdf"),
+            ("Daily/Trip/Plan.md", "![[cover.png|300]]\n![[plan (1).pdf#page=2]]\n[p](附件/plan%20(1).pdf)\n[p](<附件/plan (1).pdf>)\n![[附件/cover.png]]\n[[Home#Top|home]] [[gone.docx]] [web](https://x.org/cover.png) [me](mailto:a@b.c)\n\n`![[cover.png]]`\n"),
+            ("Daily/Home.md", "---\ntitle: x\n---\n![[cover.png]]\n[[plan]] [[Trip/Plan]]\n[[trip/plan.md|it]]\n[rel](Trip/Plan.md) [bare](Plan)\n\n| a | b |\n|---|---|\n| ![[plan (1).pdf\\|100]] | ![[Trip/附件/cover.png\\|100]] |\n\n[see][ref]\n\n[ref]: Trip/附件/cover.png \"t\"\n"),
+            ("Daily/Other/Plan.md", "its twin: [[Trip/Plan]] [[Plan]]\n"),
+            ("Daily/Lists/todo.txt", "milk"),
+            ("Daily/Lists/todo.md", "[[todo.txt]]"),
+            ("Daily/Scans/a.jpeg", "in a folder of files alone"),
+            ("Daily/Board.canvas", "{}"),
+            // In one folder at the top, with links as paths.
+            ("Work/.obsidian/app.json", r#"{"attachmentFolderPath":"Files/Attached","useMarkdownLinks":true,"newLinkFormat":"absolute"}"#),
+            ("Work/Files/Attached/My Map.PNG", "map"),
+            ("Work/Files/Attached/sub/data.csv", "1,2"),
+            ("Work/Files/Note here.md", "![m](Files/Attached/My%20Map.PNG) [d](Attached/sub/data.csv)"),
+            ("Work/Deep/er/Note.md", "![m](Files/Attached/my%20map.png)\n<img src=\"../../Files/Attached/My%20Map.PNG\" width=\"200\">\n[n](Files/Note%20here.md) ![[My Map.PNG]]"),
+            ("Work/code/.git/HEAD", "ref"),
+            ("Work/code/main.rs", "fn main() {}"),
+            ("Work/code/shot.png", "its own"),
+            ("Work/README.md", "[run](code/main.rs) ![[shot.png]]"),
+            // Settings that say nothing: the vault's top.
+            ("Plain/.obsidian/app.json", "{}"),
+            ("Plain/photo.png", "p"),
+            ("Plain/Note.md", "![[photo.png]]"),
+        ],
+    );
+    for empty in ["Daily/Ideas", "Daily/Ideas/附件", "Daily/Other/附件"] {
+        std::fs::create_dir_all(from.join(empty)).unwrap();
+    }
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_500_000_000);
+    std::fs::File::options().write(true).open(from.join("Daily/Home.md")).unwrap().set_modified(long_ago).unwrap();
+    let before = as_it_stands(from);
+
+    let found = obsidian::look(from).unwrap();
+    assert_eq!(rels(from, found.vaults().map(|p| p.to_path_buf())), ["Daily", "Plain", "Work"]);
+    assert_eq!((found.notes, found.files), (9, 9));
+    let progress = obsidian::Progress::default();
+    let container = to.path().join("onyx");
+    let report = obsidian::convert(&found, &container, &progress).unwrap();
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    assert_eq!((report.notes, report.files, report.vaults.len()), (9, 9, 3));
+    assert!(progress.part() > 0.999, "{}", progress.part());
+    assert!(as_it_stands(from) == before, "the container it comes from is as it was");
+    assert_eq!(std::fs::read_dir(&container).unwrap().count(), 3, "the vaults and nothing else");
+
+    let daily = container.join("Daily");
+    assert_eq!(
+        rels(&daily, vault::every_file(&daily)),
+        [".onyx/assets/Board.canvas", ".onyx/assets/Scans/a.jpeg", ".onyx/assets/Trip/cover.png", ".onyx/assets/Trip/plan (1).pdf", ".onyx/assets/cover.png", "Home.md", "Lists/todo 1.md", "Lists/todo.md", "Other/Plan.md", "Trip/Plan.md"]
+    );
+    // A folder of attachments alone is none of the sidebar's; one the
+    // person left empty is.
+    assert!(daily.join("Ideas").is_dir() && !daily.join("Scans").exists() && !daily.join("Ideas/附件").exists() && !daily.join("附件").exists());
+    let read = |root: &std::path::Path, p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    // The one beside the note, which the name alone would not find now; and
+    // a path that is one from the vault's top, which Obsidian takes first.
+    assert_eq!(read(&daily, "Trip/Plan.md"), "![[.onyx/assets/Trip/cover.png|300]]\n![[plan (1).pdf#page=2]]\n[p](../.onyx/assets/Trip/plan%20%281%29.pdf)\n[p](<../.onyx/assets/Trip/plan (1).pdf>)\n![[cover.png]]\n[[Home#Top|home]] gone.docx [web](https://x.org/cover.png) [me](mailto:a@b.c)\n\n`![[cover.png]]`\n");
+    assert_eq!(
+        read(&daily, "Home.md"),
+        "---\ntitle: x\n---\n![[cover.png]]\n[[Trip/Plan|plan]] [[Trip/Plan]]\n[[Trip/Plan.md|it]]\n[rel](Trip/Plan.md) [bare](Trip/Plan.md)\n\n| a | b |\n|---|---|\n| ![[plan (1).pdf\\|100]] | ![[.onyx/assets/Trip/cover.png\\|100]] |\n\n[see][ref]\n\n[ref]: .onyx/assets/Trip/cover.png \"t\"\n"
+    );
+    assert_eq!(read(&daily, "Lists/todo.md"), "[[todo 1]]");
+    assert_eq!(std::fs::metadata(daily.join("Home.md")).unwrap().modified().unwrap(), long_ago);
+    let none = std::collections::HashMap::new();
+    assert_eq!(uses::uses(&daily, &daily.join(".onyx/assets/Trip/cover.png"), &none).places.len(), 3);
+    assert_eq!(uses::uses(&daily, &daily.join(".onyx/assets/cover.png"), &none).places.len(), 2);
+
+    let work = container.join("Work");
+    assert_eq!(read(&work, "Files/Note here.md"), "![m](../.onyx/assets/My%20Map.PNG) [d](../.onyx/assets/sub/data.csv)");
+    assert_eq!(read(&work, "Deep/er/Note.md"), "![m](../../.onyx/assets/My%20Map.PNG)\n<img src=\"../../.onyx/assets/My%20Map.PNG\" width=\"200\">\n[n](Files/Note%20here.md) ![[My Map.PNG]]");
+    // A project with a history of its own comes whole, and stays so.
+    assert_eq!(read(&work, "code/.git/HEAD"), "ref");
+    assert_eq!(read(&work, "README.md"), "[run](code/main.rs) ![[shot.png]]");
+
+    for v in &report.vaults {
+        assert!(intake::loose(v).is_empty(), "nothing is left for Onyx to put in its place");
+        assert!(!v.join(".obsidian").exists());
+    }
+
+    // Again: beside the vaults there, under names of their own.
+    let again = obsidian::convert(&found, &container, &Default::default()).unwrap();
+    assert_eq!(rels(&container, again.vaults), ["Daily 1", "Plain 1", "Work 1"]);
+}
+
+#[test]
+fn links_that_led_nowhere_are_mended() {
+    use onyx_core::obsidian::{convert, look, How};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            ("from/A/.obsidian/app.json", "{}"),
+            ("from/A/new/map.png", "map"),
+            ("from/A/one/twin.png", "1"),
+            ("from/A/two/twin.png", "2"),
+            ("from/A/.trash/old/deleted.pdf", "pdf"),
+            ("from/B/.obsidian/app.json", "{}"),
+            ("from/B/files/shared.csv", "1,2"),
+            ("from/B/both.jpg", "b"),
+            ("from/C/.obsidian/app.json", "{}"),
+            ("from/C/both.jpg", "c"),
+            ("from/B/same.mp3", "la"),
+            ("from/C/same.mp3", "la"),
+            ("beside.docx", "doc"),
+            (
+                "from/A/Note.md",
+                "![[old/map.png|200]]\n![d](gone/deleted.pdf) and ![[deleted.pdf]]\n[s](shared.csv)\n[b](../../beside.docx)\n\n![[2. my_plan.docx]]\n[[plan.docx|the *plan*]] and [the plan](plan.docx \"t\") and ![](plan.docx) and ![a map|300](no.png)\n[![in](inner.png) words](plan.docx)\n| a |\n|---|\n| [[plan.docx\\|it]] |\n\n<img src=\"no.png\" width=\"10\"> <a href=\"no.pdf\">kept</a>\n![[both.jpg]] ![[same.mp3]] ![[old/twin.png]]\n",
+            ),
+            // None of these is a file that is missing.
+            ("from/A/Left.md", "[[Not made yet]] [[sub/Not made]] ![[Not made]] [[Node.js]] [[a.b]] ![[{{title}}.png]] [x](https://a.org/no.png) [[#Here]] `![[no.png]]`\n\n[r]: no.png\n"),
+        ],
+    );
+    let before = as_it_stands(&root.join("from"));
+    let to = root.join("to");
+    let report = convert(&look(&root.join("from")).unwrap(), &to, &Default::default()).unwrap();
+    assert!(as_it_stands(&root.join("from")) == before);
+    assert!(report.failed.is_empty(), "{:?}", report.failed);
+    let read = |p: &str| std::fs::read_to_string(to.join(p)).unwrap();
+    assert_eq!(
+        read("A/Note.md"),
+        "![[map.png|200]]\n![d](.onyx/assets/deleted.pdf) and ![[deleted.pdf]]\n[s](.onyx/assets/shared.csv)\n[b](.onyx/assets/beside.docx)\n\n2\\. my\\_plan.docx\nthe *plan* and the plan and plan.docx and a map\nin words\n| a |\n|---|\n| it |\n\nno.png <a href=\"no.pdf\">kept</a>\nboth.jpg ![[same.mp3]] ![[.onyx/assets/one/twin.png]]\n"
+    );
+    assert_eq!(read("A/Left.md"), std::fs::read_to_string(root.join("from/A/Left.md")).unwrap());
+    assert_eq!((read("A/.onyx/assets/deleted.pdf"), read("A/.onyx/assets/shared.csv"), read("A/.onyx/assets/beside.docx")), ("pdf".into(), "1,2".into(), "doc".into()));
+    let told: Vec<(usize, &str, &How)> = report.mended.iter().map(|m| (m.line, m.name.as_str(), &m.how)).collect();
+    let b = How::Vault("B".into());
+    assert_eq!(
+        told,
+        [
+            (1, "map.png", &How::Moved),
+            (2, "deleted.pdf", &How::Trash),
+            (2, "deleted.pdf", &How::Trash),
+            (3, "shared.csv", &b),
+            (4, "beside.docx", &How::Moved),
+            (6, "2. my_plan.docx", &How::Gone),
+            (7, "plan.docx", &How::Gone),
+            (7, "plan.docx", &How::Gone),
+            (7, "plan.docx", &How::Gone),
+            (7, "no.png", &How::Gone),
+            (8, "plan.docx", &How::Gone),
+            (8, "inner.png", &How::Gone),
+            (11, "plan.docx", &How::Gone),
+            (13, "no.png", &How::Gone),
+            (14, "both.jpg", &How::Gone),
+            (14, "same.mp3", &b),
+            (14, "twin.png", &How::Moved),
+        ]
+    );
+    assert!(report.mended.iter().all(|m| m.note == to.join("A/Note.md")));
+}
+
+#[test]
+fn what_is_and_is_not_an_obsidian_container() {
+    use onyx_core::obsidian::{look, vaults_of};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            ("plain/Note.md", ""),
+            ("one/.obsidian/app.json", "{}"),
+            ("one/Note.md", ""),
+            // Settings by a name the person gave.
+            ("named/.phone/app.json", "{}"),
+            ("named/.phone/appearance.json", "{}"),
+            ("named/Note.md", ""),
+            ("dotted/.vscode/settings.json", "{}"),
+            // A container once opened as a vault, with nothing of its own.
+            ("both/.obsidian/app.json", "{}"),
+            ("both/A/.obsidian/app.json", "{}"),
+            ("both/B/.obsidian/app.json", "{}"),
+            // And one with notes outside the vaults in it.
+            ("mixed/.obsidian/app.json", "{}"),
+            ("mixed/Inbox.md", ""),
+            ("mixed/A/.obsidian/app.json", "{}"),
+        ],
+    );
+    assert!(look(&root.join("plain")).is_none() && look(&root.join("dotted")).is_none() && look(&root.join("gone")).is_none());
+    assert_eq!(rels(root, vaults_of(&root.join("one"))), ["one"], "a vault picked by itself");
+    assert_eq!(rels(root, vaults_of(&root.join("named"))), ["named"]);
+    assert_eq!(rels(root, vaults_of(&root.join("both"))), ["both/A", "both/B"]);
+    assert_eq!(rels(root, vaults_of(&root.join("mixed"))), ["mixed"]);
+}
+
+#[test]
+fn where_a_converted_container_goes() {
+    use onyx_core::obsidian::{place, Place};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            ("from/A/.obsidian/app.json", ""),
+            ("other/B/.obsidian/app.json", ""),
+            ("other/B/deep/x.md", ""),
+            ("empty/.DS_Store", ""),
+            ("docs/taxes/2024.pdf", ""),
+            ("again/taxes/2024.pdf", ""),
+            ("again/Onyx/Notes/.onyx/assets/a.png", ""),
+            ("taken/onyx/src/main.rs", ""),
+            ("mine/Notes/Hello.md", ""),
+        ],
+    );
+    let at = |p: &str| root.join(p);
+    let go = |p: &str, current: Option<&str>| place(&at(p), &at("from"), current.map(&at).as_deref());
+    assert_eq!(go("empty", None), Place::In(at("empty"), 0));
+    assert_eq!(go("new", None), Place::In(at("new"), 0));
+    assert_eq!(go("docs", None), Place::In(at("docs/onyx"), 0));
+    assert_eq!(go("again", None), Place::In(at("again/Onyx"), 1), "one made there before takes them in");
+    assert_eq!(go("again/Onyx", None), Place::In(at("again/Onyx"), 1));
+    assert_eq!(go("taken", None), Place::In(at("taken/onyx 1"), 0), "a folder of that name with other things in it");
+    assert_eq!(go("again/Onyx/Notes", None), Place::In(at("again/Onyx"), 1), "a vault is the container it is in");
+    assert_eq!(go("mine", None), Place::In(at("mine/onyx"), 0));
+    assert_eq!(go("mine", Some("mine")), Place::In(at("mine"), 1), "Onyx's own container");
+    assert_eq!(go("from", None), Place::Obsidians);
+    assert_eq!(go("from/A", None), Place::Obsidians);
+    assert_eq!(go("other/B/deep", None), Place::Obsidians, "nor in any vault of Obsidian's");
+}
+
+#[test]
+fn a_folder_of_obsidians_is_found_in_the_one_chosen() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, &[("cloud/Obsidian/A/.obsidian/app.json", "{}"), ("cloud/Obsidian/A/Note.md", ""), ("cloud/Photos/a.png", ""), ("none/Obsidian/x.md", "")]);
+    assert_eq!(onyx_core::obsidian::look(&root.join("cloud")).unwrap().folder, root.join("cloud/Obsidian"));
+    assert!(onyx_core::obsidian::look(&root.join("none")).is_none());
+}
+
+#[test]
+fn a_conversion_stopped_leaves_nothing() {
+    use onyx_core::obsidian::{convert, look, Halt, Progress, STAGE};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, &[("from/A/.obsidian/app.json", "{}"), ("from/A/Note.md", "x"), ("there/keep.txt", "mine"), (&format!("there/{STAGE}/0/half.md"), "left by a crash")]);
+    let found = look(&root.join("from")).unwrap();
+    let stopped = Progress::default();
+    stopped.stop();
+    assert_eq!(convert(&found, &root.join("docs/onyx"), &stopped).unwrap_err(), Halt::Stopped);
+    assert!(!root.join("docs/onyx").exists());
+    assert_eq!(convert(&found, &root.join("there"), &stopped).unwrap_err(), Halt::Stopped);
+    assert_eq!(rels(root, onyx_core::vault::every_file(&root.join("there"))), ["there/keep.txt"]);
+    // A locked file is copied, and its copy is not locked.
+    #[cfg(target_os = "macos")]
+    {
+        let lock = |on: &str| assert!(std::process::Command::new("chflags").args([on]).arg(root.join("from/A/Note.md")).status().unwrap().success());
+        lock("uchg");
+        let done = convert(&found, &root.join("there"), &Progress::default()).unwrap();
+        lock("nouchg");
+        assert!(done.failed.is_empty(), "{:?}", done.failed);
+        std::fs::write(done.vaults[0].join("Note.md"), "y").unwrap();
+    }
+}

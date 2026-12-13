@@ -426,6 +426,11 @@ pub struct Editor {
     /// whose first frames lay the note out still narrow, and a tall
     /// picture under the caret moved the note at each closing.
     scroll_if_hidden: bool,
+    /// A file held over the note: where the pointer is in the window, while
+    /// it is, for the line that shows where it would land.
+    held_at: Option<Point<Pixels>>,
+    /// The scroll asked for is to a place gone to (`show_place`).
+    scroll_to_read: bool,
     /// The column ↑ and ↓ keep to, in pixels from the words' left.
     preferred_x: Option<f32>,
     /// Where the element was last painted, for an input method's windows.
@@ -649,6 +654,8 @@ impl Editor {
             pressed_link: None,
             want_scroll: false,
             scroll_if_hidden: false,
+            held_at: None,
+            scroll_to_read: false,
             preferred_x: None,
             origin: Point::default(),
             foot: None,
@@ -1653,6 +1660,36 @@ impl Editor {
         self.attach(files, None, cx)
     }
 
+    /// A file of the vault's put at the caret, or at the note's end where
+    /// no caret was ever placed, and the view brought to it.
+    pub(crate) fn attach_at_caret(&mut self, file: PathBuf, cx: &mut Context<Self>) {
+        if self.sel == Sel::default() {
+            self.sel = Sel::caret(self.doc.end());
+        }
+        self.attach_files(vec![file], cx).detach();
+    }
+
+    /// A place in the text brought into view and selected, a picture or a
+    /// frame there as the one piece it is: where a file is used
+    /// (`shell/intake.rs`).
+    pub(crate) fn show_place(&mut self, at: std::ops::Range<usize>, window: &mut Window, cx: &mut Context<Self>) {
+        let most = self.doc.text().len();
+        let (a, b) = (self.doc.pos_of(at.start.min(most)), self.doc.pos_of(at.end.min(most)));
+        self.sel = Sel::caret(a);
+        self.hold_objects();
+        if self.sel.is_caret() {
+            self.sel = Sel { anchor: a, head: b };
+        }
+        self.preferred_x = None;
+        self.want_scroll = true;
+        self.scroll_to_read = true;
+        // On an iPhone and an iPad the keyboard would come out with it.
+        if !cfg!(target_os = "ios") {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
+    }
+
     /// Files dropped on the page: the caret goes where they fell, and they
     /// come in there as assets.
     fn dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
@@ -1664,10 +1701,50 @@ impl Editor {
         self.drop_files(vec![asset.0.clone()], window, cx);
     }
 
+    /// A file held over the note, or gone from over it.
+    fn file_held(&mut self, over: bool, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let at = (over && !self.locked()).then_some(at);
+        if self.held_at != at {
+            self.held_at = at;
+            cx.notify();
+        }
+    }
+
+    /// Where what is held would go, down the note: the line between two
+    /// blocks it comes in at (`attach`), the middle of an empty one it
+    /// takes. None over a table, whose cell takes it as words.
+    fn lands_at(&self) -> Option<f32> {
+        let at = self.held_at? - self.origin;
+        let cache = self.cache.borrow();
+        let p = self.pos_at(f32::from(at.x), f32::from(at.y), &cache)?;
+        if self.analysis.table_at(p.line).is_some() {
+            return None;
+        }
+        let (from, to) = self.block_place_of(Sel::caret(p));
+        let (top, tall) = (*cache.tops.get(to.line)?, cache.entries.get(to.line)?.height);
+        Some(if from != to || tall > 0. && self.doc.line(to.line).trim().is_empty() { top + tall / 2. } else { top + tall })
+    }
+
+    /// Held near the view's top or foot, the note goes by under it, faster
+    /// the nearer the edge.
+    fn scroll_held(&mut self) {
+        const NEAR: f32 = 56.;
+        let Some(at) = self.held_at else { return };
+        let view = self.scroll.bounds();
+        let (over, under) = (f32::from(at.y - view.top()), f32::from(view.bottom() - at.y) - self.covered);
+        let pull = if over < NEAR { (NEAR - over).min(NEAR) } else if under < NEAR { -(NEAR - under).min(NEAR) } else { return };
+        let (now, most) = (self.scroll.offset(), self.scroll.max_offset().y);
+        let y = (now.y + px(pull * 0.22)).clamp(-most.max(px(0.)), px(0.));
+        if y != now.y {
+            self.scroll.set_offset(point(now.x, y));
+        }
+    }
+
     fn drop_files(&mut self, files: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
         if self.locked() {
             return;
         }
+        self.held_at = None;
         let at = window.mouse_position() - self.origin;
         if let Some(p) = self.pos_at(f32::from(at.x), f32::from(at.y), &self.cache.borrow()) {
             self.sel = Sel::caret(p);
@@ -2463,7 +2540,11 @@ impl Editor {
         let margin = SCROLL_MARGIN.min(((vb - self.covered - vt - h) / 2.).max(0.));
         let offset = self.scroll.offset();
         let mut dy = 0.;
-        if caret_top < vt + margin {
+        if std::mem::take(&mut self.scroll_to_read) {
+            // A place gone to stands a third down the page, with what is
+            // before it and after it in sight.
+            dy = vt + ((vb - self.covered - vt - h) / 3.).max(margin) - caret_top;
+        } else if caret_top < vt + margin {
             dy = vt + margin - caret_top;
         } else if caret_bottom > vb - margin - self.covered {
             dy = (vb - margin - self.covered) - caret_bottom;
@@ -2610,8 +2691,16 @@ impl EntityInputHandler for Editor {
 
 impl Render for Editor {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.held_at.is_some() && !cx.has_active_drag() {
+            self.held_at = None;
+        }
+        self.scroll_held();
+        let lands = self.lands_at();
+        let held = self.held_at.is_some();
+        let ink = cx.theme().primary;
         div()
             .id("editor")
+            .relative()
             .key_context(EDITOR_CONTEXT)
             .track_focus(&self.focus)
             .w_full()
@@ -2675,11 +2764,17 @@ impl Render for Editor {
             .on_action(cx.listener(Self::copy))
             .on_action(cx.listener(Self::cut))
             .on_action(cx.listener(Self::paste))
+            .on_drag_move::<AssetDrag>(cx.listener(|this, e: &DragMoveEvent<AssetDrag>, _, cx| this.file_held(e.bounds.contains(&e.event.position), e.event.position, cx)))
+            .on_drag_move::<ExternalPaths>(cx.listener(|this, e: &DragMoveEvent<ExternalPaths>, _, cx| this.file_held(e.bounds.contains(&e.event.position), e.event.position, cx)))
             .on_drop(cx.listener(Self::dropped))
             .on_drop(cx.listener(Self::dropped_asset))
             .on_action(cx.listener(Self::undo))
             .on_action(cx.listener(Self::redo))
             .child(EditorElement { editor: cx.entity().clone() })
+            // Where a file held over the note would land, a frame at a time
+            // while it is held, since the note may be going by under it.
+            .children(lands.map(|y| div().absolute().left_0().right_0().top(px(y - 1.)).h(px(2.)).rounded_full().bg(ink)))
+            .when(held, |d| d.child(crate::widgets::next_frame()))
             .into_any_element()
     }
 }
@@ -3697,8 +3792,13 @@ impl Editor {
                     })
                     .await;
                 let _ = this.update(cx, |e, cx| {
+                    // One that could not be read stays asked for, so it is
+                    // not read at every layout; one that was may be let go
+                    // and wanted again.
                     if let Some(image) = image {
-                        e.pictures.borrow_mut().drawn.insert(path, image);
+                        let mut store = e.pictures.borrow_mut();
+                        store.reading.remove(&path);
+                        store.drawn.insert(path, image);
                     }
                     cx.notify();
                 });
@@ -3732,13 +3832,15 @@ impl Editor {
         }
     }
 
-    /// Lets the pictures go, as a note is closed.
+    /// Lets the pictures go, as a note is closed or put by with its vault.
+    /// Laid out again, it asks for them again.
     pub fn let_pictures_go(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let mut store = self.pictures.borrow_mut();
         for (_, image) in store.drawn.drain() {
             cx.drop_image(image, Some(window));
         }
         drop(store);
+        self.cache.borrow_mut().inputs = None;
         for (_, frame) in self.embeds.drain() {
             frame.update(cx, |m, cx| m.let_go(window, cx));
         }

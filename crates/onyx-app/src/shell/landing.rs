@@ -237,7 +237,11 @@ impl Shell {
                 swallow_click(window, cx);
                 this.new_container(window, cx)
             }));
-            (t("Choose a container to start."), t("A container is a folder that keeps all your vaults together."), h_flex().flex_wrap().justify_center().gap(px(8.)).child(choose).child(new))
+            let obsidian = size(choice_pill("first-obsidian", "icons/diamond.svg", t("From Obsidian…").to_string(), Press::Quiet, false, &theme)).on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.open_from_obsidian(cx)
+            }));
+            (t("Choose a container to start."), t("A container is a folder that keeps all your vaults together."), h_flex().flex_wrap().justify_center().gap(px(8.)).child(choose).child(new).child(obsidian))
         } else {
             let new = size(choice_pill("first-vault", "icons/plus.svg", t("New Vault…").to_string(), Press::Primary, false, &theme)).on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
@@ -309,6 +313,7 @@ impl Shell {
             Entry::Rule,
             Entry::choice("container", "icons/folder-open.svg", t("Choose Container…")),
             Entry::choice("new", "icons/folder-plus.svg", t("New Container…")),
+            Entry::choice("obsidian", "icons/diamond.svg", t("From Obsidian…")),
             Entry::Rule,
             Entry::choice("reveal", "icons/app-window.svg", t(crate::sys::REVEAL_LABEL)),
             Entry::choice("close", "icons/close.svg", t("Close Container")),
@@ -495,7 +500,7 @@ impl Shell {
 
     /// Another vault's own page from this one's: the vault is shown, its
     /// tabs as they were left, and its page in front of them.
-    fn home_to_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn home_to_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         if self.vault_root() == Some(root.as_path()) {
             self.home.go_top();
             cx.notify();

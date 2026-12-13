@@ -1331,6 +1331,267 @@
     "de": "Archive",
     "es": "Archivos comprimidos"
   },
+  "Show in Note": {
+    "zh-Hans": "在笔记中显示",
+    "zh-Hant": "在筆記中顯示",
+    "ja": "ノートで表示",
+    "ko": "노트에서 보기",
+    "fr": "Afficher dans la note",
+    "de": "In Notiz zeigen",
+    "es": "Mostrar en la nota"
+  },
+  "Not used in any note": {
+    "zh-Hans": "没有笔记使用",
+    "zh-Hant": "沒有筆記使用",
+    "ja": "どのノートにも未使用",
+    "ko": "사용하는 노트 없음",
+    "fr": "Dans aucune note",
+    "de": "In keiner Notiz verwendet",
+    "es": "No se usa en ninguna nota"
+  },
+  "Not found in the notes on this device": {
+    "zh-Hans": "此设备上的笔记中没有找到",
+    "zh-Hant": "此裝置上的筆記中沒有找到",
+    "ja": "このデバイス上のノートには見つかりません",
+    "ko": "이 기기의 노트에는 없음",
+    "fr": "Introuvable dans les notes de cet appareil",
+    "de": "In den Notizen auf diesem Gerät nicht gefunden",
+    "es": "No está en las notas de este dispositivo"
+  },
+  "Insert in Note": {
+    "zh-Hans": "插入到笔记",
+    "zh-Hant": "插入到筆記",
+    "ja": "ノートに挿入",
+    "ko": "노트에 삽입",
+    "fr": "Insérer dans la note",
+    "de": "In Notiz einfügen",
+    "es": "Insertar en la nota"
+  },
+  "Line {n}": {
+    "zh-Hans": "第 {n} 行",
+    "zh-Hant": "第 {n} 行",
+    "ja": "{n} 行目",
+    "ko": "{n}행",
+    "fr": "Ligne {n}",
+    "de": "Zeile {n}",
+    "es": "Línea {n}"
+  },
+  "{name} could not be moved: {why}": {
+    "zh-Hans": "无法移动“{name}”：{why}",
+    "zh-Hant": "無法移動「{name}」：{why}",
+    "ja": "“{name}”を移動できませんでした: {why}",
+    "ko": "“{name}”을(를) 옮길 수 없습니다: {why}",
+    "fr": "« {name} » n’a pas pu être déplacé : {why}",
+    "de": "„{name}“ konnte nicht bewegt werden: {why}",
+    "es": "No se pudo mover «{name}»: {why}"
+  },
+  "{name} could not be added: {why}": {
+    "zh-Hans": "无法添加“{name}”：{why}",
+    "zh-Hant": "無法加入「{name}」：{why}",
+    "ja": "“{name}”を追加できませんでした: {why}",
+    "ko": "“{name}”을(를) 추가할 수 없습니다: {why}",
+    "fr": "« {name} » n’a pas pu être ajouté : {why}",
+    "de": "„{name}“ konnte nicht hinzugefügt werden: {why}",
+    "es": "No se pudo añadir «{name}»: {why}"
+  },
+  "Nothing was added: {why}": {
+    "zh-Hans": "没有添加任何文件：{why}",
+    "zh-Hant": "沒有加入任何檔案：{why}",
+    "ja": "何も追加されませんでした: {why}",
+    "ko": "추가된 파일이 없습니다: {why}",
+    "fr": "Rien n’a été ajouté : {why}",
+    "de": "Es wurde nichts hinzugefügt: {why}",
+    "es": "No se añadió nada: {why}"
+  },
+  "{name} is moved to Assets.": {
+    "zh-Hans": "“{name}”已移到资源。",
+    "zh-Hant": "「{name}」已移到資源。",
+    "ja": "“{name}”をアセットに移動しました。",
+    "ko": "“{name}”을(를) 에셋으로 옮겼습니다.",
+    "fr": "« {name} » est passé dans les ressources.",
+    "de": "„{name}“ ist jetzt in den Assets.",
+    "es": "«{name}» se movió a los recursos."
+  },
+  "{n} file is moved to Assets.": {
+    "zh-Hans": "{n} 个文件已移到资源。",
+    "zh-Hant": "{n} 個檔案已移到資源。",
+    "ja": "{n}個のファイルをアセットに移動しました。",
+    "ko": "파일 {n}개를 에셋으로 옮겼습니다.",
+    "fr": "{n} fichier est passé dans les ressources.",
+    "de": "{n} Datei ist jetzt in den Assets.",
+    "es": "{n} archivo se movió a los recursos."
+  },
+  "{n} files are moved to Assets.": {
+    "zh-Hans": "{n} 个文件已移到资源。",
+    "zh-Hant": "{n} 個檔案已移到資源。",
+    "ja": "{n}個のファイルをアセットに移動しました。",
+    "ko": "파일 {n}개를 에셋으로 옮겼습니다.",
+    "fr": "{n} fichiers sont passés dans les ressources.",
+    "de": "{n} Dateien sind jetzt in den Assets.",
+    "es": "{n} archivos se movieron a los recursos."
+  },
+  "{name} is a note now.": {
+    "zh-Hans": "“{name}”已成为笔记。",
+    "zh-Hant": "「{name}」已成為筆記。",
+    "ja": "“{name}”はノートになりました。",
+    "ko": "“{name}”이(가) 노트가 되었습니다.",
+    "fr": "« {name} » est maintenant une note.",
+    "de": "„{name}“ ist jetzt eine Notiz.",
+    "es": "«{name}» ahora es una nota."
+  },
+  "{n} text file is a note now.": {
+    "zh-Hans": "{n} 个文本文件已成为笔记。",
+    "zh-Hant": "{n} 個文字檔已成為筆記。",
+    "ja": "{n}個のテキストファイルがノートになりました。",
+    "ko": "텍스트 파일 {n}개가 노트가 되었습니다.",
+    "fr": "{n} fichier texte est maintenant une note.",
+    "de": "{n} Textdatei ist jetzt eine Notiz.",
+    "es": "{n} archivo de texto ahora es una nota."
+  },
+  "{n} text files are notes now.": {
+    "zh-Hans": "{n} 个文本文件已成为笔记。",
+    "zh-Hant": "{n} 個文字檔已成為筆記。",
+    "ja": "{n}個のテキストファイルがノートになりました。",
+    "ko": "텍스트 파일 {n}개가 노트가 되었습니다.",
+    "fr": "{n} fichiers texte sont maintenant des notes.",
+    "de": "{n} Textdateien sind jetzt Notizen.",
+    "es": "{n} archivos de texto ahora son notas."
+  },
+  "{n} file in this vault is not in its assets.": {
+    "zh-Hans": "这个仓库里有 {n} 个文件不在资源中。",
+    "zh-Hant": "這個儲存庫裡有 {n} 個檔案不在資源中。",
+    "ja": "この保管庫にはアセットにないファイルが{n}個あります。",
+    "ko": "이 보관소에 에셋에 없는 파일이 {n}개 있습니다.",
+    "fr": "{n} fichier de ce coffre est hors des ressources.",
+    "de": "{n} Datei in diesem Tresor liegt nicht in den Assets.",
+    "es": "{n} archivo de esta bóveda está fuera de los recursos."
+  },
+  "{n} files in this vault are not in its assets.": {
+    "zh-Hans": "这个仓库里有 {n} 个文件不在资源中。",
+    "zh-Hant": "這個儲存庫裡有 {n} 個檔案不在資源中。",
+    "ja": "この保管庫にはアセットにないファイルが{n}個あります。",
+    "ko": "이 보관소에 에셋에 없는 파일이 {n}개 있습니다.",
+    "fr": "{n} fichiers de ce coffre sont hors des ressources.",
+    "de": "{n} Dateien in diesem Tresor liegen nicht in den Assets.",
+    "es": "{n} archivos de esta bóveda están fuera de los recursos."
+  },
+  "Move to Assets": {
+    "zh-Hans": "移到资源",
+    "zh-Hant": "移到資源",
+    "ja": "アセットに移動",
+    "ko": "에셋으로 옮기기",
+    "fr": "Déplacer dans les ressources",
+    "de": "In Assets bewegen",
+    "es": "Mover a los recursos"
+  },
+  "Leave Them": {
+    "zh-Hans": "保持原样",
+    "zh-Hant": "保持原樣",
+    "ja": "そのままにする",
+    "ko": "그대로 두기",
+    "fr": "Laisser",
+    "de": "Belassen",
+    "es": "Dejarlos"
+  },
+  "Move Files to Assets": {
+    "zh-Hans": "将文件移到资源",
+    "zh-Hant": "將檔案移到資源",
+    "ja": "ファイルをアセットに移動",
+    "ko": "파일을 에셋으로 옮기기",
+    "fr": "Déplacer les fichiers dans les ressources",
+    "de": "Dateien in Assets bewegen",
+    "es": "Mover los archivos a los recursos"
+  },
+  "Adding files…": {
+    "zh-Hans": "正在添加文件…",
+    "zh-Hant": "正在加入檔案…",
+    "ja": "ファイルを追加中…",
+    "ko": "파일 추가 중…",
+    "fr": "Ajout des fichiers…",
+    "de": "Dateien werden hinzugefügt …",
+    "es": "Añadiendo archivos…"
+  },
+  "{name} is added to Assets.": {
+    "zh-Hans": "“{name}”已添加到资源。",
+    "zh-Hant": "「{name}」已加入資源。",
+    "ja": "“{name}”をアセットに追加しました。",
+    "ko": "“{name}”을(를) 에셋에 추가했습니다.",
+    "fr": "« {name} » est ajouté aux ressources.",
+    "de": "„{name}“ wurde zu den Assets hinzugefügt.",
+    "es": "«{name}» se añadió a los recursos."
+  },
+  "{n} file is added to Assets.": {
+    "zh-Hans": "{n} 个文件已添加到资源。",
+    "zh-Hant": "{n} 個檔案已加入資源。",
+    "ja": "{n}個のファイルをアセットに追加しました。",
+    "ko": "파일 {n}개를 에셋에 추가했습니다.",
+    "fr": "{n} fichier est ajouté aux ressources.",
+    "de": "{n} Datei wurde zu den Assets hinzugefügt.",
+    "es": "{n} archivo se añadió a los recursos."
+  },
+  "{n} files are added to Assets.": {
+    "zh-Hans": "{n} 个文件已添加到资源。",
+    "zh-Hant": "{n} 個檔案已加入資源。",
+    "ja": "{n}個のファイルをアセットに追加しました。",
+    "ko": "파일 {n}개를 에셋에 추가했습니다.",
+    "fr": "{n} fichiers sont ajoutés aux ressources.",
+    "de": "{n} Dateien wurden zu den Assets hinzugefügt.",
+    "es": "{n} archivos se añadieron a los recursos."
+  },
+  "{n} note to {place}": {
+    "zh-Hans": "{n} 个笔记 → {place}",
+    "zh-Hant": "{n} 個筆記 → {place}",
+    "ja": "ノート{n}個 → {place}",
+    "ko": "노트 {n}개 → {place}",
+    "fr": "{n} note → {place}",
+    "de": "{n} Notiz → {place}",
+    "es": "{n} nota → {place}"
+  },
+  "{n} notes to {place}": {
+    "zh-Hans": "{n} 个笔记 → {place}",
+    "zh-Hant": "{n} 個筆記 → {place}",
+    "ja": "ノート{n}個 → {place}",
+    "ko": "노트 {n}개 → {place}",
+    "fr": "{n} notes → {place}",
+    "de": "{n} Notizen → {place}",
+    "es": "{n} notas → {place}"
+  },
+  "{n} folder to {place}": {
+    "zh-Hans": "{n} 个文件夹 → {place}",
+    "zh-Hant": "{n} 個檔案夾 → {place}",
+    "ja": "フォルダ{n}個 → {place}",
+    "ko": "폴더 {n}개 → {place}",
+    "fr": "{n} dossier → {place}",
+    "de": "{n} Ordner → {place}",
+    "es": "{n} carpeta → {place}"
+  },
+  "{n} folders to {place}": {
+    "zh-Hans": "{n} 个文件夹 → {place}",
+    "zh-Hant": "{n} 個檔案夾 → {place}",
+    "ja": "フォルダ{n}個 → {place}",
+    "ko": "폴더 {n}개 → {place}",
+    "fr": "{n} dossiers → {place}",
+    "de": "{n} Ordner → {place}",
+    "es": "{n} carpetas → {place}"
+  },
+  "{n} file to Assets": {
+    "zh-Hans": "{n} 个文件 → 资源",
+    "zh-Hant": "{n} 個檔案 → 資源",
+    "ja": "ファイル{n}個 → アセット",
+    "ko": "파일 {n}개 → 에셋",
+    "fr": "{n} fichier → Ressources",
+    "de": "{n} Datei → Assets",
+    "es": "{n} archivo → Recursos"
+  },
+  "{n} files to Assets": {
+    "zh-Hans": "{n} 个文件 → 资源",
+    "zh-Hant": "{n} 個檔案 → 資源",
+    "ja": "ファイル{n}個 → アセット",
+    "ko": "파일 {n}개 → 에셋",
+    "fr": "{n} fichiers → Ressources",
+    "de": "{n} Dateien → Assets",
+    "es": "{n} archivos → Recursos"
+  },
   "Pictures": {
     "zh-Hans": "图片",
     "zh-Hant": "圖片",
@@ -3058,5 +3319,581 @@
     "fr": "Hier",
     "de": "Gestern",
     "es": "Ayer"
+  },
+  "From Obsidian…": {
+    "zh-Hans": "从 Obsidian 转换…",
+    "zh-Hant": "從 Obsidian 轉換…",
+    "ja": "Obsidian から…",
+    "ko": "Obsidian에서…",
+    "fr": "Depuis Obsidian…",
+    "de": "Aus Obsidian…",
+    "es": "Desde Obsidian…"
+  },
+  "From Obsidian": {
+    "zh-Hans": "从 Obsidian 转换",
+    "zh-Hant": "從 Obsidian 轉換",
+    "ja": "Obsidian から",
+    "ko": "Obsidian에서",
+    "fr": "Depuis Obsidian",
+    "de": "Aus Obsidian",
+    "es": "Desde Obsidian"
+  },
+  "Choose a folder…": {
+    "zh-Hans": "选择文件夹…",
+    "zh-Hant": "選擇檔案夾…",
+    "ja": "フォルダを選択…",
+    "ko": "폴더 선택…",
+    "fr": "Choisir un dossier…",
+    "de": "Ordner auswählen…",
+    "es": "Elegir una carpeta…"
+  },
+  "Looking…": {
+    "zh-Hans": "正在查看…",
+    "zh-Hant": "正在查看…",
+    "ja": "確認中…",
+    "ko": "확인 중…",
+    "fr": "Lecture…",
+    "de": "Wird gelesen…",
+    "es": "Leyendo…"
+  },
+  "Not an Obsidian container": {
+    "zh-Hans": "不是 Obsidian 的容器",
+    "zh-Hant": "不是 Obsidian 的容器",
+    "ja": "Obsidian のコンテナではありません",
+    "ko": "Obsidian 컨테이너가 아닙니다",
+    "fr": "Pas un conteneur Obsidian",
+    "de": "Kein Obsidian-Container",
+    "es": "No es un contenedor de Obsidian"
+  },
+  "This folder is Obsidian’s": {
+    "zh-Hans": "这是 Obsidian 的文件夹",
+    "zh-Hant": "這是 Obsidian 的檔案夾",
+    "ja": "Obsidian のフォルダです",
+    "ko": "Obsidian의 폴더입니다",
+    "fr": "Ce dossier est celui d’Obsidian",
+    "de": "Dieser Ordner gehört Obsidian",
+    "es": "Esta carpeta es de Obsidian"
+  },
+  "Beside {n} vault there": {
+    "zh-Hans": "与那里的 {n} 个仓库并列",
+    "zh-Hant": "與那裡的 {n} 個儲存庫並列",
+    "ja": "既存の保管庫{n}個と並びます",
+    "ko": "기존 보관소 {n}개와 나란히",
+    "fr": "À côté de {n} coffre existant",
+    "de": "Neben {n} Tresor dort",
+    "es": "Junto a {n} bóveda existente"
+  },
+  "Beside {n} vaults there": {
+    "zh-Hans": "与那里的 {n} 个仓库并列",
+    "zh-Hant": "與那裡的 {n} 個儲存庫並列",
+    "ja": "既存の保管庫{n}個と並びます",
+    "ko": "기존 보관소 {n}개와 나란히",
+    "fr": "À côté de {n} coffres existants",
+    "de": "Neben {n} Tresoren dort",
+    "es": "Junto a {n} bóvedas existentes"
+  },
+  "Convert": {
+    "zh-Hans": "转换",
+    "zh-Hant": "轉換",
+    "ja": "変換",
+    "ko": "변환",
+    "fr": "Convertir",
+    "de": "Umwandeln",
+    "es": "Convertir"
+  },
+  "↩ to convert, Esc to cancel": {
+    "zh-Hans": "↩ 转换，Esc 取消",
+    "zh-Hant": "↩ 轉換，Esc 取消",
+    "ja": "↩ で変換、Esc でキャンセル",
+    "ko": "↩ 변환, Esc 취소",
+    "fr": "↩ pour convertir, Échap pour annuler",
+    "de": "↩ zum Umwandeln, Esc zum Abbrechen",
+    "es": "↩ para convertir, Esc para cancelar"
+  },
+  "Nothing was made: {why}": {
+    "zh-Hans": "没有转换：{why}",
+    "zh-Hant": "沒有轉換：{why}",
+    "ja": "変換できませんでした：{why}",
+    "ko": "변환하지 못했습니다: {why}",
+    "fr": "Rien n’a été créé : {why}",
+    "de": "Nichts wurde angelegt: {why}",
+    "es": "No se creó nada: {why}"
+  },
+  "Converted from Obsidian: {what}.": {
+    "zh-Hans": "已从 Obsidian 转换：{what}。",
+    "zh-Hant": "已從 Obsidian 轉換：{what}。",
+    "ja": "Obsidian から変換しました：{what}",
+    "ko": "Obsidian에서 변환했습니다: {what}",
+    "fr": "Converti depuis Obsidian : {what}.",
+    "de": "Aus Obsidian umgewandelt: {what}.",
+    "es": "Convertido desde Obsidian: {what}."
+  },
+  ", ": {
+    "zh-Hans": "、",
+    "zh-Hant": "、",
+    "ja": "、",
+    "ko": ", ",
+    "fr": ", ",
+    "de": ", ",
+    "es": ", "
+  },
+  "{n} vault": {
+    "zh-Hans": "{n} 个仓库",
+    "zh-Hant": "{n} 個儲存庫",
+    "ja": "保管庫{n}個",
+    "ko": "보관소 {n}개",
+    "fr": "{n} coffre",
+    "de": "{n} Tresor",
+    "es": "{n} bóveda"
+  },
+  "{n} vaults": {
+    "zh-Hans": "{n} 个仓库",
+    "zh-Hant": "{n} 個儲存庫",
+    "ja": "保管庫{n}個",
+    "ko": "보관소 {n}개",
+    "fr": "{n} coffres",
+    "de": "{n} Tresore",
+    "es": "{n} bóvedas"
+  },
+  "{n} note": {
+    "zh-Hans": "{n} 个笔记",
+    "zh-Hant": "{n} 個筆記",
+    "ja": "ノート{n}個",
+    "ko": "노트 {n}개",
+    "fr": "{n} note",
+    "de": "{n} Notiz",
+    "es": "{n} nota"
+  },
+  "{n} notes": {
+    "zh-Hans": "{n} 个笔记",
+    "zh-Hant": "{n} 個筆記",
+    "ja": "ノート{n}個",
+    "ko": "노트 {n}개",
+    "fr": "{n} notes",
+    "de": "{n} Notizen",
+    "es": "{n} notas"
+  },
+  "{n} file": {
+    "zh-Hans": "{n} 个文件",
+    "zh-Hant": "{n} 個檔案",
+    "ja": "ファイル{n}個",
+    "ko": "파일 {n}개",
+    "fr": "{n} fichier",
+    "de": "{n} Datei",
+    "es": "{n} archivo"
+  },
+  "{n} files": {
+    "zh-Hans": "{n} 个文件",
+    "zh-Hant": "{n} 個檔案",
+    "ja": "ファイル{n}個",
+    "ko": "파일 {n}개",
+    "fr": "{n} fichiers",
+    "de": "{n} Dateien",
+    "es": "{n} archivos"
+  },
+  "{n} file could not be copied.": {
+    "zh-Hans": "{n} 个文件无法拷贝。",
+    "zh-Hant": "{n} 個檔案無法拷貝。",
+    "ja": "ファイル{n}個をコピーできませんでした。",
+    "ko": "파일 {n}개를 복사하지 못했습니다.",
+    "fr": "{n} fichier n’a pas pu être copié.",
+    "de": "{n} Datei konnte nicht kopiert werden.",
+    "es": "No se pudo copiar {n} archivo."
+  },
+  "{n} files could not be copied.": {
+    "zh-Hans": "{n} 个文件无法拷贝。",
+    "zh-Hant": "{n} 個檔案無法拷貝。",
+    "ja": "ファイル{n}個をコピーできませんでした。",
+    "ko": "파일 {n}개를 복사하지 못했습니다.",
+    "fr": "{n} fichiers n’ont pas pu être copiés.",
+    "de": "{n} Dateien konnten nicht kopiert werden.",
+    "es": "No se pudieron copiar {n} archivos."
+  },
+  "It is in iCloud and not on this computer yet": {
+    "zh-Hans": "还在 iCloud 里，没有下载到这台电脑",
+    "zh-Hant": "還在 iCloud 裡，沒有下載到這台電腦",
+    "ja": "iCloud にあり、まだこのコンピュータにありません",
+    "ko": "iCloud에 있고 아직 이 컴퓨터에 없습니다",
+    "fr": "Il est dans iCloud et pas encore sur cet ordinateur",
+    "de": "Sie ist in iCloud und noch nicht auf diesem Computer",
+    "es": "Está en iCloud y todavía no en este ordenador"
+  },
+  "{n} link led to a missing file and is plain text now.": {
+    "zh-Hans": "{n} 个链接指向的文件已不存在，现改为普通文字。",
+    "zh-Hant": "{n} 個連結指向的檔案已不存在，現改為普通文字。",
+    "ja": "ファイルが見つからないリンク{n}個を通常のテキストにしました。",
+    "ko": "파일이 없는 링크 {n}개를 일반 텍스트로 바꿨습니다.",
+    "fr": "{n} lien menait à un fichier manquant et est devenu du texte.",
+    "de": "{n} Link führte zu einer fehlenden Datei und ist jetzt einfacher Text.",
+    "es": "{n} enlace llevaba a un archivo que falta y ahora es texto."
+  },
+  "{n} links led to missing files and are plain text now.": {
+    "zh-Hans": "{n} 个链接指向的文件已不存在，现改为普通文字。",
+    "zh-Hant": "{n} 個連結指向的檔案已不存在，現改為普通文字。",
+    "ja": "ファイルが見つからないリンク{n}個を通常のテキストにしました。",
+    "ko": "파일이 없는 링크 {n}개를 일반 텍스트로 바꿨습니다.",
+    "fr": "{n} liens menaient à des fichiers manquants et sont devenus du texte.",
+    "de": "{n} Links führten zu fehlenden Dateien und sind jetzt einfacher Text.",
+    "es": "{n} enlaces llevaban a archivos que faltan y ahora son texto."
+  },
+  "{n} broken link is repaired.": {
+    "zh-Hans": "已修复 {n} 个失效的链接。",
+    "zh-Hant": "已修復 {n} 個失效的連結。",
+    "ja": "切れていたリンク{n}個を修復しました。",
+    "ko": "끊어진 링크 {n}개를 복구했습니다.",
+    "fr": "{n} lien rompu est réparé.",
+    "de": "{n} defekter Link ist repariert.",
+    "es": "{n} enlace roto reparado."
+  },
+  "{n} broken links are repaired.": {
+    "zh-Hans": "已修复 {n} 个失效的链接。",
+    "zh-Hant": "已修復 {n} 個失效的連結。",
+    "ja": "切れていたリンク{n}個を修復しました。",
+    "ko": "끊어진 링크 {n}개를 복구했습니다.",
+    "fr": "{n} liens rompus sont réparés.",
+    "de": "{n} defekte Links sind repariert.",
+    "es": "{n} enlaces rotos reparados."
+  },
+  "from Obsidian’s trash": {
+    "zh-Hans": "取自 Obsidian 的废纸篓",
+    "zh-Hant": "取自 Obsidian 的垃圾桶",
+    "ja": "Obsidian のゴミ箱から",
+    "ko": "Obsidian 휴지통에서",
+    "fr": "depuis la corbeille d’Obsidian",
+    "de": "aus dem Papierkorb von Obsidian",
+    "es": "de la papelera de Obsidian"
+  },
+  "from {vault}": {
+    "zh-Hans": "取自 {vault}",
+    "zh-Hant": "取自 {vault}",
+    "ja": "{vault} から",
+    "ko": "{vault}에서",
+    "fr": "depuis {vault}",
+    "de": "aus {vault}",
+    "es": "de {vault}"
+  },
+  "The container is {place}.": {
+    "zh-Hans": "容器是 {place}。",
+    "zh-Hant": "容器是 {place}。",
+    "ja": "コンテナは {place} です。",
+    "ko": "컨테이너는 {place}입니다.",
+    "fr": "Le conteneur est {place}.",
+    "de": "Der Container ist {place}.",
+    "es": "El contenedor es {place}."
+  },
+  "This computer": {
+    "zh-Hans": "本机",
+    "zh-Hant": "本機",
+    "ja": "このコンピュータ",
+    "ko": "이 컴퓨터",
+    "fr": "Cet ordinateur",
+    "de": "Dieser Computer",
+    "es": "Este ordenador"
+  },
+  "Pinned": {
+    "zh-Hans": "已置顶",
+    "zh-Hant": "已釘選",
+    "ja": "ピン留め",
+    "ko": "고정됨",
+    "fr": "Épinglés",
+    "de": "Angeheftet",
+    "es": "Fijados"
+  },
+  "Recent": {
+    "zh-Hans": "最近",
+    "zh-Hant": "最近",
+    "ja": "最近",
+    "ko": "최근",
+    "fr": "Récentes",
+    "de": "Neueste",
+    "es": "Recientes"
+  },
+  "Pin": {
+    "zh-Hans": "置顶",
+    "zh-Hant": "釘選",
+    "ja": "ピン留め",
+    "ko": "고정",
+    "fr": "Épingler",
+    "de": "Anheften",
+    "es": "Fijar"
+  },
+  "Unpin": {
+    "zh-Hans": "取消置顶",
+    "zh-Hant": "取消釘選",
+    "ja": "ピン留めを解除",
+    "ko": "고정 해제",
+    "fr": "Désépingler",
+    "de": "Loslösen",
+    "es": "Dejar de fijar"
+  },
+  "Date Modified": {
+    "zh-Hans": "修改日期",
+    "zh-Hant": "修改日期",
+    "ja": "変更日",
+    "ko": "수정일",
+    "fr": "Date de modification",
+    "de": "Änderungsdatum",
+    "es": "Fecha de modificación"
+  },
+  "Search": {
+    "zh-Hans": "搜索",
+    "zh-Hant": "搜尋",
+    "ja": "検索",
+    "ko": "검색",
+    "fr": "Rechercher",
+    "de": "Suchen",
+    "es": "Buscar"
+  },
+  "Untitled Folder": {
+    "zh-Hans": "未命名文件夹",
+    "zh-Hant": "未命名檔案夾",
+    "ja": "名称未設定フォルダ",
+    "ko": "제목 없는 폴더",
+    "fr": "Nouveau dossier",
+    "de": "Neuer Ordner",
+    "es": "Carpeta sin título"
+  },
+  "Attach": {
+    "zh-Hans": "附加",
+    "zh-Hant": "附加",
+    "ja": "添付",
+    "ko": "첨부",
+    "fr": "Joindre",
+    "de": "Anhängen",
+    "es": "Adjuntar"
+  },
+  "Duplicate": {
+    "zh-Hans": "复制",
+    "zh-Hant": "複製",
+    "ja": "複製",
+    "ko": "복제",
+    "fr": "Dupliquer",
+    "de": "Duplizieren",
+    "es": "Duplicar"
+  },
+  "Desktop": {
+    "zh-Hans": "桌面",
+    "zh-Hant": "桌面",
+    "ja": "デスクトップ",
+    "ko": "데스크탑",
+    "fr": "Bureau",
+    "de": "Schreibtisch",
+    "es": "Escritorio"
+  },
+  "Documents": {
+    "zh-Hans": "文稿",
+    "zh-Hant": "文件",
+    "ja": "書類",
+    "ko": "문서",
+    "fr": "Documents",
+    "de": "Dokumente",
+    "es": "Documentos"
+  },
+  "Downloads": {
+    "zh-Hans": "下载",
+    "zh-Hant": "下載",
+    "ja": "ダウンロード",
+    "ko": "다운로드",
+    "fr": "Téléchargements",
+    "de": "Downloads",
+    "es": "Descargas"
+  },
+  "Movies": {
+    "zh-Hans": "影片",
+    "zh-Hant": "影片",
+    "ja": "ムービー",
+    "ko": "동영상",
+    "fr": "Vidéos",
+    "de": "Filme",
+    "es": "Películas"
+  },
+  "Music": {
+    "zh-Hans": "音乐",
+    "zh-Hant": "音樂",
+    "ja": "ミュージック",
+    "ko": "음악",
+    "fr": "Musique",
+    "de": "Musik",
+    "es": "Música"
+  },
+  "Public": {
+    "zh-Hans": "公共",
+    "zh-Hant": "公共",
+    "ja": "パブリック",
+    "ko": "공개",
+    "fr": "Public",
+    "de": "Öffentlich",
+    "es": "Público"
+  },
+  "Applications": {
+    "zh-Hans": "应用程序",
+    "zh-Hant": "應用程式",
+    "ja": "アプリケーション",
+    "ko": "응용 프로그램",
+    "fr": "Applications",
+    "de": "Programme",
+    "es": "Aplicaciones"
+  },
+  "Library": {
+    "zh-Hans": "资源库",
+    "zh-Hant": "資源庫",
+    "ja": "ライブラリ",
+    "ko": "라이브러리",
+    "fr": "Bibliothèque",
+    "de": "Library",
+    "es": "Librería"
+  },
+  "iCloud Drive": {
+    "zh-Hans": "iCloud 云盘",
+    "zh-Hant": "iCloud 雲碟",
+    "ja": "iCloud Drive",
+    "ko": "iCloud Drive",
+    "fr": "iCloud Drive",
+    "de": "iCloud Drive",
+    "es": "iCloud Drive"
+  },
+  "{what} removed. {key} puts it back": {
+    "zh-Hans": "已移除 {what}。按 {key} 可放回",
+    "zh-Hant": "已移除 {what}。按 {key} 可放回",
+    "ja": "{what} を削除しました。{key} で元に戻せます",
+    "ko": "{what} 제거됨. {key}을(를) 눌러 되돌릴 수 있음",
+    "fr": "{what} supprimé. {key} pour le remettre",
+    "de": "{what} entfernt. {key} legt es zurück",
+    "es": "{what} eliminado. {key} lo restaura"
+  },
+  "{name} cannot be moved into itself": {
+    "zh-Hans": "无法将 {name} 移到其自身中",
+    "zh-Hant": "無法將 {name} 移到其自身中",
+    "ja": "{name} をそれ自身の中に移動することはできません",
+    "ko": "{name}을(를) 자기 자신 안으로 이동할 수 없습니다",
+    "fr": "impossible de déplacer {name} dans lui-même",
+    "de": "{name} kann nicht in sich selbst bewegt werden",
+    "es": "no se puede mover {name} dentro de sí mismo"
+  },
+  "{name} was not copied: {why}": {
+    "zh-Hans": "未能拷贝 {name}：{why}",
+    "zh-Hant": "無法拷貝 {name}：{why}",
+    "ja": "{name} をコピーできませんでした: {why}",
+    "ko": "{name}을(를) 복사하지 못함: {why}",
+    "fr": "{name} n’a pas été copié : {why}",
+    "de": "{name} wurde nicht kopiert: {why}",
+    "es": "no se copió {name}: {why}"
+  },
+  "copied as {name}": {
+    "zh-Hans": "已拷贝为 {name}",
+    "zh-Hant": "已拷貝為 {name}",
+    "ja": "{name} としてコピーしました",
+    "ko": "{name}(으)로 복사됨",
+    "fr": "copié sous le nom {name}",
+    "de": "als {name} kopiert",
+    "es": "copiado como {name}"
+  },
+  "{name} moved": {
+    "zh-Hans": "已移动 {name}",
+    "zh-Hant": "已移動 {name}",
+    "ja": "{name} を移動しました",
+    "ko": "{name} 이동됨",
+    "fr": "{name} déplacé",
+    "de": "{name} bewegt",
+    "es": "{name} movido"
+  },
+  "{n} item moved": {
+    "zh-Hans": "已移动 {n} 个项目",
+    "zh-Hant": "已移動 {n} 個項目",
+    "ja": "{n} 項目を移動しました",
+    "ko": "항목 {n}개 이동됨",
+    "fr": "{n} élément déplacé",
+    "de": "{n} Objekt bewegt",
+    "es": "{n} elemento movido"
+  },
+  "{n} items moved": {
+    "zh-Hans": "已移动 {n} 个项目",
+    "zh-Hant": "已移動 {n} 個項目",
+    "ja": "{n} 項目を移動しました",
+    "ko": "항목 {n}개 이동됨",
+    "fr": "{n} éléments déplacés",
+    "de": "{n} Objekte bewegt",
+    "es": "{n} elementos movidos"
+  },
+  "nothing to do again": {
+    "zh-Hans": "没有可重做的操作",
+    "zh-Hant": "沒有可重做的動作",
+    "ja": "やり直す操作はありません",
+    "ko": "다시 실행할 항목 없음",
+    "fr": "rien à rétablir",
+    "de": "nichts zu wiederholen",
+    "es": "nada que rehacer"
+  },
+  "nothing to take back": {
+    "zh-Hans": "没有可撤销的操作",
+    "zh-Hant": "沒有可還原的動作",
+    "ja": "取り消す操作はありません",
+    "ko": "실행 취소할 항목 없음",
+    "fr": "rien à annuler",
+    "de": "nichts zu widerrufen",
+    "es": "nada que deshacer"
+  },
+  "not done again: {why}": {
+    "zh-Hans": "未能重做：{why}",
+    "zh-Hant": "無法重做：{why}",
+    "ja": "やり直せませんでした: {why}",
+    "ko": "다시 실행하지 못함: {why}",
+    "fr": "non rétabli : {why}",
+    "de": "nicht wiederholt: {why}",
+    "es": "no se rehízo: {why}"
+  },
+  "not taken back: {why}": {
+    "zh-Hans": "未能撤销：{why}",
+    "zh-Hant": "無法還原：{why}",
+    "ja": "取り消せませんでした: {why}",
+    "ko": "실행 취소하지 못함: {why}",
+    "fr": "non annulé : {why}",
+    "de": "nicht widerrufen: {why}",
+    "es": "no se deshizo: {why}"
+  },
+  "{name} is already there": {
+    "zh-Hans": "{name} 已存在",
+    "zh-Hant": "{name} 已存在",
+    "ja": "{name} はすでにあります",
+    "ko": "{name}이(가) 이미 있습니다",
+    "fr": "{name} existe déjà",
+    "de": "{name} ist bereits vorhanden",
+    "es": "{name} ya existe"
+  },
+  "Replace": {
+    "zh-Hans": "替换",
+    "zh-Hant": "取代",
+    "ja": "置き換え",
+    "ko": "대치",
+    "fr": "Remplacer",
+    "de": "Ersetzen",
+    "es": "Reemplazar"
+  },
+  "Create": {
+    "zh-Hans": "创建",
+    "zh-Hant": "建立",
+    "ja": "作成",
+    "ko": "만들기",
+    "fr": "Créer",
+    "de": "Anlegen",
+    "es": "Crear"
+  },
+  "A new folder": {
+    "zh-Hans": "新建的文件夹",
+    "zh-Hant": "新增的檔案夾",
+    "ja": "新しいフォルダ",
+    "ko": "새 폴더",
+    "fr": "Un nouveau dossier",
+    "de": "Ein neuer Ordner",
+    "es": "Una carpeta nueva"
+  },
+  "The folder could not be read": {
+    "zh-Hans": "无法读取文件夹",
+    "zh-Hant": "無法讀取檔案夾",
+    "ja": "フォルダを読み込めませんでした",
+    "ko": "폴더를 읽을 수 없습니다",
+    "fr": "Le dossier n’a pas pu être lu",
+    "de": "Der Ordner konnte nicht gelesen werden",
+    "es": "No se pudo leer la carpeta"
   }
 }
