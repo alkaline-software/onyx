@@ -156,15 +156,13 @@ pub struct Menus {
 /// The choices an iPhone and an iPad have no way to answer, by what
 /// answers them, in every menu: there is no file manager to show a file
 /// in, no other app to hand one to but by sharing, no container to
-/// choose, no printing panel, and Export is not made for them yet.
-const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "file-reveal", "open-app", "file-open-app", "container", "canvas-print", "export-pdf", "canvas-export"] } else { &[] };
+/// choose, no printing panel but the share sheet's, and no Export, whose
+/// PDF Share makes. Share is theirs alone.
+const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "file-reveal", "open-app", "file-open-app", "container", "canvas-print", "export-pdf", "canvas-export"] } else { &["share"] };
 
 /// A menu's lines as this system has them: the choices of `NOT_HERE`
 /// left out, and no line between groups left at an end or doubled.
 fn here(entries: Vec<Entry>) -> Vec<Entry> {
-    if NOT_HERE.is_empty() {
-        return entries;
-    }
     let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
     for entry in entries {
         match &entry {

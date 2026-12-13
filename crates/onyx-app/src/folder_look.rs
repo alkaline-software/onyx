@@ -384,6 +384,12 @@ pub fn icon(path: &Path, name: &str, open: bool, dark: bool, theme: &gpui_compon
     drawn(look.icon.as_deref(), look.color.as_deref().and_then(parse_hex), name, open, dark, crate::widgets::hand(16.), theme)
 }
 
+/// The same at another size, shut.
+pub fn icon_at(path: &Path, name: &str, size: f32, dark: bool, theme: &gpui_component::Theme, cx: &App) -> AnyElement {
+    let look = look_of(path, cx).unwrap_or_default();
+    drawn(look.icon.as_deref(), look.color.as_deref().and_then(parse_hex), name, false, dark, size, theme)
+}
+
 /// An icon by its name, or the default for `None`, in `ink`; the default
 /// with no ink is Catppuccin's in its own colors, any other with none in
 /// the muted ink. Catppuccin's folder is one line, so it takes an ink as

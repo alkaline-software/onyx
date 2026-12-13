@@ -78,9 +78,11 @@ An image and a web page are set on one page as long as the note (`PdfConfig::lon
 
 ## Printing
 
-⌘P, File › Print…, a note's right click, or Print… on the sheet; the strip's More has Export alone, as the sheet prints too. It sets the note as the sheet last set it (`print_note`), changes and all, off the window's thread, and hands the PDF to the system (`sys::print_pdf`): PDFKit's print operation, its panel a sheet on the window, so the person has the Mac's own printers, pages, copies, preview and Save as PDF. The paper starts as the page's. From the export sheet it prints what the sheet shows. Off a Mac the PDF opens in the system's viewer, which prints it.
+⌘P, File › Print…, a note's right click, or Print… on the sheet; a row's and a tab's menu has Export alone, as the sheet prints too. It sets the note as the sheet last set it (`print_note`), changes and all, off the window's thread, and hands the PDF to the system (`sys::print_pdf`): PDFKit's print operation, its panel a sheet on the window, so the person has the Mac's own printers, pages, copies, preview and Save as PDF. The paper starts as the page's. From the export sheet it prints what the sheet shows. Off a Mac the PDF opens in the system's viewer, which prints it.
 
-The export sheet comes up by ⇧⌘E, File › Export…, the strip's More, or a right click on the note, in the tree, on its tab or on its words.
+An iPhone and an iPad have no sheet: Share makes the PDF by the defaults and hands it to the system (`docs/ios.md`).
+
+The export sheet comes up by ⇧⌘E, File › Export…, or a right click on the note, in the tree, on its tab or on its words.
 
 ## Size
 

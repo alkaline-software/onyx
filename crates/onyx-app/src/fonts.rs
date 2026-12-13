@@ -146,7 +146,6 @@ pub fn add_fetched(key: &str, cx: &mut App) {
     if faces.is_empty() {
         return;
     }
-    #[cfg(not(target_os = "ios"))]
     onyx_core::pdf::carry(&faces);
     if let Err(e) = cx.text_system().add_fonts(faces.into_iter().map(Cow::Borrowed).collect()) {
         eprintln!("onyx: {key} did not load: {e}");
@@ -220,7 +219,6 @@ fn system_fallbacks(serif: bool) -> &'static [&'static str] {
     }
 }
 
-#[cfg(not(target_os = "ios"))]
 /// How a note is set as a PDF, from the settings: the export sheet's
 /// faces where it names one, else the note's, each with its Chinese face
 /// behind it as the editor has it, and the accent's light shades.
@@ -246,7 +244,6 @@ pub fn pdf_look(cfg: &onyx_core::config::Config) -> onyx_core::pdf::Look {
 /// Load the carried faces, and the fetched ones that are here. Called
 /// once at start.
 pub fn install(cx: &mut App) {
-    #[cfg(not(target_os = "ios"))]
     onyx_core::pdf::carry(FACES);
     let faces = FACES.iter().map(|b| Cow::Borrowed(*b)).collect();
     if let Err(e) = cx.text_system().add_fonts(faces) {

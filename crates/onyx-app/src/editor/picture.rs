@@ -37,7 +37,7 @@ use gpui::*;
 
 use super::{Editor, EditorEvent, Mode};
 use crate::layout::Row;
-use crate::lines::{Pos, Sel};
+use crate::lines::{Doc, Pos, Sel};
 use onyx_core::html::{self, Across, Width};
 
 /// How far in and out of a picture's edge a press takes the edge, and how
@@ -254,10 +254,10 @@ impl Editor {
         true
     }
 
-    /// Where Insert puts a block: in place of an empty line the caret is
-    /// on, else after the selection's last line, and after the whole of a
-    /// table or a block of code the caret is in. Never inside a line's
-    /// words, and never over a selection.
+    /// Where Insert puts a block, and a paste or a drop at a caret: in place
+    /// of an empty line the caret is on, else after the selection's last
+    /// line, and after the whole of a table or a block of code the caret is
+    /// in. Never inside a line's words, and never over a selection.
     pub(super) fn block_place(&self) -> (Pos, Pos) {
         let (a, b) = self.sel.range();
         let around = self.analysis.table_at(b.line).map(|t| t.last).or_else(|| self.analysis.code_block_at(b.line).map(|c| c.last));
@@ -269,35 +269,17 @@ impl Editor {
     }
 
     fn blank_line(&self, line: usize) -> bool {
-        self.doc.line(line).trim().is_empty()
+        blank(&self.doc, line)
     }
 
-    /// A block put in place of what is between `from` and `to`, a blank
-    /// line between it and the words on either side (right under a table's
-    /// rows, words are read as one more row), as one step of undo. At the
-    /// note's end a line to write on is left under it, since that is where
-    /// one goes on. The caret goes to `col` of the block's first line, or
-    /// with none to the line after it.
+    /// A block put in place of what is between `from` and `to`, on a line
+    /// of its own (`block_lines`), as one step of undo. The caret goes to
+    /// `col` of the block's first line, or with none to the line after it.
     pub(super) fn put_block(&mut self, from: Pos, to: Pos, text: &str, col: Option<usize>, cx: &mut Context<Self>) {
-        let count = self.doc.line_count();
-        let lead = if !self.doc.line(from.line).get(..from.col).unwrap_or("").trim().is_empty() {
-            "\n\n"
-        } else if from.line > 0 && !self.blank_line(from.line - 1) {
-            "\n"
-        } else {
-            ""
-        };
-        let trail = if !self.doc.line(to.line).get(to.col..).unwrap_or("").trim().is_empty() || to.line + 1 >= count {
-            "\n\n"
-        } else if !self.blank_line(to.line + 1) || to.line + 2 >= count {
-            "\n"
-        } else {
-            ""
-        };
+        let (to, put, first) = block_lines(&self.doc, from, to, text);
         self.doc.end_step();
-        self.doc.replace(from, to, &format!("{lead}{text}{trail}"), self.sel);
+        self.doc.replace(from, to, &put, self.sel);
         self.reanalyze();
-        let first = from.line + lead.len();
         let under = first + text.matches('\n').count() + 2;
         self.sel = Sel::caret(match col {
             Some(col) => Pos::new(first, col),
@@ -848,4 +830,97 @@ pub(super) fn paint_ring(control: Bounds<Pixels>, color: Hsla, window: &mut Wind
     let out = px(RING_OUT);
     let b = Bounds::new(point(control.origin.x - out, control.origin.y - out), gpui::size(control.size.width + out * 2., control.size.height + out * 2.));
     window.paint_quad(quad(b, px(crate::embed::CONTROL_ROUND + RING_OUT), super::clear_of(color), px(RING_W), color, BorderStyle::default()));
+}
+
+fn blank(doc: &Doc, line: usize) -> bool {
+    doc.line(line).trim().is_empty()
+}
+
+/// What puts a block on a line of its own where `from` to `to` is: how far
+/// the change reaches, what goes there, and the line the block begins on.
+/// On an empty line it is that line; on one with words, wherever in them,
+/// the line under it, and the words stay whole. Words right under it have
+/// a blank line between, since markdown reads words there as one more row
+/// of a table, or beside a picture; at the note's end a line to write on
+/// is left, that being where one goes on. Over it nothing is added but
+/// where a table would not be one (`stands`).
+pub(super) fn block_lines(doc: &Doc, from: Pos, to: Pos, text: &str) -> (Pos, String, usize) {
+    let count = doc.line_count();
+    let before = doc.line(from.line).get(..from.col).unwrap_or("");
+    let after = doc.line(to.line).get(to.col..).unwrap_or("");
+    let to = Pos::new(to.line, doc.line(to.line).len());
+    let words = !before.trim().is_empty() || !after.trim().is_empty();
+    let mut lead = if words { format!("{after}\n") } else { String::new() };
+    if !stands(doc, from, &lead, text) {
+        lead.push('\n');
+    }
+    let trail = if to.line + 1 >= count {
+        "\n\n"
+    } else if !blank(doc, to.line + 1) || to.line + 2 >= count {
+        "\n"
+    } else {
+        ""
+    };
+    let first = from.line + lead.matches('\n').count();
+    (to, format!("{lead}{text}{trail}"), first)
+}
+
+/// Whether a table right under the words over it is read as one. Under a
+/// list's item, a quote or HTML it is read as more of their words, and
+/// takes a blank line between. Any other block stands as it is.
+fn stands(doc: &Doc, from: Pos, lead: &str, text: &str) -> bool {
+    if !text.starts_with('|') {
+        return true;
+    }
+    let over = doc.slice(Pos::new(0, 0), from);
+    let first = over.matches('\n').count() + lead.matches('\n').count();
+    crate::markdown::analyze(&format!("{over}{lead}{text}")).tables.iter().any(|t| t.first == first)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::block_lines;
+    use super::{Doc, Sel};
+
+    /// `text` with a block put in at `^`, or in place of what is between two.
+    fn put(text: &str, block: &str) -> String {
+        let marks: Vec<usize> = text.match_indices('^').map(|(i, _)| i).collect();
+        let mut doc = Doc::from_text(&text.replace('^', ""));
+        let at = |i: usize| doc.pos_of(marks[i] - i);
+        let (from, to) = (at(0), at(marks.len() - 1));
+        let (to, with, first) = block_lines(&doc, from, to, block);
+        doc.replace(from, to, &with, Sel::caret(from));
+        assert!(block.starts_with(doc.line(first)) && !doc.line(first).is_empty(), "{text:?}: the block begins on line {first}");
+        doc.text()
+    }
+
+    #[test]
+    fn a_block_takes_the_empty_line_or_the_one_under_the_words() {
+        // The empty line the caret is on, words right over it or not.
+        assert_eq!(put("^", "P"), "P\n\n");
+        assert_eq!(put("one\n^", "P"), "one\nP\n\n");
+        assert_eq!(put("one\n\n^", "P"), "one\n\nP\n\n");
+        assert_eq!(put("one\n^\ntwo", "P"), "one\nP\n\ntwo");
+        // The line under the words, wherever in them the caret is.
+        for line in ["^one", "o^ne", "one^"] {
+            assert_eq!(put(line, "P"), "one\nP\n\n");
+            assert_eq!(put(&format!("{line}\ntwo"), "P"), "one\nP\n\ntwo");
+            assert_eq!(put(&format!("{line}\n\ntwo"), "P"), "one\nP\n\ntwo");
+            assert_eq!(put(&format!("{line}\n"), "P"), "one\nP\n\n");
+        }
+        // Over words chosen: they go, and what is left of the line stays whole.
+        assert_eq!(put("a ^b^ c", "P"), "a  c\nP\n\n");
+        assert_eq!(put("^one^", "P"), "P\n\n");
+    }
+
+    #[test]
+    fn a_table_put_in_is_read_as_one() {
+        let table = "| a |\n| --- |\n| b |";
+        assert_eq!(put("words^", table), format!("words\n{table}\n\n"));
+        assert_eq!(put("# head^", table), format!("# head\n{table}\n\n"));
+        for over in ["- item", "> quote", "<div>x</div>"] {
+            assert_eq!(put(&format!("{over}^"), table), format!("{over}\n\n{table}\n\n"));
+            assert_eq!(put(&format!("{over}\n^"), table), format!("{over}\n\n{table}\n\n"));
+        }
+    }
 }

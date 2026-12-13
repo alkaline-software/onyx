@@ -103,6 +103,9 @@ fn machine() -> &'static fontdb::Database {
     DB.get_or_init(|| {
         let mut db = fontdb::Database::new();
         db.load_system_fonts();
+        // fontdb knows of no place for an iPhone's and an iPad's.
+        #[cfg(target_os = "ios")]
+        db.load_fonts_dir("/System/Library/Fonts");
         db
     })
 }

@@ -70,7 +70,9 @@ pub type Wheel = Rc<dyn Fn(&ScrollEvent, &mut Window, &mut App)>;
 /// place that scrolls by its own count, where it was last laid out.
 #[derive(Clone)]
 enum Scroller {
-    Handle(ScrollHandle),
+    /// With the room around it that is its own too, where it has one
+    /// (the page beside a note's sheet).
+    Handle(ScrollHandle, Option<Rc<Cell<Bounds<Pixels>>>>),
     Own(Rc<Cell<Bounds<Pixels>>>, Wheel),
     /// A place that moves sideways alone (a table wider than its room):
     /// it owns a gesture begun over it that goes more across than down.
@@ -80,7 +82,7 @@ enum Scroller {
 impl Scroller {
     fn contains(&self, at: &gpui::Point<Pixels>) -> bool {
         match self {
-            Scroller::Handle(h) => h.bounds().contains(at),
+            Scroller::Handle(h, room) => h.bounds().contains(at) || room.as_ref().is_some_and(|r| r.get().contains(at)),
             Scroller::Own(b, _) => b.get().contains(at),
             Scroller::Side(b, _) => b.contains(at),
         }
@@ -89,7 +91,7 @@ impl Scroller {
     /// Whether it has anything to scroll: a place of its own always may.
     fn scrolls(&self) -> bool {
         match self {
-            Scroller::Handle(h) => h.max_offset().y > px(0.),
+            Scroller::Handle(h, _) => h.max_offset().y > px(0.),
             Scroller::Own(..) | Scroller::Side(..) => true,
         }
     }
@@ -192,7 +194,14 @@ impl Scrollers {
 
     /// A scroller drawn now.
     pub fn name(&self, handle: &ScrollHandle) {
-        self.push(Scroller::Handle(handle.clone()));
+        self.push(Scroller::Handle(handle.clone(), None));
+    }
+
+    /// A scroller drawn now that a gesture begun in the room around it
+    /// moves too. What stands in that room with a scroller of its own is
+    /// named after it.
+    pub fn name_in(&self, handle: &ScrollHandle, room: Rc<Cell<Bounds<Pixels>>>) {
+        self.push(Scroller::Handle(handle.clone(), Some(room)));
     }
 
     /// A place drawn now that scrolls by a count of its own: where it is
@@ -269,7 +278,7 @@ impl Scrollers {
     /// A scroller of what stands over the window.
     pub fn name_over(&self, handle: &ScrollHandle) {
         self.covered.set(true);
-        self.over.borrow_mut().push(Scroller::Handle(handle.clone()));
+        self.over.borrow_mut().push(Scroller::Handle(handle.clone(), None));
     }
 
     /// Whether the last event routed asked its owner to move and could
@@ -422,7 +431,7 @@ impl Scrollers {
             let across = delta.x.abs() > delta.y.abs();
             let under: Vec<&Scroller> = list.iter().rev().filter(|s| s.contains(&e.position) && s.scrolls() && (across || !matches!(s, Scroller::Side(..)))).collect();
             let found = under.iter().find(|s| match s {
-                Scroller::Handle(h) => can_move(h, delta.y),
+                Scroller::Handle(h, _) => can_move(h, delta.y),
                 Scroller::Own(..) => true,
                 Scroller::Side(..) => across,
             });
@@ -464,7 +473,7 @@ impl Scrollers {
                     Route::Give(wheel)
                 }
             }
-            Owner::Some(Scroller::Handle(owner), _) => {
+            Owner::Some(Scroller::Handle(owner, _), _) => {
                 let was = owner.offset();
                 let dy = if e.source == gpui::ScrollSource::Touch { self.pull(&owner, was.y, delta.y, e.touch_phase) } else { delta.y };
                 let x = (was.x + delta.x).clamp(-owner.max_offset().x, px(0.));

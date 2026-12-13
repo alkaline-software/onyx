@@ -211,6 +211,8 @@ pub struct Tabs {
     /// The least a tab is wide in place of `TAB_LEAST`: the menu bar note's, set
     /// so its first pill ends on the tree's column.
     least: Option<f32>,
+    /// The row is the menu bar note's, a little smaller (`widgets::small`).
+    small: bool,
     /// The row's scroll on its way to the showing tab.
     glide: Option<Width>,
     /// How many tabs the widths were last set for.
@@ -236,9 +238,11 @@ pub struct Tabs {
 
 impl Tabs {
     /// A row whose pills stand from its left, not in its middle, with no
-    /// plus, and a pill of one tab with a short name `pill` wide.
+    /// plus, and a pill of one tab with a short name `pill` wide, in the
+    /// menu bar note's measures.
     pub fn from_start(pill: f32) -> Self {
-        Self { start: true, least: Some(pill - pill_chrome(1)), ..Self::default() }
+        let _small = crate::widgets::small();
+        Self { start: true, small: true, least: Some(pill - pill_chrome(1)), ..Self::default() }
     }
 
     /// The pills: one folder's tabs together, the pills in the order
@@ -466,6 +470,7 @@ impl Tabs {
     /// changing places back and forth under a pointer that is still.
     /// Returns the row's new order when the drag changed it.
     fn drag_tab_to(&mut self, key: &Path, x: Pixels, row: Bounds<Pixels>) -> Option<Vec<PathBuf>> {
+        let _small = self.small.then(crate::widgets::small);
         let g = self.groups.iter().position(|(_, keys)| keys.iter().any(|k| k == key))?;
         let (folder, keys) = self.groups[g].clone();
         if keys.len() == 1 {
@@ -504,6 +509,7 @@ impl Tabs {
     /// the pointer has passed. Returns the row's new order when the drag
     /// changed it.
     fn drag_pill_to(&mut self, folder: &Path, x: Pixels, row: Bounds<Pixels>) -> Option<Vec<PathBuf>> {
+        let _small = self.small.then(crate::widgets::small);
         let from = self.groups.iter().position(|(f, _)| f == folder)?;
         let spans = self.pill_spans(row);
         let to = spans.iter().enumerate().filter(|(i, (left, w))| *i != from && left + w / 2. < f32::from(x)).count();
@@ -614,11 +620,12 @@ impl Tabs {
                 let (o_a, o_b) = (if a.is_some() || !live { 1. } else { 0. }, if b.is_some() { 1. } else { 0. });
                 let widths = widths.clone();
                 let shifts = shifts.clone();
+                let (lead, gap) = (sz(PILL_LEAD), sz(TAB_GAP));
                 div().absolute().top(px(sz(PILL_PAD))).h(px(sz(TAB_H))).rounded(px(7.)).bg(plate_bg).shadow_sm().with_animation(
                     ElementId::Name(format!("tab-plate-{}-{}", folder.display(), self.plate.serial).into()),
                     Animation::new(TAB_ANIM).with_easing(ease_out_quint()),
                     move |d, t| {
-                        let place = |i: usize| (sz(PILL_LEAD) + widths[..i].iter().map(|w| w.now() + sz(TAB_GAP)).sum::<f32>() + shifts[i].map(|s| s.now()).unwrap_or(0.), widths[i].now());
+                        let place = |i: usize| (lead + widths[..i].iter().map(|w| w.now() + gap).sum::<f32>() + shifts[i].map(|s| s.now()).unwrap_or(0.), widths[i].now());
                         let ((xa, wa), (xb, wb)) = (place(ia), place(ib));
                         d.left(px(xa + (xb - xa) * t)).w(px(wa + (wb - wa) * t)).opacity(o_a + (o_b - o_a) * t)
                     },
@@ -796,7 +803,7 @@ const FADE_ROOM: f32 = 40.;
 /// An edge of the tabs fading into the bar's ground while tabs stand
 /// past it, coming in as they do: a pill cut by the row's edge read as a
 /// hard line.
-fn side_fade(handle: &ScrollHandle, ground: Hsla, left: bool) -> AnyElement {
+pub(crate) fn side_fade(handle: &ScrollHandle, ground: Hsla, left: bool) -> AnyElement {
     let handle = handle.clone();
     canvas(
         move |_, _, _| {

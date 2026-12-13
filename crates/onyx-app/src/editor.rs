@@ -435,6 +435,9 @@ pub struct Editor {
     /// first line to the page's foot at the words' width, one rectangle
     /// that takes a press and shows the text pointer.
     foot: Option<f32>,
+    /// The room at either side of the words that takes a press for them
+    /// (`set_sides`).
+    sides: f32,
     /// The pointer's shape over the page, and where it last was.
     pointer: CursorStyle,
     pointer_at: (f32, f32),
@@ -649,6 +652,7 @@ impl Editor {
             preferred_x: None,
             origin: Point::default(),
             foot: None,
+            sides: 0.,
             pointer: CursorStyle::IBeam,
             pointer_at: (0., 0.),
             read_only: false,
@@ -912,6 +916,12 @@ impl Editor {
     /// room kept under the last line: for a page that is a flex column.
     pub fn fill_page(&mut self, foot: f32) {
         self.foot = Some(foot);
+    }
+
+    /// The room at either side of the words that is their own too: a press
+    /// there goes to the line it is beside.
+    pub fn set_sides(&mut self, sides: f32) {
+        self.sides = sides;
     }
 
     /// How much of the view's foot something over the page covers (the
@@ -1634,8 +1644,7 @@ impl Editor {
     }
 
     /// Insert's pictures and files, and a probe's: as a paste of them, but
-    /// after the caret's line and never inside its words, as a table comes
-    /// (`block_place`). The task ends once they are in the vault and the note.
+    /// never over a selection, as a table comes (`block_place`). The task ends once they are in the vault and the note.
     pub fn attach_files(&mut self, files: Vec<PathBuf>, cx: &mut Context<Self>) -> Task<()> {
         if !self.locked() {
             let (from, to) = self.block_place();
@@ -1669,10 +1678,10 @@ impl Editor {
 
     /// Files and a picture brought into the note: each kept in the vault's
     /// assets folder, off the window's thread (a file is copied, one
-    /// already in the vault stays where it is), then referred to at the
-    /// caret in standard markdown, each a block of its own between blank
-    /// lines, so a picture is drawn here and in any other app. The caret
-    /// goes on under them, on a line of its own where the note ended.
+    /// already in the vault stays where it is), then referred to in standard
+    /// markdown, each on a line of its own: the caret's when it is empty,
+    /// else the one under it (`block_place`, `put_block`). The caret goes on
+    /// under them, on a line of its own where the note ended.
     fn attach(&mut self, files: Vec<PathBuf>, picture: Option<Image>, cx: &mut Context<Self>) -> Task<()> {
         if self.locked() {
             return Task::ready(());
@@ -1702,9 +1711,11 @@ impl Editor {
                     e.doc.end_step();
                     return;
                 }
-                // One brought in over a piece selected stands under it.
+                // One brought in over a piece selected stands under it, and
+                // one pasted over words takes their place.
                 let (a, b) = match e.object_selected() {
                     Some(line) => (e.foot_of(line), e.foot_of(line)),
+                    None if e.sel.is_caret() => e.block_place(),
                     None => e.sel.range(),
                 };
                 e.put_block(a, b, &text, None, cx);
@@ -3124,8 +3135,9 @@ impl Element for EditorElement {
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Prepainted {
         stamp("editor prepaint");
-        let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
-        let far = px(cells::ADD + cells::ADD_GAP + 4.);
+        let sides = px(self.editor.read(cx).sides);
+        let hitbox = window.insert_hitbox(Bounds::new(point(bounds.origin.x - sides, bounds.origin.y), size(bounds.size.width + sides * 2., bounds.size.height)), HitboxBehavior::Normal);
+        let far = px(cells::ADD + cells::ADD_GAP + 4.).max(sides);
         let room = Bounds::new(point(bounds.origin.x - far, bounds.origin.y), size(bounds.size.width + far * 2., bounds.size.height + far));
         let wide = window.insert_hitbox(room, HitboxBehavior::Normal);
         self.editor.update(cx, |e, cx| {

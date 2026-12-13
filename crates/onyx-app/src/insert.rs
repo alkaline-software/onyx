@@ -6,11 +6,12 @@
 //! in the vault's assets and referred to at the caret in standard
 //! markdown. A table is the editor's own (`Editor::insert_table`).
 //!
-//! What is chosen comes from the system's own pickers: on a Mac the open
-//! panel, shown only pictures for Insert Image… (`sys::choose_pictures`);
-//! on an iPhone and an iPad the picker of the photos and the picker of
-//! Files (`sys::pick_photos`, `sys::pick_files`), whose answers are copies
-//! of the app's own, let go once they are in the vault.
+//! What is chosen comes from the system's own pickers. On a Mac one panel
+//! has pictures and files alike, so Insert File… brings either
+//! (`sys::choose_files`). An iPhone and an iPad keep their photos apart
+//! from Files, so there Insert Image… is a choice of its own
+//! (`sys::pick_photos`, `sys::pick_files`); what those two hand over are
+//! copies of the app's own, let go once they are in the vault.
 
 use std::path::PathBuf;
 
@@ -25,6 +26,8 @@ use crate::menu::Entry;
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub(crate) enum Kind {
     Table,
+    /// From the photos, an iPhone's and an iPad's.
+    #[cfg(target_os = "ios")]
     Image,
     File,
 }
@@ -32,9 +35,10 @@ pub(crate) enum Kind {
 /// Insert's menu, the same wherever it opens.
 pub(crate) fn entries() -> Vec<Entry> {
     vec![
-        Entry::choice("insert-table", "icons/table.svg", t("Insert Table")),
-        Entry::choice("insert-image", "icons/photo.svg", t("Insert Image…")),
-        Entry::choice("insert-file", "icons/file.svg", t("Insert File…")),
+        Entry::choice("insert-table", "icons/insert-table.svg", t("Insert Table")),
+        #[cfg(target_os = "ios")]
+        Entry::choice("insert-image", "icons/insert-photo.svg", t("Insert Image…")),
+        Entry::choice("insert-file", "icons/insert-file.svg", t("Insert File…")),
     ]
 }
 
@@ -42,6 +46,7 @@ pub(crate) fn entries() -> Vec<Entry> {
 pub(crate) fn kind(id: &str) -> Option<Kind> {
     match id {
         "insert-table" => Some(Kind::Table),
+        #[cfg(target_os = "ios")]
         "insert-image" => Some(Kind::Image),
         "insert-file" => Some(Kind::File),
         _ => None,
@@ -101,22 +106,13 @@ fn choose(kind: Kind, _: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
 }
 
 #[cfg(target_os = "macos")]
-fn choose(kind: Kind, cx: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
-    if kind == Kind::Image {
-        let rx = crate::sys::choose_pictures();
-        return async move { rx.await.unwrap_or_default() }.boxed_local();
-    }
-    panel(cx)
+fn choose(_: Kind, _: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
+    let rx = crate::sys::choose_files();
+    async move { rx.await.unwrap_or_default() }.boxed_local()
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 fn choose(_: Kind, cx: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
-    panel(cx)
-}
-
-/// gpui's own panel of files, any kind, several at once.
-#[cfg(not(target_os = "ios"))]
-fn panel(cx: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
     let rx = cx.prompt_for_paths(PathPromptOptions { files: true, directories: false, multiple: true, prompt: Some(t("Insert").into()) });
     async move { rx.await.ok().and_then(Result::ok).flatten().unwrap_or_default() }.boxed_local()
 }

@@ -678,9 +678,13 @@ impl Shell {
                 *p = to;
             }
         }
+        self.home.follow(moves);
         if let Some(v) = self.vault.as_mut() {
             v.unfolded = v.unfolded.iter().map(|f| vault::moved_path(f, moves)).collect();
         }
+        let mut ui = crate::ui_state::UiState::load();
+        ui.follow(moves);
+        ui.save_later();
         self.sort_tabs();
         self.reread_tree(cx);
         self.save_ui(window);

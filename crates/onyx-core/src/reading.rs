@@ -328,7 +328,7 @@ impl<'a> Reader<'a> {
     fn settle(held: &mut Held) {
         if !held.words.is_empty() {
             let words = std::mem::take(&mut held.words);
-            held.blocks.push(paragraph(words));
+            held.blocks.extend(paragraphs(words));
         }
     }
 
@@ -547,7 +547,9 @@ impl<'a> Reader<'a> {
             Frame::Html => self.html_block(&held.raw),
             Frame::Para => {
                 let words = std::mem::take(&mut held.words);
-                self.push_block(paragraph(words));
+                for block in paragraphs(words) {
+                    self.push_block(block);
+                }
             }
             Frame::Heading(level) => self.push_block(Block::Heading(level, held.words)),
             Frame::Quote => {
@@ -623,18 +625,42 @@ impl<'a> Reader<'a> {
     }
 }
 
-/// A paragraph, or a picture or a formula when that is all it holds.
-fn paragraph(words: Vec<Inline>) -> Block {
-    let solid: Vec<&Inline> = words.iter().filter(|i| !matches!(i, Inline::Text(t) if t.trim().is_empty()) && !matches!(i, Inline::Break)).collect();
-    if solid.len() == 1 {
-        match solid[0] {
-            Inline::Picture(p) => return Block::Picture(p.clone()),
-            Inline::Card(c) => return Block::Card(c.clone()),
-            Inline::Math(m, true) => return Block::Math(m.clone()),
-            _ => {}
+/// A paragraph's blocks: a picture or a file alone on its line is one of
+/// its own, words right over or under it or not, as the window draws it,
+/// and a formula when it is all there is.
+fn paragraphs(words: Vec<Inline>) -> Vec<Block> {
+    let mut out = Vec::new();
+    let mut held: Vec<Inline> = Vec::new();
+    for line in words.split(|i| matches!(i, Inline::Break)) {
+        let alone = match only(line) {
+            Some(Inline::Picture(p)) => Some(Block::Picture(p.clone())),
+            Some(Inline::Card(c)) => Some(Block::Card(c.clone())),
+            _ => None,
+        };
+        if let Some(block) = alone {
+            if !held.is_empty() {
+                out.push(Block::Para(std::mem::take(&mut held)));
+            }
+            out.push(block);
+            continue;
         }
+        if !held.is_empty() {
+            held.push(Inline::Break);
+        }
+        held.extend_from_slice(line);
     }
-    Block::Para(words)
+    match only(&held) {
+        Some(Inline::Math(m, true)) => out.push(Block::Math(m.clone())),
+        None if !out.is_empty() && held.iter().all(|i| matches!(i, Inline::Text(t) if t.trim().is_empty()) || matches!(i, Inline::Break)) => {}
+        _ => out.push(Block::Para(held)),
+    }
+    out
+}
+
+/// What words hold when it is one thing alone.
+fn only(words: &[Inline]) -> Option<&Inline> {
+    let mut solid = words.iter().filter(|i| !matches!(i, Inline::Text(t) if t.trim().is_empty()) && !matches!(i, Inline::Break));
+    solid.next().filter(|_| solid.next().is_none())
 }
 
 /// Whether the note opens with a top heading that says its name.

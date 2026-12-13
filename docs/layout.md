@@ -29,11 +29,14 @@ crates/onyx-app/           the window
   src/main.rs                menus, key bindings, the main window, the probe's variables
   src/shell.rs               the frame, the sidebar (the vault's tree), the strip, the vault's page, a note's life, the tabs
   src/shell/tree.rs          the notes' tree as a list to work in: the rows chosen, the keys, moves, the file chosen, ⌘Z on the files
-  src/shell/editing.rs       the groups at the ends of the tabs' row, and the Editing Tools under it and over a phone's keyboard
+  src/shell/editing.rs       the buttons at the ends of the tabs' row, and the Editing Tools: under it, at an iPad's foot, over a phone's keyboard
   src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab, a rename that follows its links
-  src/shell/places.rs        before a vault is shown: the page and the card of vaults
+  src/shell/places.rs        the sidebar's card before there is a vault
+  src/shell/landing.rs       the vault's page while no note is open: the greeting, the vaults' tabs, the frame and the two buttons
+  src/shell/contents.rs      what a vault holds in that frame, its folders as cards and its notes as rows with the assets beside them, and the notes alone on the menu bar note's landing page
+  src/shell/garden.rs        the drawing over that page, from the layers scripts/garden.R writes
   src/tabs.rs                the tabs' drawing and motion, for either window (TabHost): a folder's on one pill, the plate, the widths
-  src/export.rs              Export: the sheet, its formats, its preview, the file; printing (export_none.rs on an iPhone and an iPad)
+  src/export.rs              Export: the sheet, its formats, its preview, the file; printing (export_touch.rs on an iPhone and an iPad)
   src/media.rs               a video or a sound in the preview, played by the system's web view
   src/viewer.rs              a note's picture over the window, grown from where it stands
   src/embed.rs               a file a note embeds, in a frame: a PDF's pages, a note, a document; the bar every embedded file has, a picture's too; zoom, selection, sidebar
@@ -73,6 +76,6 @@ crates/onyx-app/           the window
   macos/ windows/ linux/     what each system's package needs
   ios/                       an iPhone's and an iPad's bundle: Info.plist, the entitlements, the privacy manifest, the asset catalog (the icon, the launch color); store/: the App Store page's words in each language and the sample vault its pictures are taken on
 vendor/                    the toolkit, gpui's backend for an iPhone and an iPad (gpui_ios), its renderer (gpui_apple) and the blocks crate, each with an UPSTREAM.md
-scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the icon, the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), a device's idle cost from Instruments (activity.R), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
+scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the icon, the opening screen of an iPhone and an iPad (launch-mark.R), the garden over the vault's page (garden.R), the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), a device's idle cost from Instruments (activity.R), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
 docs/                      how each part works and its traps; ios.md, everything of an iPhone's and an iPad's; release.md; probing.md
 ```

@@ -790,6 +790,15 @@ mod documents {
     }
 
     #[test]
+    fn a_picture_right_under_words_stands_on_its_own() {
+        // As Insert puts one in: on the line under the words.
+        let page = with_note("Words over.\n![A dot](dot.png)\nand words under.\n", |note| web::write(note, &look(), &PdfConfig::default())).expect("written");
+        let at = |s: &str| page.find(s).unwrap_or_else(|| panic!("{s}"));
+        let (over, dot, under) = (at("<p>Words over.</p>"), at("data:image/png"), at("<p>and words under.</p>"));
+        assert!(over < dot && dot < under);
+    }
+
+    #[test]
     fn a_name_without_its_extension_gets_it() {
         let dir = tempfile::tempdir().expect("a temp folder");
         let chosen = dir.path().join("Notes");

@@ -1,0 +1,140 @@
+//! The drawing over the vault's page: three onyx stones, the icon's own
+//! pebble, in raked sand before a wall. Lines, after emaki's handscroll,
+//! with one bright mark, the sun, in amber; the stones have a flat tint, a
+//! second where they turn from the sun, and a pencil's strokes over it.
+//! Nothing on them is bright: a light along their edge read as wet.
+//!
+//! `scripts/garden.R` writes it, a layer a color, in two widths. Every
+//! layer is a picture made once; as the pointer crosses, the sun rises and
+//! sinks, the pine's crown sways and the rings in the sand breathe, all on
+//! a spring (`widgets::Fig`) and all by moving or stretching a picture, so
+//! none is made again a frame at a time.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+
+use gpui::*;
+
+use crate::widgets::Fig;
+
+/// The drawing's height, at either width's own size.
+const H: f32 = 150.;
+/// The sand, under the wall.
+const SAND: f32 = 69.;
+
+/// One of the two drawings and where its moving parts are in it, as
+/// `scripts/garden.R` prints them.
+struct Plate {
+    w: f32,
+    sun: f32,
+    crown: f32,
+    /// Each stone's rings: their middle, and half their picture's width.
+    rings: [(f32, f32, f32); 2],
+    /// The stones' picture, its left edge and its width.
+    stones: (f32, f32),
+    crown_art: [&'static str; 2],
+    back: &'static str,
+    ring_art: [[&'static str; 3]; 2],
+    stone_art: [&'static str; 4],
+}
+
+macro_rules! art {
+    ($name:literal, $layer:literal) => {
+        concat!("icons/home/garden-", $name, "-", $layer, ".svg")
+    };
+}
+
+macro_rules! plate {
+    ($name:literal, $w:expr, $sun:expr, $crown:expr, $rings:expr, $stones:expr) => {
+        Plate {
+            w: $w,
+            sun: $sun,
+            crown: $crown,
+            rings: $rings,
+            stones: $stones,
+            crown_art: [art!($name, "crown-fill"), art!($name, "crown")],
+            back: art!($name, "back"),
+            ring_art: [[art!($name, "ring-left-0"), art!($name, "ring-left-1"), art!($name, "ring-left-2")], [art!($name, "ring-big-0"), art!($name, "ring-big-1"), art!($name, "ring-big-2")]],
+            stone_art: [art!($name, "stone-shade"), art!($name, "stone"), art!($name, "stone-pencil"), art!($name, "stone-edge")],
+        }
+    };
+}
+
+static WIDE: Plate = plate!("wide", 640., 292., 498., [(150., 117., 96.), (396., 114., 147.)], (106., 410.));
+static NARROW: Plate = plate!("narrow", 420., 190., 308., [(96., 115., 80.), (280., 113., 119.)], (58., 326.));
+
+/// The drawing made for a page with `w` for it.
+fn plate(w: f32) -> &'static Plate {
+    if w < 480. { &NARROW } else { &WIDE }
+}
+
+/// How tall the drawing stands at a width.
+pub(crate) fn tall(w: f32) -> f32 {
+    (H * w / plate(w).w).round()
+}
+
+/// The drawing, `w` wide on `ground`, its own spring in `fig` and `view`
+/// drawn again as the pointer moves it.
+pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, w: f32, ground: Hsla, theme: &gpui_component::Theme, view: EntityId) -> impl IntoElement {
+    let p = plate(w);
+    let k = w / p.w;
+    let (wind, lift, moving) = {
+        let mut fig = fig.borrow_mut();
+        let moving = fig.step();
+        let (wind, lift, _) = fig.at();
+        (wind, lift, moving)
+    };
+    let dark = theme.mode.is_dark();
+    let c = |light: u32, night: u32| -> Hsla { rgb(if dark { night } else { light }).into() };
+    let ink = theme.foreground;
+    let layer = |path: &'static str, x: f32, y: f32, w: f32, h: f32, color: Hsla| svg().path(path).absolute().left(px(x * k)).top(px(y * k)).w(px(w * k)).h(px(h * k)).text_color(color);
+    let crown = |path: &'static str, color: Hsla| layer(path, p.crown + 3. * wind, 0., 112., 40., color);
+    // A set of rings out or in a little about its stone, each its own way.
+    // Stretched from the picture's middle, which is not the stone's, so it
+    // is moved back by as much.
+    let ring = |path: &'static str, (x, y, half): (f32, f32, f32), set: usize| {
+        let out = 1. + 0.028 * ((set as f32 * 2.2 + 2.4 * wind).sin() - (set as f32 * 2.2).sin());
+        let back = (y - 110.) * (1. - out) * k;
+        layer(path, x - half, 64. - SAND, 2. * half, 92., ink).with_transformation(Transformation::scale(size(out, out)).with_translation(point(px(0.), px(back))))
+    };
+    let rings = p.rings.iter().zip(&p.ring_art).flat_map(|(at, art)| art.iter().enumerate().map(move |(set, path)| (*path, *at, set))).map(|(path, at, set)| ring(path, at, set));
+    let stone = |path: &'static str, color: Hsla| layer(path, p.stones.0, 64., p.stones.1, 80., color);
+    let sun = 12. * k;
+    let (laid, moved, left) = (fig.clone(), fig.clone(), fig.clone());
+    div()
+        .id("garden")
+        .relative()
+        .w(px(w))
+        .h(px(tall(w)))
+        .flex_shrink_0()
+        .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
+            moved.borrow_mut().ask(Some(e.position));
+            cx.notify(view);
+        })
+        .on_hover(move |over: &bool, _, cx| {
+            if !*over {
+                left.borrow_mut().ask(None);
+                cx.notify(view);
+            }
+        })
+        // Where it is, for the pointer's place on it; and the next frame,
+        // while the spring has not settled.
+        .child(
+            canvas(move |bounds, _, _| laid.borrow_mut().bounds = bounds, move |_, _, window, _| {
+                if moving {
+                    window.request_animation_frame();
+                }
+            })
+            .absolute()
+            .inset_0(),
+        )
+        .child(div().absolute().left(px((p.sun - 4. * wind) * k - sun)).top(px((30. - 6. * lift) * k - sun)).size(px(2. * sun)).rounded_full().border(px(1.5)).border_color(c(0xD99A1F, 0xFFB83E)))
+        .child(layer(p.back, 0., 0., p.w, H, ink))
+        .child(crown(p.crown_art[0], ground))
+        .child(crown(p.crown_art[1], ink))
+        .child(div().absolute().left_0().top(px(SAND * k)).w_full().h(px((H - SAND) * k)).overflow_hidden().children(rings))
+        .child(stone(p.stone_art[0], c(0xD6D5D8, 0x333238)))
+        .child(stone(p.stone_art[1], c(0xEBEAEB, 0x47464D)))
+        .child(stone(p.stone_art[2], c(0x1F1E1D, 0x000000)))
+        .child(stone(p.stone_art[3], ink))
+}

@@ -39,13 +39,80 @@ pub enum Preview {
     None(String),
 }
 
-/// Which group the sidebar's list puts a file in.
+/// How a file is shown: as a picture, as words and tables, in a player,
+/// or not at all. The assets' lists go by `FileType`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Kind {
     Picture,
     Document,
     Media,
     Other,
+}
+
+/// What a file is, by its name, as the assets are listed: a group for
+/// each, in this order. The formats of one thing are one type (an old Word
+/// file and a new one, every file of rows and columns).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FileType {
+    Picture,
+    Pdf,
+    Word,
+    PowerPoint,
+    Table,
+    Markdown,
+    Text,
+    Ebook,
+    Html,
+    Code,
+    Audio,
+    Video,
+    Archive,
+    Other,
+}
+
+impl FileType {
+    pub const ALL: [FileType; 14] = [
+        FileType::Picture,
+        FileType::Pdf,
+        FileType::Word,
+        FileType::PowerPoint,
+        FileType::Table,
+        FileType::Markdown,
+        FileType::Text,
+        FileType::Ebook,
+        FileType::Html,
+        FileType::Code,
+        FileType::Audio,
+        FileType::Video,
+        FileType::Archive,
+        FileType::Other,
+    ];
+
+    pub fn of(path: &Path) -> FileType {
+        let ext = ext_of(path);
+        let ext = ext.as_str();
+        match ext {
+            _ if PICTURES.contains(&ext) => FileType::Picture,
+            "heic" | "heif" | "avif" => FileType::Picture,
+            "pdf" => FileType::Pdf,
+            "doc" | "docx" | "docm" | "dot" | "dotx" | "dotm" | "rtf" | "odt" => FileType::Word,
+            "ppt" | "pptx" | "pptm" | "pps" | "ppsx" | "ppsm" | "pot" | "potx" | "potm" | "odp" => FileType::PowerPoint,
+            _ if BOOKS.contains(&ext) => FileType::Table,
+            "csv" | "tsv" | "xlt" | "xltx" | "xltm" | "numbers" | "parquet" | "feather" | "arrow" | "rds" | "rda" | "rdata" | "sav" | "zsav" | "por" | "dta" | "sas7bdat" | "xpt" | "dbf" => FileType::Table,
+            "md" | "markdown" | "mdx" | "qmd" | "rmd" => FileType::Markdown,
+            "txt" | "text" | "log" => FileType::Text,
+            "epub" | "mobi" | "azw" | "azw3" | "fb2" => FileType::Ebook,
+            "html" | "htm" | "xhtml" | "mhtml" => FileType::Html,
+            _ if SOUNDS.contains(&ext) => FileType::Audio,
+            "wma" | "mid" | "midi" | "amr" | "caf" => FileType::Audio,
+            _ if VIDEOS.contains(&ext) => FileType::Video,
+            "avi" | "mkv" | "wmv" | "flv" | "mpg" | "mpeg" | "3gp" => FileType::Video,
+            "zip" | "rar" | "7z" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "zst" => FileType::Archive,
+            "ipynb" => FileType::Code,
+            _ if language(path).is_some() => FileType::Code,
+            _ => FileType::Other,
+        }
+    }
 }
 
 /// Every reason `Preview::None` and `pdf_page` give, so the window can
@@ -102,7 +169,7 @@ pub fn is_table(path: &Path) -> bool {
     ext == "csv" || ext == "tsv" || BOOKS.contains(&ext.as_str())
 }
 
-/// Which group a file is in, by its name alone. A file of a name not
+/// How a file is shown, by its name alone. A file of a name not
 /// known here is `Other`, though `read` may still find it is text.
 pub fn kind(path: &Path) -> Kind {
     let ext = ext_of(path);
@@ -974,6 +1041,28 @@ mod tests {
         }
         assert_eq!(kind(Path::new("archive.zip")), Kind::Other);
         assert_eq!(kind(Path::new("noext")), Kind::Other);
+    }
+
+    #[test]
+    fn a_file_s_type_takes_its_formats_together() {
+        let all = |of: FileType, names: &[&str]| {
+            for n in names {
+                assert_eq!(FileType::of(Path::new(n)), of, "{n}");
+            }
+        };
+        all(FileType::Picture, &["a/Cat.PNG", "a.svg", "IMG_1.HEIC"]);
+        all(FileType::Pdf, &["paper.pdf"]);
+        all(FileType::Word, &["old.doc", "new.DOCX", "draft.rtf"]);
+        all(FileType::PowerPoint, &["old.ppt", "new.pptx"]);
+        all(FileType::Table, &["a.csv", "a.tsv", "a.xls", "a.xlsx", "a.parquet", "a.ods", "a.rds"]);
+        all(FileType::Markdown, &["notes.md", "page.qmd"]);
+        all(FileType::Text, &["a.txt", "run.log"]);
+        all(FileType::Html, &["page.html"]);
+        all(FileType::Code, &["main.rs", "Makefile", "run.ipynb", "data.json", "paper.tex"]);
+        all(FileType::Audio, &["song.flac"]);
+        all(FileType::Video, &["talk.mov"]);
+        all(FileType::Archive, &["archive.zip"]);
+        all(FileType::Other, &["noext", "a.zzzz"]);
     }
 
     #[test]

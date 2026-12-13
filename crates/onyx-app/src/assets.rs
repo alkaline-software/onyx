@@ -7,7 +7,7 @@
 //! - `icons/`: Tabler's outline icons (MIT, `TABLER-LICENSE` beside them),
 //!   each under the name the toolkit asks for (`close.svg` is Tabler's
 //!   `x`), so the icons the toolkit draws by itself are Tabler's too; the
-//!   ones drawn here in Tabler's hand (`file-plus.svg`, `menu-bar.svg`,
+//!   ones drawn here in Tabler's hand (`file-plus.svg`, `insert-file.svg`, `menu-bar.svg`,
 //!   the flags); and the menu bar item's picture, the app icon in one ink, filled while
 //!   its note is open (`menubar-note.svg`, `menubar-note-open.svg`,
 //!   `sys/status_item.rs`).

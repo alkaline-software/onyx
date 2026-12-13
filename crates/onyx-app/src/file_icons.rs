@@ -12,7 +12,11 @@
 //! line, round ends, a light fill) and added to the table under its
 //! names. `quarto.svg` is one: Quarto's circle of four quarters, each
 //! with a light fill, in Markdown's color, since a Quarto file is
-//! markdown and more. A newer release of the theme is copied over the
+//! markdown and more. The `type-` icons are the others, for a type of file
+//! the theme has no icon for (code) or draws in its gray (plain text, an
+//! archive, a file it does not know): in the assets' lists every type has a
+//! color (`of_type`), and a file the theme gives one of those grays wears
+//! its type's (`of_file`). A newer release of the theme is copied over the
 //! folder, and these and their table lines are put back after it.
 
 #[cfg(test)]
@@ -21,6 +25,7 @@ use std::collections::HashMap;
 use std::sync::LazyLock;
 
 use gpui::SharedString;
+use onyx_core::preview::FileType;
 
 /// Where the icons are served from, by `assets::Assets`.
 pub const PREFIX: &str = "catppuccin/";
@@ -88,8 +93,44 @@ pub fn path(name: &str, dir: bool, open: bool, dark: bool) -> SharedString {
 /// drawn one (`sized_svg`, under `<path>@<points>`), a step of 8 points
 /// at a time, enough for three pixels a point.
 pub fn picture(name: &str, dir: bool, open: bool, dark: bool, size: f32) -> gpui::Img {
+    drawn(&path(name, dir, open, dark), size)
+}
+
+fn drawn(path: &str, size: f32) -> gpui::Img {
     let points = ((size * 1.5 / 8.).ceil() * 8.).max(16.) as u32;
-    gpui::img(SharedString::from(format!("{}@{points}", path(name, dir, open, dark))))
+    gpui::img(SharedString::from(format!("{path}@{points}")))
+}
+
+/// The icon a type of file has at the head of its group, in color.
+pub fn of_type(of: FileType, dark: bool, size: f32) -> gpui::Img {
+    drawn(&format!("{PREFIX}{}/{}.svg", if dark { "mocha" } else { "latte" }, type_id(of)), size)
+}
+
+/// A file's own icon, or its type's where the theme's is a plain gray one.
+pub fn of_file(name: &str, dark: bool, size: f32) -> gpui::Img {
+    match file_id(name) {
+        "_file" | "text" | "log" | "zip" => of_type(FileType::of(std::path::Path::new(name)), dark, size),
+        _ => picture(name, false, false, dark, size),
+    }
+}
+
+fn type_id(of: FileType) -> &'static str {
+    match of {
+        FileType::Picture => "image",
+        FileType::Pdf => "pdf",
+        FileType::Word => "ms-word",
+        FileType::PowerPoint => "ms-powerpoint",
+        FileType::Table => "ms-excel",
+        FileType::Markdown => "markdown",
+        FileType::Text => "type-text",
+        FileType::Ebook => "ebook",
+        FileType::Html => "html",
+        FileType::Code => "type-code",
+        FileType::Audio => "audio",
+        FileType::Video => "video",
+        FileType::Archive => "type-zip",
+        FileType::Other => "type-other",
+    }
 }
 
 /// An icon's SVG saying it is `points` wide and high, for `picture`.
@@ -136,7 +177,7 @@ mod tests {
         assert_eq!(folder_id("whatever", false), "_folder");
         // Every icon the table names is there, in both flavors.
         let t = &*TABLE;
-        let ids = t.file_extensions.values().chain(t.file_names.values()).chain(t.folder_names.values()).chain(t.folder_names_expanded.values()).chain([&t.file, &t.folder, &t.folder_expanded]);
+        let ids = t.file_extensions.values().chain(t.file_names.values()).chain(t.folder_names.values()).chain(t.folder_names_expanded.values()).chain([&t.file, &t.folder, &t.folder_expanded]).map(String::as_str).chain(FileType::ALL.map(type_id));
         for id in ids {
             for flavor in ["latte", "mocha"] {
                 assert!(load(&format!("{PREFIX}{flavor}/{id}.svg")).is_some(), "{flavor}/{id}");

@@ -806,7 +806,7 @@ impl Shell {
                 .into_any_element();
         };
         let shown = crate::sys::short_path(&dir);
-        let icon = if shown.starts_with("iCloud Drive") { "icons/cloud.svg" } else { "icons/folder.svg" };
+        let icon = if crate::sys::in_icloud(&dir) { "icons/cloud.svg" } else { "icons/folder.svg" };
         // The path on one line in every state, cut at its start where it
         // is long, so the end (the container's own name) stays in sight
         // and choosing another never changes the row's height. The

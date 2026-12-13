@@ -137,6 +137,37 @@ pub fn tf(en: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
     s
 }
 
+/// The day something was written, as short as it is said: Today,
+/// Yesterday, a day and its month, with the year where it is another.
+pub fn day(at: std::time::SystemTime) -> String {
+    let at: chrono::DateTime<chrono::Local> = at.into();
+    day_of(at.date_naive(), chrono::Local::now().date_naive(), lang())
+}
+
+fn day_of(day: chrono::NaiveDate, today: chrono::NaiveDate, lang: &str) -> String {
+    use chrono::Datelike as _;
+    match (today - day).num_days() {
+        0 => return t("Today").to_string(),
+        1 => return t("Yesterday").to_string(),
+        _ => {}
+    }
+    const EN: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    const FR: [&str; 12] = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
+    const DE: [&str; 12] = ["Jan.", "Feb.", "März", "Apr.", "Mai", "Juni", "Juli", "Aug.", "Sept.", "Okt.", "Nov.", "Dez."];
+    const ES: [&str; 12] = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sept", "oct", "nov", "dic"];
+    let (y, m, d, ix) = (day.year(), day.month(), day.day(), day.month0() as usize);
+    let same = y == today.year();
+    match lang {
+        "zh-Hans" | "zh-Hant" | "ja" if same => format!("{m}月{d}日"),
+        "zh-Hans" | "zh-Hant" | "ja" => format!("{y}年{m}月{d}日"),
+        "ko" if same => format!("{m}월 {d}일"),
+        "ko" => format!("{y}년 {m}월 {d}일"),
+        "fr" | "es" => format!("{d} {}{}", if lang == "fr" { FR[ix] } else { ES[ix] }, if same { String::new() } else { format!(" {y}") }),
+        "de" => format!("{d}. {}{}", DE[ix], if same { String::new() } else { format!(" {y}") }),
+        _ => format!("{} {d}{}", EN[ix], if same { String::new() } else { format!(", {y}") }),
+    }
+}
+
 /// A count with its noun: `one` or `many` in English (`"{n} prompt"`,
 /// `"{n} prompts"`), by the language's own rule for which, then put in
 /// that language with `{n}` filled.
@@ -180,6 +211,20 @@ pub fn weave(sentence: &str, mut things: Vec<(&str, gpui::AnyElement)>, row: Div
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_day_is_said_short() {
+        let of = |y, m, d| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        let today = of(2026, 12, 12);
+        assert_eq!(super::day_of(today, today, "en"), "Today");
+        assert_eq!(super::day_of(of(2026, 12, 11), today, "en"), "Yesterday");
+        assert_eq!(super::day_of(of(2026, 11, 1), today, "en"), "Nov 1");
+        assert_eq!(super::day_of(of(2025, 11, 1), today, "en"), "Nov 1, 2025");
+        assert_eq!(super::day_of(of(2026, 11, 1), today, "zh-Hans"), "11月1日");
+        assert_eq!(super::day_of(of(2025, 3, 1), today, "de"), "1. März 2025");
+        // Written by a clock that runs ahead.
+        assert_eq!(super::day_of(of(2026, 12, 14), today, "fr"), "14 déc.");
+    }
+
     use super::*;
 
     /// Every language's flag is a picture the app carries: a flag not
@@ -305,13 +350,15 @@ mod tests {
     #[test]
     fn every_phrase_asked_for_is_in_the_table() {
         let table = table();
-        let sources = [include_str!("main.rs"), include_str!("shell.rs"), include_str!("export.rs"), include_str!("settings.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs"), include_str!("editor.rs"), include_str!("fonts.rs"), include_str!("tabs.rs"), include_str!("shell/library.rs"), include_str!("shell/tree.rs"), include_str!("shell/places.rs"), include_str!("embed.rs"), include_str!("menubar.rs"), include_str!("note_menu.rs"), include_str!("folder_look.rs"), include_str!("insert.rs"), include_str!("shell/editing.rs"), include_str!("emaki.rs")];
+        let sources = [include_str!("main.rs"), include_str!("shell.rs"), include_str!("export.rs"), include_str!("settings.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs"), include_str!("editor.rs"), include_str!("fonts.rs"), include_str!("tabs.rs"), include_str!("shell/library.rs"), include_str!("shell/tree.rs"), include_str!("shell/contents.rs"), include_str!("shell/places.rs"), include_str!("shell/landing.rs"), include_str!("embed.rs"), include_str!("menubar.rs"), include_str!("note_menu.rs"), include_str!("folder_look.rs"), include_str!("insert.rs"), include_str!("shell/editing.rs"), include_str!("emaki.rs"), include_str!("export_touch.rs")];
         let mut asked: Vec<String> = Vec::new();
         for src in sources {
             asked_in(src, &mut asked);
         }
         // Why a file is not shown, which the core hands the preview.
         asked.extend(onyx_core::preview::REASONS.iter().map(|r| r.to_string()));
+        // The days `day_of` says here.
+        asked.extend(["Today", "Yesterday"].map(String::from));
         // Why keys pressed are not a shortcut, which the core hands Settings,
         // Menu Bar.
         asked.extend(onyx_core::shortcut::Invalid::ALL.iter().map(|i| i.said().to_string()));

@@ -34,10 +34,12 @@
       </array>
     </dict>
   </dict>
-  <!-- The launch screen is the frame's ground, light or dark, with nothing on it. -->
+  <!-- The opening screen: the vault page's drawing over the name, on the page's ground, light or dark (scripts/launch-mark.R), which the app then fades away (sys::opening). -->
   <key>UILaunchScreen</key>
   <dict>
     <key>UIColorName</key><string>LaunchGround</string>
+    <key>UIImageName</key><string>LaunchMark</string>
+    <key>UIImageRespectsSafeAreaInsets</key><false/>
   </dict>
   <!-- An iPhone's screen at its own pace, 120 frames a second where it has
        them: without this the system holds an app's frames to 60. -->

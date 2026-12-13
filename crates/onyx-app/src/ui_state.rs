@@ -6,7 +6,8 @@
 //! closing the last window ends the app without a quit's save. An
 //! unreadable file means defaults, never a refusal to start.
 
-use std::path::PathBuf;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Mutex, OnceLock};
 
@@ -25,6 +26,16 @@ pub struct Rect {
     pub h: f32,
 }
 
+/// A vault as it was left: the notes open in it as tabs, the one that
+/// showed, none for the vault's page, and the folders open in its tree.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct VaultTabs {
+    pub tabs: Vec<PathBuf>,
+    pub note: Option<PathBuf>,
+    pub unfolded: Vec<PathBuf>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct UiState {
@@ -38,6 +49,9 @@ pub struct UiState {
     pub vault: Option<PathBuf>,
     pub tabs: Vec<PathBuf>,
     pub note: Option<PathBuf>,
+    /// What was open in each vault not showing now, for when it is shown
+    /// again (`Shell::park_tabs`).
+    pub vaults: BTreeMap<PathBuf, VaultTabs>,
     /// The vaults shown before, the latest first, for the vaults' lists.
     pub recent_vaults: Vec<PathBuf>,
     /// The folders open in the sidebar's tree, by their path; the rest
@@ -47,8 +61,6 @@ pub struct UiState {
     /// page it takes, the app's own, not a note's.
     pub source_open: Option<bool>,
     pub source_share: Option<f32>,
-    /// Whether Editing Tools show, whatever note or vault is open.
-    pub editing_open: Option<bool>,
     /// Emaki's panel's width; whether it shows is not kept.
     pub emaki_w: Option<f32>,
     /// The folder the last PDF went to, where the next save panel opens.
@@ -61,9 +73,6 @@ pub struct UiState {
     pub menu_note: Option<PathBuf>,
     pub menu_vault: Option<PathBuf>,
     pub menu_tree: Option<bool>,
-    /// Whether the menu bar note's vault was closed (Close Vault): its
-    /// tree lists the vaults until one is chosen.
-    pub menu_closed: bool,
     /// Whether notes are read and not written on an iPhone and an iPad
     /// (`Shell::reading`): every note, until it is turned off.
     pub reading: bool,
@@ -76,7 +85,7 @@ fn file() -> std::path::PathBuf {
     paths::state_dir().join("ui.json")
 }
 
-/// How many vaults are remembered: the landing page offers the first, the sidebar all but the one open.
+/// How many vaults are remembered.
 const RECENT: usize = 12;
 
 /// The writer: one thread, the saves in the order asked. `write_atomic`
@@ -122,6 +131,10 @@ impl UiState {
         if let Some(last) = writer().last.lock().ok().and_then(|l| l.clone()) {
             return last;
         }
+        Self::read()
+    }
+
+    fn read() -> Self {
         let mut read: Self = paths::read_json(&file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         read.rehome();
         read
@@ -140,6 +153,30 @@ impl UiState {
         many(&mut self.tabs);
         many(&mut self.recent_vaults);
         many(&mut self.unfolded);
+        self.each_vault(crate::sys::rehome);
+    }
+
+    /// Every path kept of the vaults not showing, through `f`.
+    fn each_vault(&mut self, f: impl Fn(PathBuf) -> PathBuf) {
+        let all = |ps: Vec<PathBuf>| ps.into_iter().map(&f).collect();
+        self.vaults = std::mem::take(&mut self.vaults).into_iter().map(|(root, v)| (f(root), VaultTabs { tabs: all(v.tabs), note: v.note.map(&f), unfolded: all(v.unfolded) })).collect();
+    }
+
+    /// Files and folders renamed or moved: the vaults remembered, the
+    /// folders open and what is kept of the vaults not showing follow.
+    pub fn follow(&mut self, moves: &[(PathBuf, PathBuf)]) {
+        let to = |p: PathBuf| onyx_core::vault::moved_path(&p, moves);
+        for p in self.recent_vaults.iter_mut().chain(self.unfolded.iter_mut()) {
+            *p = to(std::mem::take(p));
+        }
+        self.each_vault(to);
+    }
+
+    /// A vault gone for good: nothing is kept of it.
+    pub fn forget(&mut self, root: &Path) {
+        self.recent_vaults.retain(|p| !p.starts_with(root));
+        self.unfolded.retain(|p| !p.starts_with(root));
+        self.vaults.retain(|p, _| !p.starts_with(root));
     }
 
     fn write(&self) {
@@ -183,17 +220,32 @@ impl UiState {
         self.recent_vaults.retain(|v| v != vault);
         self.recent_vaults.insert(0, vault.to_path_buf());
         self.recent_vaults.truncate(RECENT);
+        self.vaults.retain(|v, _| self.recent_vaults.contains(v));
         self.vault = Some(vault.to_path_buf());
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::UiState;
+    use super::{UiState, VaultTabs};
 
     #[test]
     fn a_first_launch_chooses_nothing() {
         assert_eq!(UiState::default().source_open, None);
+    }
+
+    #[test]
+    fn a_vault_renamed_keeps_what_was_open_in_it() {
+        let path = std::path::PathBuf::from;
+        let mut ui = UiState::default();
+        ui.vaults.insert(path("/v/a"), VaultTabs { tabs: vec![path("/v/a/x/n.md")], note: Some(path("/v/a/x/n.md")), unfolded: vec![path("/v/a/x")] });
+        ui.follow(&[(path("/v/a"), path("/v/b"))]);
+        let kept = ui.vaults.get(&path("/v/b")).expect("the vault under its new name");
+        assert_eq!(kept.tabs, [path("/v/b/x/n.md")]);
+        assert_eq!(kept.note, Some(path("/v/b/x/n.md")));
+        assert_eq!(kept.unfolded, [path("/v/b/x")]);
+        ui.forget(&path("/v/b"));
+        assert!(ui.vaults.is_empty());
     }
 
     #[test]

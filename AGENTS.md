@@ -21,6 +21,7 @@ Onyx is held to the bar of the work that wins Awwwards, the Webbys and the FWA (
 - The sidebar and the menu bar note's tree are one design. (`docs/window.md`)
 - A press moves nothing. (`docs/design.md`)
 - No sharp corners. (`docs/design.md`)
+- Nothing meets the Mac's traffic lights, at any width, in any state. (`docs/design.md`)
 - A pass of optimization follows every round of changes (`docs/optimize.md`, its log first).
 - What a person sees is looked at on an iPhone and an iPad too (`docs/ios.md`, Checking). (`docs/ios.md`, `docs/window.md`)
 - Look before saying it is done: in both appearances, in a long language, in a narrow window, and in every state the thing can be in, the empty one first (no container, no vault, no notes, nothing chosen). (`docs/probing.md`)
@@ -67,7 +68,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 | `emaki.rs`, `vendor/gpui_apple/`, Emaki's panel beside the note; a new key of the window's, which the panel has to leave to it | `docs/emaki.md` |
 | `settings.rs`, `look.rs`, `fonts.rs`, `assets.rs`, `themes/onyx.json`, `scripts/icon/`; anything a person sees, new or changed | `docs/design.md`, then the doc of the part it is in |
 | `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |
-| An iPhone and an iPad: `ios/`, `glass.rs`, `editor/touch.rs`, `sys/text_touch.rs`, `export_none.rs`, `onyx-core/src/watch.rs`, `vendor/gpui_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md` |
+| An iPhone and an iPad: `ios/`, `glass.rs`, `editor/touch.rs`, `sys/text_touch.rs`, `export_touch.rs`, `onyx-core/src/watch.rs`, `vendor/gpui_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md` |
 | `export.rs`, `onyx-core/src/pdf.rs`, `docx.rs`, `web.rs`, `reading.rs`, `pdf/template.typ`: Export (PDF, image, Word, web page), printing, its sheet, how a note looks on paper | `docs/export.md` |
 | An optimization pass, or anything that runs at every frame, in a row, on a timer or in a loop, or that decodes or keeps a picture | `docs/optimize.md`, its log first |
 | Checking a change in the window from a script | `docs/probing.md` |

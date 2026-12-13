@@ -327,49 +327,104 @@ mod photos {
     }
 }
 
-/// Pictures chosen in the system's open panel for Insert Image…, several
-/// at once: only the kinds a note draws (`vault::PICTURE_EXTS`) can be
-/// chosen. The answer is what was chosen, none when the panel is let go.
-/// A Mac's; Windows and Linux have gpui's panel, which takes any file
-/// (`insert.rs`).
+/// Files chosen in the system's open panel for Insert File…, pictures
+/// and any other kind, several at once. Its button says Insert while
+/// files are selected and Open over a folder, which it goes into. The
+/// answer is what was chosen, none when the panel is let go. A Mac's;
+/// Windows and Linux have gpui's panel (`insert.rs`).
 #[cfg(target_os = "macos")]
-pub fn choose_pictures() -> futures::channel::oneshot::Receiver<Vec<std::path::PathBuf>> {
-    use block2::RcBlock;
-    use objc2::msg_send;
-    use objc2::rc::Retained;
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2_foundation::{NSArray, NSString, NSURL};
+pub fn choose_files() -> futures::channel::oneshot::Receiver<Vec<std::path::PathBuf>> {
     let (tx, rx) = futures::channel::oneshot::channel();
-    let Some(class) = AnyClass::get(c"NSOpenPanel") else {
-        let _ = tx.send(Vec::new());
-        return rx;
-    };
-    // SAFETY: AppKit's open panel made, set and begun on the main thread,
-    // as gpui's own is; the block holds the panel until it answers.
-    unsafe {
-        let panel: Retained<AnyObject> = msg_send![class, openPanel];
-        let _: () = msg_send![&*panel, setCanChooseFiles: true];
-        let _: () = msg_send![&*panel, setCanChooseDirectories: false];
-        let _: () = msg_send![&*panel, setAllowsMultipleSelection: true];
-        let _: () = msg_send![&*panel, setPrompt: &*NSString::from_str(&crate::i18n::t("Insert"))];
-        let kinds: Vec<Retained<NSString>> = onyx_core::vault::PICTURE_EXTS.iter().map(|e| NSString::from_str(e)).collect();
-        let _: () = msg_send![&*panel, setAllowedFileTypes: &*NSArray::from_retained_slice(&kinds)];
-        let answer = std::cell::RefCell::new(Some((panel.clone(), tx)));
-        let done = RcBlock::new(move |response: isize| {
-            let Some((panel, tx)) = answer.borrow_mut().take() else { return };
-            // NSModalResponseOK.
-            let paths = if response == 1 {
-                // SAFETY: the panel's chosen files, read as it answers.
-                let urls: Retained<NSArray<NSURL>> = msg_send![&*panel, URLs];
-                urls.iter().filter_map(|u| u.path()).map(|p| std::path::PathBuf::from(p.to_string())).collect()
-            } else {
-                Vec::new()
-            };
-            let _ = tx.send(paths);
-        });
-        let _: () = msg_send![&*panel, beginWithCompletionHandler: &*done];
+    match objc2::MainThreadMarker::new() {
+        Some(mtm) => insert_panel::show(tx, mtm),
+        None => {
+            let _ = tx.send(Vec::new());
+        }
     }
     rx
+}
+
+#[cfg(target_os = "macos")]
+mod insert_panel {
+    use std::cell::RefCell;
+    use std::path::PathBuf;
+
+    use block2::RcBlock;
+    use futures::channel::oneshot::Sender;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject, Bool, NSObject, NSObjectProtocol};
+    use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
+    use objc2_app_kit::NSWorkspace;
+    use objc2_foundation::{NSArray, NSString, NSURL};
+
+    use crate::i18n::t;
+
+    define_class!(
+        // Asked by the panel which rows can be chosen, and told each time
+        // the selection changes.
+        #[unsafe(super = NSObject)]
+        #[thread_kind = MainThreadOnly]
+        #[name = "OnyxInsertPanel"]
+        struct Watcher;
+
+        unsafe impl NSObjectProtocol for Watcher {}
+
+        impl Watcher {
+            /// A package is a folder shown as a file, which a note cannot
+            /// keep: it stands pale.
+            #[unsafe(method(panel:shouldEnableURL:))]
+            fn enables(&self, _panel: &AnyObject, url: &NSURL) -> Bool {
+                Bool::new(!url.path().is_some_and(|p| NSWorkspace::sharedWorkspace().isFilePackageAtPath(&p)))
+            }
+
+            #[unsafe(method(panelSelectionDidChange:))]
+            fn selected(&self, panel: &AnyObject) {
+                // A folder is not among the answers while it is selected.
+                let files = chosen(panel);
+                name(panel, !files.is_empty() && files.iter().all(|f| f.is_file()));
+            }
+        }
+    );
+
+    /// The files selected in the panel.
+    fn chosen(panel: &AnyObject) -> Vec<PathBuf> {
+        // SAFETY: `panel` is the open panel, asked on the main thread.
+        let urls: Retained<NSArray<NSURL>> = unsafe { msg_send![panel, URLs] };
+        urls.iter().filter_map(|u| u.path()).map(|p| PathBuf::from(p.to_string())).collect()
+    }
+
+    /// The panel's button named for what a press on it does.
+    fn name(panel: &AnyObject, files: bool) {
+        let word = NSString::from_str(if files { t("Insert") } else { t("Open") });
+        // SAFETY: as above.
+        unsafe { msg_send![panel, setPrompt: &*word] }
+    }
+
+    pub(super) fn show(tx: Sender<Vec<PathBuf>>, mtm: MainThreadMarker) {
+        let Some(class) = AnyClass::get(c"NSOpenPanel") else {
+            let _ = tx.send(Vec::new());
+            return;
+        };
+        // SAFETY: AppKit's open panel made, set and begun on the main
+        // thread, as gpui's own is; the block holds the panel, and the
+        // watcher the panel keeps weakly, until it answers.
+        unsafe {
+            let panel: Retained<AnyObject> = msg_send![class, openPanel];
+            let watcher: Retained<Watcher> = msg_send![Watcher::alloc(mtm), init];
+            let _: () = msg_send![&*panel, setCanChooseFiles: true];
+            let _: () = msg_send![&*panel, setCanChooseDirectories: false];
+            let _: () = msg_send![&*panel, setAllowsMultipleSelection: true];
+            let _: () = msg_send![&*panel, setDelegate: &*watcher];
+            name(&panel, false);
+            let answer = RefCell::new(Some((panel.clone(), watcher, tx)));
+            let done = RcBlock::new(move |response: isize| {
+                let Some((panel, _watcher, tx)) = answer.borrow_mut().take() else { return };
+                // NSModalResponseOK.
+                let _ = tx.send(if response == 1 { chosen(&panel) } else { Vec::new() });
+            });
+            let _: () = msg_send![&*panel, beginWithCompletionHandler: &*done];
+        }
+    }
 }
 
 /// Pictures chosen in the system's own picker of the photos for Insert
@@ -400,6 +455,36 @@ pub fn pick_files() -> futures::channel::oneshot::Receiver<Vec<std::path::PathBu
         None => drop(tx),
     }
     rx
+}
+
+/// A file handed to the system's share sheet, which sends it, saves it,
+/// prints it or opens it in another app. On an iPad it is a card that
+/// points at `from`, in the window's own points. An iPhone's and an iPad's.
+#[cfg(target_os = "ios")]
+pub fn share(file: &std::path::Path, from: gpui::Bounds<gpui::Pixels>) {
+    use objc2::msg_send;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use objc2_foundation::{NSArray, NSString, NSURL};
+    let Some(mtm) = objc2::MainThreadMarker::new() else { return };
+    let (Some(class), Some(top)) = (AnyClass::get(c"UIActivityViewController"), look::top(mtm)) else { return };
+    let url = NSURL::fileURLWithPath(&NSString::from_str(&file.to_string_lossy()));
+    let items = NSArray::from_retained_slice(&[url]);
+    let rect = CGRect::new(CGPoint::new(f32::from(from.origin.x) as f64, f32::from(from.origin.y) as f64), CGSize::new(f32::from(from.size.width) as f64, f32::from(from.size.height) as f64));
+    // SAFETY: UIKit's own share sheet made, pointed and presented on the
+    // main thread; the system keeps it while it shows.
+    unsafe {
+        let sheet: Retained<AnyObject> = msg_send![msg_send![class, alloc], initWithActivityItems: &*items, applicationActivities: std::ptr::null::<AnyObject>()];
+        // An iPhone has none: the sheet rises from its foot.
+        let card: Option<Retained<AnyObject>> = msg_send![&*sheet, popoverPresentationController];
+        if let Some(card) = card {
+            let view: Retained<AnyObject> = msg_send![&*top, view];
+            let _: () = msg_send![&*card, setSourceView: &*view];
+            let _: () = msg_send![&*card, setSourceRect: rect];
+        }
+        let _: () = msg_send![&*top, presentViewController: &*sheet, animated: true, completion: std::ptr::null::<AnyObject>()];
+    }
 }
 
 #[cfg(target_os = "ios")]
@@ -1104,6 +1189,23 @@ pub fn short_path(path: &std::path::Path) -> String {
     }
 }
 
+/// Whether a path is in iCloud Drive, Onyx's own library in it or any
+/// other folder there.
+pub fn in_icloud(path: &std::path::Path) -> bool {
+    short_path(path).split(std::path::MAIN_SEPARATOR).next() == Some("iCloud Drive")
+}
+
+/// Where a folder is kept, in a word, and whether that is iCloud: the
+/// folder it is in, as the Finder names it. Onyx's own library in iCloud is
+/// a folder called Documents on the disk, which the Finder shows as Onyx.
+pub fn kept_in(path: &std::path::Path) -> (String, bool) {
+    if in_icloud(path) {
+        return ("iCloud".to_string(), true);
+    }
+    let folder = path.parent().unwrap_or(path);
+    (folder.file_name().map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().to_string()), false)
+}
+
 /// Whether this is an iPad, for what is named after the device.
 #[cfg(target_os = "ios")]
 pub fn is_pad() -> bool {
@@ -1693,6 +1795,55 @@ pub fn interface_style(window: &gpui::Window, appearance: &str) {
 }
 #[cfg(not(target_os = "ios"))]
 pub fn interface_style(_window: &gpui::Window, _appearance: &str) {}
+
+/// The opening screen kept over the window as it comes up, the same
+/// picture on the same ground in the same place (`UILaunchScreen` in
+/// `ios/Info.plist`), then faded off the app once it has drawn. The
+/// system takes its own away at once, so the app came in with a blink.
+/// It takes no touch: what is under it answers from the first moment.
+#[cfg(target_os = "ios")]
+pub fn opening(window: &gpui::Window) {
+    use objc2::{msg_send, MainThreadMarker};
+    use objc2_foundation::NSString;
+    use objc2_ui_kit::{UIColor, UIImage, UIImageView, UIScreen, UITraitEnvironment as _, UIView, UIViewAutoresizing, UIViewContentMode};
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    /// How long it stands over the drawn app, and how long it fades.
+    const STAND: f64 = 0.45;
+    const FADE: f64 = 0.35;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
+    let RawWindowHandle::UiKit(handle) = handle.as_raw() else { return };
+    // SAFETY: the handle's view is the window's own UIView, alive while the window is, and this is the main thread.
+    let host: &UIView = unsafe { handle.ui_view.cast().as_ref() };
+    let (ground, mark) = (NSString::from_str("LaunchGround"), NSString::from_str("LaunchMark"));
+    let cover = UIView::initWithFrame(mtm.alloc(), host.bounds());
+    // As the system drew its own, whatever appearance Onyx is set to.
+    #[allow(deprecated)]
+    let screen = UIScreen::mainScreen(mtm);
+    // SAFETY: read on the main thread.
+    cover.setOverrideUserInterfaceStyle(unsafe { screen.traitCollection().userInterfaceStyle() });
+    cover.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
+    cover.setUserInteractionEnabled(false);
+    cover.setBackgroundColor(UIColor::colorNamed(&ground).as_deref());
+    let picture = UIImageView::initWithImage(mtm.alloc(), UIImage::imageNamed(&mark).as_deref());
+    picture.setContentMode(UIViewContentMode::Center);
+    picture.setFrame(cover.bounds());
+    picture.setAutoresizingMask(UIViewAutoresizing::FlexibleWidth | UIViewAutoresizing::FlexibleHeight);
+    cover.addSubview(&picture);
+    // On the window's own view, which is in no window yet, over whatever
+    // glass is laid on it after.
+    cover.layer().setZPosition(1000.);
+    host.addSubview(&cover);
+    let (fading, over) = (cover.clone(), cover);
+    let change = block2::RcBlock::new(move || fading.setAlpha(0.));
+    let done = block2::RcBlock::new(move |_: objc2::runtime::Bool| over.removeFromSuperview());
+    // SAFETY: UIView's class method with two blocks UIKit copies, allowing presses as it runs (1 << 1), on the main thread.
+    unsafe {
+        let _: () = msg_send![<UIView as objc2::ClassType>::class(), animateWithDuration: FADE, delay: STAND, options: 2usize, animations: &*change, completion: &*done];
+    }
+}
+#[cfg(not(target_os = "ios"))]
+pub fn opening(_window: &gpui::Window) {}
 
 /// For a probe: words typed as an iPhone's keyboard types them, handed by
 /// UIKit's own `insertText:` to the view that has the keyboard, or with no
@@ -2747,4 +2898,20 @@ impl Frame {
         None
     }
     pub fn paint(&self, _: gpui::Point<gpui::Pixels>, _: &mut gpui::Window) {}
+}
+
+#[cfg(test)]
+mod tests {
+    use super::kept_in;
+
+    #[test]
+    fn a_container_is_named_by_where_it_is_kept() {
+        let home = onyx_core::paths::home();
+        let cloud = home.join("Library").join("Mobile Documents");
+        for folder in ["iCloud~com~alkalinesoftware~onyx/Documents", "com~apple~CloudDocs", "com~apple~CloudDocs/Onyx", "com~apple~CloudDocs/Work/Onyx"] {
+            assert_eq!(kept_in(&cloud.join(folder)), ("iCloud".to_string(), true), "{folder}");
+        }
+        assert_eq!(kept_in(&home.join("Documents").join("Onyx")), ("Documents".to_string(), false));
+        assert_eq!(kept_in(&home.join("Notes").join("Documents")), ("Notes".to_string(), false));
+    }
 }

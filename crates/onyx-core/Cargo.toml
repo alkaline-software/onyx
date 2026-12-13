@@ -38,18 +38,12 @@ hayro = "0.7"
 # Typst already brings.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
 
-# The folders' watcher on an iPhone and an iPad (`watch.rs`).
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-# What an iPhone and an iPad have another way, or not at all.
-[target.'cfg(not(target_os = "ios"))'.dependencies]
 # A note set as a PDF, a Word document or a web page (`pdf.rs`,
 # `docx.rs`, `web.rs`): Typst's compiler, its PDF writer and its drawing
 # of a page for the preview, and MiTeX, which writes LaTeX math as
 # Typst's; fontdb finds a font of the machine's by its name; comemo is
-# Typst's cache. Export and printing are not on an iPhone or an iPad yet
-# (`docs/ios.md`), so none of it is built there.
+# Typst's cache. An iPhone and an iPad make the PDF alone, for Share
+# (`docs/ios.md`).
 typst = "0.15.1"
 typst-layout = "0.15.1"
 typst-pdf = "0.15.1"
@@ -57,6 +51,13 @@ typst-render = "0.15.1"
 mitex = "0.2.4"
 fontdb = "0.23"
 comemo = "0.5"
+
+# The folders' watcher on an iPhone and an iPad (`watch.rs`).
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# What an iPhone and an iPad have another way, or not at all.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
 # A note deleted goes to the system's trash, never straight off the disk.
 trash = "5"
 # The vault's folder watched, so the tree and an open note follow the disk.

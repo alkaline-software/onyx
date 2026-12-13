@@ -1,7 +1,6 @@
 //! Onyx's core: everything without a window. The app crate draws it;
 //! the CLI (`onyx-core`) runs each part from a terminal.
 
-#[cfg(not(target_os = "ios"))]
 pub mod attach;
 pub mod check;
 pub mod config;
@@ -15,11 +14,11 @@ pub mod marks;
 pub mod merge;
 mod packs;
 pub mod paths;
-#[cfg(not(target_os = "ios"))]
 pub mod pdf;
 pub mod preview;
 pub mod process;
-#[cfg(not(target_os = "ios"))]
+// Word and the web page alone use most of it.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 mod reading;
 pub mod rhythm;
 pub mod search;

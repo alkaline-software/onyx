@@ -103,6 +103,32 @@ pub fn small_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Into
     choice_pill(id, icon, label, kind, off, theme).h(px(24.)).px(px(10.)).gap(px(5.)).text_size(px(12.))
 }
 
+/// A page's own button, after emaki's Open a Project: its icon on a disc
+/// of the accent, its name, and its keys where there is a keyboard to
+/// press them on. `h` is how tall it stands; not `ready`, it is pale and
+/// answers nothing.
+pub fn disc_pill(id: &'static str, icon: &'static str, label: &str, keys: Option<&str>, h: f32, ready: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
+    let wash = theme.foreground.opacity(0.06);
+    let disc = (h * 2. / 3.).round();
+    let inset = (h - disc) / 2. - 1.;
+    h_flex()
+        .id(id)
+        .flex_shrink_0()
+        .h(px(h))
+        .pl(px(inset))
+        .pr(px(h / 3. + 1.))
+        .gap(px(h / 4.))
+        .items_center()
+        .rounded_full()
+        .border_1()
+        .border_color(theme.foreground.opacity(0.16))
+        .when(!ready, |d| d.opacity(0.4))
+        .when(ready, |d| d.cursor_pointer().hover(move |s| s.bg(wash)).children(press_light(h / 2.)))
+        .child(div().size(px(disc)).flex_shrink_0().rounded_full().bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path(icon).with_size(px((disc * 0.6).round())).text_color(theme.primary_foreground)))
+        .child(div().text_size(px(if in_hand() { 15. } else { hand(13.) })).font_weight(FontWeight::MEDIUM).text_color(theme.foreground).child(label.to_string()))
+        .children(keys.map(|k| kbd_hint(k, theme)))
+}
+
 /// The app's name, as a sidebar's wordmark or About's title has it: in
 /// its own face, the regular drawn twice half a pixel apart for a weight
 /// between regular and bold, which Optima does not have.
@@ -307,6 +333,30 @@ pub fn in_hand() -> bool {
     HAND.with(std::cell::Cell::get)
 }
 
+/// The menu bar note's measures against the main window's: what takes a
+/// row's 13 points to 12. Its card is small, and what is in it was as
+/// large as in the whole window.
+pub const LESS: f32 = 12. / 13.;
+
+thread_local! {
+    static SMALL: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// While this is held, `hand` and `hand_exact` give the menu bar note's
+/// measures: for as long as its frame is built, and wherever its row of
+/// tabs is figured (`Tabs::small`).
+pub struct Small(bool);
+
+pub fn small() -> Small {
+    Small(SMALL.with(|s| s.replace(true)))
+}
+
+impl Drop for Small {
+    fn drop(&mut self) {
+        SMALL.with(|s| s.set(self.0));
+    }
+}
+
 /// Whether the main window is compact (`docs/window.md`, A compact
 /// window): its layout, not its sizes, which `in_hand` says.
 pub fn compact() -> bool {
@@ -322,11 +372,11 @@ pub fn full_width() -> bool {
 }
 
 /// A measure made for a pointer as a hand wants it: the same on a Mac,
-/// and in a compact window larger by what takes a row's 13 points to 16,
+/// a little smaller in its menu bar note (`small`), and in a compact window larger by what takes a row's 13 points to 16,
 /// to the half point. The sidebar's and the menus' sizes, heights, icons
 /// and gaps all go through it, so they keep their proportions.
 pub fn hand(x: f32) -> f32 {
-    if in_hand() { (x * 16. / 13. * 2.).round() / 2. } else { x }
+    if in_hand() || SMALL.with(std::cell::Cell::get) { (hand_exact(x) * 2.).round() / 2. } else { x }
 }
 
 thread_local! {
@@ -445,7 +495,13 @@ pub fn press_light(radius: f32) -> Option<AnyElement> {
 /// (the tabs' widths and where the plate stands under them), where a
 /// rounded part and a rounded sum would part by a fraction.
 pub fn hand_exact(x: f32) -> f32 {
-    if in_hand() { x * 16. / 13. } else { x }
+    if in_hand() {
+        x * 16. / 13.
+    } else if SMALL.with(std::cell::Cell::get) {
+        x * LESS
+    } else {
+        x
+    }
 }
 
 /// A hover's label, with the keys it names on caps: what every

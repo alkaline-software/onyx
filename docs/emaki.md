@@ -15,9 +15,9 @@ The person's Emaki beside the note, for asking an agent about the vault. About `
 
 ## What it does
 
-⌘⇧A, the View menu's Emaki and the strip's button (`icons/emaki.svg`) open it at the page's right: a sheet as the source's is, with a grip as the source's has, at a width of its own (`emaki_w`, kept; `EMAKI_W` to begin with, never under `EMAKI_LEAST`). Whether it shows is not kept past a launch. The first opening starts Emaki, which takes a second or two with its icon pale in the place; after that its copy runs on behind a place put away, its sessions with it, until Onyx quits or its window closes, and the panel is there at once. Nothing is drawn for it while it is put away or the window is out of sight (`sync`).
+⌘⇧A, the View menu's Emaki and the strip's button (`icons/emaki.svg`, the app's scroll) open it at the page's right: a sheet as the source's is, with a grip as the source's has, at a width of its own (`emaki_w`, kept; `EMAKI_W` to begin with, never under `EMAKI_LEAST`). Whether it shows is not kept past a launch. The first opening starts Emaki, which takes a second or two with its icon pale in the place; after that its copy runs on behind a place put away, its sessions with it, until Onyx quits or its window closes, and the panel is there at once. Nothing is drawn for it while it is put away or the window is out of sight (`sync`).
 
-It has the vault's sessions and nothing else: Emaki keeps a panel to its folder. Another vault opened is told to it as its folder.
+It has the vault's sessions and nothing else: Emaki keeps a panel to its folder, which is always the vault's own, however deep the note showing is. Another vault opened is told to it as its folder.
 
 The keyboard goes to the composer as it opens and back to the note as it goes. The pointer, the wheel, files dropped on it and an input method's words are handed on. A gesture begun in it is its own wherever the pointer is carried (`Scrollers::name_own`). A link in a conversation to a note, a picture or a PDF of the vault's opens here in a tab (`open_from_emaki`). Files to attach are chosen in Onyx's own panel (`choose`), since Emaki's app is not in front.
 

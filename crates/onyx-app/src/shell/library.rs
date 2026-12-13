@@ -8,11 +8,13 @@
 //! switch at the foot, as Emaki's computers' (a compact window's drawer
 //! has the switch and the tabs over the card and no band). The
 //! assets' card lists every file of the folder
-//! by its kind (`preview::kind`), a row each: a picture's with its small
+//! by its type (`preview::FileType`), each type a row that opens and shuts
+//! over its files, all shut to begin with, a row each: a picture's with its small
 //! square in the icon's place, on a taller row. A press opens the file in a
 //! tab (`open_asset`), drawn as a note is wherever it reads as markdown,
 //! and as itself where it is a picture, a PDF, a video or a sound.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -24,7 +26,7 @@ use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
-use onyx_core::preview::{self, Kind};
+use onyx_core::preview::{self, FileType};
 use onyx_core::vault;
 
 use super::{edge_fade, page_ground, tree_row_h, Shell, Tab, ROW_BREATH};
@@ -38,8 +40,6 @@ use crate::widgets::{small_pill, swallow_click, Press, FOLD_ANIM};
 /// A picture's row: taller than a file's, so its small square is large
 /// enough to tell one picture from another.
 const PICTURE_ROW_H: f32 = 47.;
-/// A kind's name over its rows in the Assets card.
-const LABEL_H: f32 = 34.;
 const THUMB: f32 = 34.;
 /// The pixels a square is drawn from: three times its size, for a Retina screen and a little more.
 const THUMB_PX: u32 = 102;
@@ -74,7 +74,9 @@ impl SideView {
 /// the folder changes, and each picture's small square once it is drawn.
 #[derive(Default)]
 pub(crate) struct Library {
-    pub files: Vec<(PathBuf, Kind)>,
+    pub files: Vec<(PathBuf, FileType)>,
+    /// The types open in the card.
+    pub folds: Folds,
     /// A picture's square: `None` while it is being drawn or could not be.
     pub thumbs: HashMap<PathBuf, Option<Arc<RenderImage>>>,
     pub scroll: ScrollHandle,
@@ -83,6 +85,29 @@ pub(crate) struct Library {
     pub kept: Option<Entity<crate::pictures::Kept>>,
     /// An older `.assets` being moved into `.onyx/assets` (`gather_assets`).
     pub gathering: bool,
+}
+
+/// The types of each vault's assets pressed in a list of them, whether
+/// each is open, and since when. One never pressed is shut. The Assets card
+/// and the vault's page have one each.
+#[derive(Default)]
+pub(crate) struct Folds(RefCell<HashMap<(PathBuf, FileType), (bool, Instant)>>);
+
+impl Folds {
+    /// A type opened, or shut.
+    pub fn turn(&self, vault: &Path, of: FileType) {
+        let mut all = self.0.borrow_mut();
+        let at = all.entry((vault.to_path_buf(), of)).or_insert((false, Instant::now()));
+        *at = (!at.0, Instant::now());
+    }
+
+    /// Whether a type is open, and how much of its files shows: 1 open, 0
+    /// shut, between the two on its way.
+    pub fn at(&self, vault: &Path, of: FileType) -> (bool, f32) {
+        let Some((open, since)) = self.0.borrow().get(&(vault.to_path_buf(), of)).copied() else { return (false, 0.) };
+        let t = ease_out_quint()((since.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()).min(1.));
+        (open, if open { t } else { 1. - t })
+    }
 }
 
 /// What a tab of an asset holds besides its editor.
@@ -157,12 +182,24 @@ fn name_of(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
 }
 
-fn kind_title(kind: Kind) -> &'static str {
-    match kind {
-        Kind::Picture => t("Pictures"),
-        Kind::Document => t("Documents"),
-        Kind::Media => t("Media"),
-        Kind::Other => t("Other"),
+/// A type's name over its files. A format's own name is the same in every
+/// language.
+pub(super) fn type_title(of: FileType) -> &'static str {
+    match of {
+        FileType::Picture => t("Pictures"),
+        FileType::Pdf => "PDF",
+        FileType::Word => "Word",
+        FileType::PowerPoint => "PowerPoint",
+        FileType::Table => t("Tables"),
+        FileType::Markdown => "Markdown",
+        FileType::Text => t("Plain Text"),
+        FileType::Ebook => t("E-books"),
+        FileType::Html => "HTML",
+        FileType::Code => t("Code"),
+        FileType::Audio => t("Audio"),
+        FileType::Video => t("Video"),
+        FileType::Archive => t("Archives"),
+        FileType::Other => t("Other"),
     }
 }
 
@@ -200,8 +237,8 @@ impl Shell {
             vault::asset_files(&root)
                 .into_iter()
                 .map(|p| {
-                    let k = preview::kind(&p);
-                    (p, k)
+                    let of = FileType::of(&p);
+                    (p, of)
                 })
                 .collect::<Vec<_>>()
         });
@@ -219,12 +256,13 @@ impl Shell {
 
     /// Each picture's square not drawn yet, drawn off the main thread, two
     /// at a time (`layout::DECODING`), and only while the Assets card is
-    /// open: a vault opened on its notes reads none of its pictures.
+    /// open with its pictures: a vault opened on its notes reads none.
     fn draw_thumbs(&mut self, cx: &mut Context<Self>) {
-        if self.side_view != SideView::Assets {
+        let Some(root) = self.vault_root().filter(|_| self.side_view == SideView::Assets) else { return };
+        if !self.library.folds.at(root, FileType::Picture).0 {
             return;
         }
-        let wanted: Vec<PathBuf> = self.library.files.iter().filter(|(p, k)| *k == Kind::Picture && !is_svg(p) && !self.library.thumbs.contains_key(p)).map(|(p, _)| p.clone()).collect();
+        let wanted: Vec<PathBuf> = self.library.files.iter().filter(|(p, k)| *k == FileType::Picture && !is_svg(p) && !self.library.thumbs.contains_key(p)).map(|(p, _)| p.clone()).collect();
         for path in wanted {
             self.library.thumbs.insert(path.clone(), None);
             let task = cx.background_spawn({
@@ -608,11 +646,9 @@ impl Shell {
         // A vault is made in the container: with none, the way to one.
         if self.container().is_some() {
             entries.push(Entry::choice("new", "icons/plus.svg", t("New Vault…")));
-        } else {
-            entries.push(Entry::choice("container", "icons/folder-open.svg", t("Choose Container…")));
         }
-        if open.is_some() {
-            entries.push(Entry::choice("close", "icons/close.svg", t("Close Vault")));
+        if crate::sys::fixed_container().is_none() {
+            entries.push(Entry::choice("container", "icons/folder-open.svg", t("Choose Container…")));
         }
         if above {
             self.menus.show_above("vaults", at, width, entries);
@@ -632,8 +668,8 @@ impl Shell {
 
     // -- the assets' card ---------------------------------------------------
 
-    /// The assets' card: a group of rows for each kind, pictures first,
-    /// each under its name; with none, one line.
+    /// The assets' card: a row for each type of file there is
+    /// (`type_row`), pictures first, its files under it while it is open.
     pub(crate) fn render_assets(&self, theme: &gpui_component::Theme, ground: Hsla, cx: &mut Context<Self>) -> AnyElement {
         self.scrollers.name(&self.library.scroll);
         // Only the rows in view, and a little past, are drawn, as the
@@ -641,34 +677,32 @@ impl Shell {
         let view = f32::from(self.library.scroll.bounds().size.height);
         let top = -f32::from(self.library.scroll.offset().y);
         let (from, to) = if view > 0. { (top - super::TREE_OVER, top + view + super::TREE_OVER) } else { (0., super::TREE_FIRST) };
-        let (mut y, mut gap) = (0., 0.);
+        let root = self.vault_root().unwrap_or(Path::new(""));
+        let mut y = 0.;
         let mut sections: Vec<AnyElement> = Vec::new();
-        for kind in [Kind::Picture, Kind::Document, Kind::Media, Kind::Other] {
-            let count = self.library.files.iter().filter(|(_, k)| *k == kind).count();
+        for of in FileType::ALL {
+            let count = self.library.files.iter().filter(|(_, k)| *k == of).count();
             if count == 0 {
                 continue;
             }
-            let label = div().h(px(LABEL_H)).flex_shrink_0().px(px(6.)).pt(px(10.)).pb(px(6.)).text_size(px(hand(11.))).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(format!("{}  {}", kind_title(kind), count));
-            let row_h = if kind == Kind::Picture { PICTURE_ROW_H } else { tree_row_h() };
-            let mut rows: Vec<AnyElement> = Vec::new();
-            y += LABEL_H;
-            for (p, _) in self.library.files.iter().filter(|(_, k)| *k == kind) {
-                if y + row_h > from && y < to {
-                    if gap > 0. {
-                        rows.push(div().h(px(gap)).flex_shrink_0().into_any_element());
-                        gap = 0.;
-                    }
-                    rows.push(self.render_asset_row(p, kind == Kind::Picture, theme, cx));
-                } else {
-                    gap += row_h;
+            let (open, t) = self.library.folds.at(root, of);
+            sections.push(self.type_row(of, open, count, theme, cx));
+            y += tree_row_h();
+            if t == 0. {
+                continue;
+            }
+            // The files in view of as much of them as the fold has let out.
+            let row_h = if of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
+            let tall = (count as f32 * row_h * t).round();
+            let mut group = div().relative().w_full().h(px(tall)).flex_shrink_0().overflow_hidden();
+            for (i, (p, _)) in self.library.files.iter().filter(|(_, k)| *k == of).enumerate() {
+                let at = i as f32 * row_h;
+                if at < tall && y + at + row_h > from && y + at < to {
+                    group = group.child(div().absolute().left_0().w_full().top(px(at)).child(self.render_asset_row(p, of == FileType::Picture, theme, cx)));
                 }
-                y += row_h;
             }
-            if gap > 0. {
-                rows.push(div().h(px(gap)).flex_shrink_0().into_any_element());
-                gap = 0.;
-            }
-            sections.push(v_flex().child(label).child(v_flex().children(rows)).into_any_element());
+            sections.push(group.when(t < 1., |d| d.child(crate::widgets::next_frame())).into_any_element());
+            y += tall;
         }
         div()
             .relative()
@@ -679,6 +713,7 @@ impl Shell {
                     .id("assets-list")
                     .size_full()
                     .px(px(if crate::widgets::in_hand() { 8. } else { SIDE_INSET }))
+                    .pt(px(super::LIST_TOP))
                     .pb(px(12.))
                     .relative()
                     .top(self.scrollers.stretch_of(&self.library.scroll))
@@ -689,6 +724,48 @@ impl Shell {
             .child(edge_fade(&self.library.scroll, ground, true, px(0.)))
             .child(edge_fade(&self.library.scroll, ground, false, px(9.)))
             .vertical_scrollbar(&self.library.scroll)
+            .into_any_element()
+    }
+
+    /// A type's row, a folder's of the tree: the chevron, the type's icon
+    /// in color, its name and how many files are under it. A press shows
+    /// them and puts them away.
+    fn type_row(&self, of: FileType, open: bool, count: usize, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let cols = super::tree_cols();
+        let hover_bg = theme.foreground.opacity(0.07);
+        div()
+            .id(ElementId::Name(format!("asset-type-{of:?}").into()))
+            .group("asset-row")
+            .h(px(tree_row_h()))
+            .flex_shrink_0()
+            .py(px(ROW_BREATH))
+            .text_size(px(hand(13.)))
+            .text_color(theme.foreground.opacity(0.88))
+            .cursor_pointer()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .on_click(cx.listener(move |this, _, window, cx| {
+                swallow_click(window, cx);
+                if let Some(root) = this.vault_root().map(Path::to_path_buf) {
+                    this.library.folds.turn(&root, of);
+                    this.draw_thumbs(cx);
+                    cx.notify();
+                }
+            }))
+            .child(
+                h_flex()
+                    .size_full()
+                    .pl(px(cols.lead))
+                    .pr(px(cols.trail + 4.))
+                    .gap(px(hand(6.)))
+                    .items_center()
+                    .rounded(px(hand(7.)))
+                    .group_hover("asset-row", move |s| s.bg(hover_bg))
+                    .children(crate::widgets::press_light(hand(7.)))
+                    .child(div().w(px(cols.col)).flex_shrink_0().flex().justify_center().child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground)))
+                    .child(crate::file_icons::of_type(of, true, hand(16.)).size(px(hand(16.))).flex_shrink_0())
+                    .child(div().flex_1().min_w_0().truncate().child(type_title(of)))
+                    .child(div().flex_shrink_0().text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(count.to_string())),
+            )
             .into_any_element()
     }
 
@@ -704,8 +781,7 @@ impl Shell {
             _ => false,
         };
         let mark: AnyElement = if !picture {
-            let icon = crate::file_icons::picture(&name, false, false, true, hand(16.)).size(px(hand(16.))).flex_shrink_0();
-            if crate::widgets::in_hand() { icon.into_any_element() } else { div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(icon).into_any_element() }
+            crate::file_icons::of_file(&name, true, hand(16.)).size(px(hand(16.))).flex_shrink_0().into_any_element()
         } else {
             let square: AnyElement = if let Some(kept) = self.library.kept.as_ref().filter(|_| is_svg(path)) {
                 img(crate::pictures::through(kept, ImageSource::Resource(Resource::Path(path.to_path_buf().into())), THUMB_PX)).size_full().object_fit(ObjectFit::Contain).into_any_element()
@@ -714,6 +790,8 @@ impl Shell {
             } else {
                 match self.library.thumbs.get(path).cloned().flatten() {
                     Some(drawn) => fade_keyed(format!("thumb-{}", path.display()), img(drawn).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+                    // A HEIC photo, which only a Mac's system reads here.
+                    None if !cfg!(target_os = "macos") && preview::kind(path) != preview::Kind::Picture => div().size_full().flex().items_center().justify_center().child(crate::file_icons::of_type(FileType::Picture, true, 16.).size(px(16.))).into_any_element(),
                     None => div().into_any_element(),
                 }
             };
@@ -723,16 +801,13 @@ impl Shell {
         // As the tree's rows: the row takes the press, its plate is lit a
         // little in from its top and foot.
         let hover_bg = theme.foreground.opacity(0.07);
+        // A level under its type's row, as a folder's in the tree.
+        let cols = super::tree_cols();
         let plate = h_flex()
             .size_full()
-            // On a Mac a picture's square starts at the first column and
-            // a file's icon is centered in it (`render_asset_row`).
-            .px(px(match (crate::widgets::in_hand(), picture) {
-                (true, true) => 5.,
-                (true, false) => 8.,
-                (false, _) => SIDE_LEAD - SIDE_INSET,
-            }))
-            .gap(px(if picture { 8. } else { 6. }))
+            .pl(px(cols.lead + cols.step + cols.col + hand(6.)))
+            .pr(px(cols.trail))
+            .gap(px(if picture { 8. } else { hand(6.) }))
             .items_center()
             .rounded(px(7.))
             .when(chosen, |d| d.bg(theme.foreground.opacity(0.13)))
@@ -778,6 +853,7 @@ impl Shell {
         entries.extend([
             Entry::choice("open-app", "icons/external-link.svg", t("Open with Default App")),
             Entry::choice("reveal", "icons/folder-open.svg", t(crate::sys::REVEAL_LABEL)),
+            Entry::choice("share", "icons/share.svg", t("Share…")),
             Entry::Rule,
             Entry::choice("copy-link", "icons/link.svg", t("Copy Link")),
             Entry::choice("copy-path", "icons/link.svg", t("Copy Path")),
@@ -796,6 +872,8 @@ impl Shell {
             "open" => self.open_asset(path, window, cx),
             "open-app" => self.open_outside(&path.to_string_lossy()),
             "reveal" => crate::sys::reveal(&path),
+            #[cfg(target_os = "ios")]
+            "share" => self.share(path, window, cx),
             // The link a note would write for it, from the note showing.
             "copy-link" => {
                 let from = self.shown.clone().filter(|p| vault::is_note(p)).or_else(|| self.vault_root().map(|r| r.join("note.md"))).unwrap_or_default();
@@ -959,7 +1037,7 @@ impl Shell {
     /// the window's over it, and once the page has faded in: the system's
     /// view is drawn over the window's drawing.
     pub(crate) fn sync_players(&mut self, window: &mut Window) {
-        let over = self.menus.open.is_some() || self.search_open || self.new_vault.is_some() || self.export.is_some() || self.rail_fly.is_some();
+        let over = self.menus.open.is_some() || self.search_open || self.export.is_some() || self.rail_fly.is_some();
         let shown = self.shown.clone();
         // The keyboard back to the window as a player goes from sight, not
         // at every frame one stays hidden: a call into the system a frame.
@@ -984,7 +1062,7 @@ impl Shell {
     pub(crate) fn render_asset(&mut self, path: &Path, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let Some(asset) = self.tabs.iter().find(|t| t.path == path).and_then(|t| t.asset.as_ref()) else { return div().into_any_element() };
-        let icon = crate::file_icons::picture(&name_of(path), false, false, theme.mode.is_dark(), 48.);
+        let icon = crate::file_icons::of_file(&name_of(path), theme.mode.is_dark(), 48.);
         let body: AnyElement = match &asset.body {
             Body::Reading | Body::Words => div().into_any_element(),
             Body::Frame(frame) => div().size_full().p(px(ASSET_PAD)).child(frame.clone()).into_any_element(),
@@ -1122,9 +1200,7 @@ pub(crate) fn vault_renamed(old: &Path, new: &Path, cx: &mut App) {
     forget_vaults();
     let moves = [(old.to_path_buf(), new.to_path_buf())];
     let mut ui = crate::ui_state::UiState::load();
-    for p in ui.recent_vaults.iter_mut().chain(ui.unfolded.iter_mut()) {
-        *p = vault::moved_path(p, &moves);
-    }
+    ui.follow(&moves);
     ui.save_later();
     crate::menubar::moved(&moves, cx);
 }
@@ -1140,8 +1216,7 @@ pub(crate) fn trash_vault(root: &Path) -> Result<(), String> {
     }
     forget_vaults();
     let mut ui = crate::ui_state::UiState::load();
-    ui.recent_vaults.retain(|p| !p.starts_with(root));
-    ui.unfolded.retain(|p| !p.starts_with(root));
+    ui.forget(root);
     if ui.menu_vault.as_deref().is_some_and(|p| p.starts_with(root)) {
         ui.menu_vault = None;
     }
@@ -1219,10 +1294,6 @@ pub(crate) fn block_grounds(under: Hsla, theme: &gpui_component::Theme) -> (Hsla
     (face, face.blend(theme.foreground.opacity(0.06)), theme.foreground.opacity(0.1))
 }
 
-/// A vault's block: its row over its tree, and its row in the list of
-/// vaults, each well taller than a folder's.
-pub(crate) const VAULT_BLOCK_H: f32 = 48.;
-
 /// A vault's ink: the color it was given, else none, the muted ink, as
 /// the picker's empty swatch says; the accent is the app's, not a vault's.
 pub(crate) fn vault_ink(root: &Path, theme: &gpui_component::Theme, cx: &mut App) -> Hsla {
@@ -1241,35 +1312,9 @@ pub(crate) struct BlockSize {
 }
 
 impl BlockSize {
-    pub const MENU: Self = Self { h: SWITCH_ROW_H + 2., mark: 17., text: 13. };
-}
-
-/// A vault in a list of vaults (the menu bar note's, with no vault
-/// shown): a gray block with an edge, its mark and its name, for the
-/// caller to give its press.
-#[allow(clippy::too_many_arguments)]
-pub(crate) fn vault_block(id: impl Into<ElementId>, root: &Path, name: &str, size: BlockSize, under: Hsla, listed: bool, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
-    let (face, lit, edge) = block_grounds(under, theme);
-    let mark = vault_badge(root, name, size.mark, theme, cx);
-    h_flex()
-        .id(id.into())
-        .relative()
-        .flex_shrink_0()
-        .h(px(size.h))
-        .pl(px(size.h * 0.2))
-        .pr(px(6.))
-        .gap(px(size.h * 0.2))
-        .items_center()
-        .rounded(px(10.))
-        .border_1()
-        .border_color(edge)
-        .bg(if listed { lit } else { face })
-        .text_size(px(size.text))
-        .cursor_pointer()
-        .hover(move |s| s.bg(lit))
-        .children(crate::widgets::press_light(10.))
-        .child(mark)
-        .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name.to_string()))
+    pub fn menu() -> Self {
+        Self { h: hand(SWITCH_ROW_H) + 2., mark: hand(17.), text: hand(13.) }
+    }
 }
 
 /// The vault switch's row, inside its card's edge and padding: Emaki's
@@ -1422,7 +1467,7 @@ pub(crate) fn vault_root_row(id: &'static str, root: &Path, name: &str, field: O
         .font_weight(FontWeight::SEMIBOLD)
         .text_color(theme.foreground)
         // On a Mac the mark is centered in the sidebar's first column.
-        .child(if in_hand { mark } else { div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(mark) })
+        .child(if in_hand { mark } else { div().w(px(hand(SIDE_COL))).flex_shrink_0().flex().justify_center().child(mark) })
         .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(name.to_string()).into_any_element()))
 }
 

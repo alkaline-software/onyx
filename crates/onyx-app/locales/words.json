@@ -1,4 +1,22 @@
 {
+  "A container is a folder that keeps all your vaults together.": {
+    "zh-Hans": "容器是一个文件夹，你的仓库都放在里面。",
+    "zh-Hant": "容器是一個檔案夾，你的儲存庫都放在裡面。",
+    "ja": "コンテナは、すべての保管庫をまとめて入れるフォルダです。",
+    "ko": "컨테이너는 모든 보관소를 함께 담는 폴더입니다.",
+    "fr": "Un conteneur est un dossier qui réunit tous vos coffres.",
+    "de": "Ein Container ist ein Ordner, der alle Ihre Tresore enthält.",
+    "es": "Un contenedor es una carpeta que reúne todas tus bóvedas."
+  },
+  "A vault is a folder of notes. Each one has its own tab.": {
+    "zh-Hans": "仓库是存放笔记的文件夹。每个仓库有自己的标签页。",
+    "zh-Hant": "儲存庫是存放筆記的檔案夾。每個儲存庫有自己的分頁。",
+    "ja": "保管庫はノートを入れるフォルダです。それぞれにタブがあります。",
+    "ko": "보관소는 노트를 담는 폴더입니다. 보관소마다 탭이 있습니다.",
+    "fr": "Un coffre est un dossier de notes. Chacun a son onglet.",
+    "de": "Ein Tresor ist ein Ordner mit Notizen. Jeder hat seinen eigenen Tab.",
+    "es": "Una bóveda es una carpeta de notas. Cada una tiene su pestaña."
+  },
   "About": {
     "zh-Hans": "关于",
     "zh-Hant": "關於",
@@ -152,6 +170,15 @@
     "de": "Auswählen",
     "es": "Elegir"
   },
+  "Choose a container to start.": {
+    "zh-Hans": "选择一个容器开始。",
+    "zh-Hant": "選擇一個容器開始。",
+    "ja": "コンテナを選んで始めましょう。",
+    "ko": "시작할 컨테이너를 선택하세요.",
+    "fr": "Choisissez un conteneur pour commencer.",
+    "de": "Wählen Sie einen Container, um zu beginnen.",
+    "es": "Elige un contenedor para empezar."
+  },
   "Choose…": {
     "zh-Hans": "选择…",
     "zh-Hant": "選擇…",
@@ -296,15 +323,6 @@
     "de": "Text kopieren",
     "es": "Copiar texto"
   },
-  "Create": {
-    "zh-Hans": "创建",
-    "zh-Hant": "建立",
-    "ja": "作成",
-    "ko": "만들기",
-    "fr": "Créer",
-    "de": "Erstellen",
-    "es": "Crear"
-  },
   "Custom": {
     "zh-Hans": "自定义",
     "zh-Hant": "自訂",
@@ -367,15 +385,6 @@
     "fr": "Supprimer le tableau",
     "de": "Tabelle löschen",
     "es": "Eliminar tabla"
-  },
-  "Documents": {
-    "zh-Hans": "文稿",
-    "zh-Hant": "文件",
-    "ja": "書類",
-    "ko": "문서",
-    "fr": "Documents",
-    "de": "Dokumente",
-    "es": "Documentos"
   },
   "Downloading… {percent}%": {
     "zh-Hans": "正在下载… {percent}%",
@@ -502,6 +511,24 @@
     "fr": "Rechercher…",
     "de": "Suchen…",
     "es": "Buscar…"
+  },
+  "Pictures and files go here…": {
+    "zh-Hans": "图片和文件会显示在这里…",
+    "zh-Hant": "圖片和檔案會顯示在這裡…",
+    "ja": "画像とファイルはここに表示されます…",
+    "ko": "사진과 파일이 여기에 표시됩니다…",
+    "fr": "Les images et les fichiers apparaîtront ici…",
+    "de": "Bilder und Dateien erscheinen hier…",
+    "es": "Las imágenes y los archivos aparecerán aquí…"
+  },
+  "Folders and notes go here…": {
+    "zh-Hans": "文件夹和笔记会显示在这里…",
+    "zh-Hant": "檔案夾和筆記會顯示在這裡…",
+    "ja": "フォルダとノートはここに表示されます…",
+    "ko": "폴더와 노트가 여기에 표시됩니다…",
+    "fr": "Les dossiers et les notes apparaîtront ici…",
+    "de": "Ordner und Notizen erscheinen hier…",
+    "es": "Las carpetas y las notas aparecerán aquí…"
   },
   "Font": {
     "zh-Hans": "字体",
@@ -836,15 +863,6 @@
     "de": "Ränder",
     "es": "Márgenes"
   },
-  "Media": {
-    "zh-Hans": "音视频",
-    "zh-Hant": "影音",
-    "ja": "メディア",
-    "ko": "미디어",
-    "fr": "Médias",
-    "de": "Medien",
-    "es": "Multimedia"
-  },
   "Medium Card": {
     "zh-Hans": "中卡片",
     "zh-Hant": "中卡片",
@@ -944,6 +962,15 @@
     "de": "{n} Objekte in den Papierkorb legen",
     "es": "Trasladar {n} ítems a la papelera"
   },
+  "New Container…": {
+    "zh-Hans": "新建容器…",
+    "zh-Hant": "新增容器…",
+    "ja": "新規コンテナ…",
+    "ko": "새 컨테이너…",
+    "fr": "Nouveau conteneur…",
+    "de": "Neuer Container…",
+    "es": "Nuevo contenedor…"
+  },
   "New Folder": {
     "zh-Hans": "新建文件夹",
     "zh-Hant": "新增檔案夾",
@@ -970,15 +997,6 @@
     "fr": "Nouvelle note (⌘N)",
     "de": "Neue Notiz (⌘N)",
     "es": "Nueva nota (⌘N)"
-  },
-  "New Vault": {
-    "zh-Hans": "新建仓库",
-    "zh-Hant": "新增儲存庫",
-    "ja": "新しい保管庫",
-    "ko": "새 보관소",
-    "fr": "Nouveau coffre",
-    "de": "Neuer Tresor",
-    "es": "Nueva bóveda"
   },
   "New Vault…": {
     "zh-Hans": "新建仓库…",
@@ -1259,6 +1277,60 @@
     "de": "Einsetzen",
     "es": "Pegar"
   },
+  "Tables": {
+    "zh-Hans": "表格",
+    "zh-Hant": "表格",
+    "ja": "表",
+    "ko": "표",
+    "fr": "Tableaux",
+    "de": "Tabellen",
+    "es": "Tablas"
+  },
+  "Plain Text": {
+    "zh-Hans": "纯文本",
+    "zh-Hant": "純文字",
+    "ja": "テキスト",
+    "ko": "일반 텍스트",
+    "fr": "Texte brut",
+    "de": "Reiner Text",
+    "es": "Texto sin formato"
+  },
+  "E-books": {
+    "zh-Hans": "电子书",
+    "zh-Hant": "電子書",
+    "ja": "電子書籍",
+    "ko": "전자책",
+    "fr": "Livres numériques",
+    "de": "E-Books",
+    "es": "Libros electrónicos"
+  },
+  "Audio": {
+    "zh-Hans": "音频",
+    "zh-Hant": "音訊",
+    "ja": "オーディオ",
+    "ko": "오디오",
+    "fr": "Audio",
+    "de": "Audio",
+    "es": "Audio"
+  },
+  "Video": {
+    "zh-Hans": "视频",
+    "zh-Hant": "影片",
+    "ja": "ビデオ",
+    "ko": "비디오",
+    "fr": "Vidéo",
+    "de": "Video",
+    "es": "Vídeo"
+  },
+  "Archives": {
+    "zh-Hans": "压缩文件",
+    "zh-Hant": "壓縮檔",
+    "ja": "アーカイブ",
+    "ko": "압축 파일",
+    "fr": "Archives",
+    "de": "Archive",
+    "es": "Archivos comprimidos"
+  },
   "Pictures": {
     "zh-Hans": "图片",
     "zh-Hant": "圖片",
@@ -1348,15 +1420,6 @@
     "fr": "Renommer",
     "de": "Umbenennen",
     "es": "Renombrar"
-  },
-  "Reopen Closed Note": {
-    "zh-Hans": "重新打开关闭的笔记",
-    "zh-Hant": "重新開啟關閉的筆記",
-    "ja": "閉じたノートを再び開く",
-    "ko": "닫은 노트 다시 열기",
-    "fr": "Rouvrir la note fermée",
-    "de": "Geschlossene Notiz wieder öffnen",
-    "es": "Reabrir la nota cerrada"
   },
   "Reopen Closed Tab": {
     "zh-Hans": "重新打开关闭的标签页",
@@ -1898,6 +1961,15 @@
     "de": "Updates",
     "es": "Actualizaciones"
   },
+  "Vaults go here…": {
+    "zh-Hans": "仓库会显示在这里…",
+    "zh-Hant": "儲存庫會顯示在這裡…",
+    "ja": "保管庫はここに表示されます…",
+    "ko": "보관소가 여기에 표시됩니다…",
+    "fr": "Les coffres apparaîtront ici…",
+    "de": "Tresore erscheinen hier…",
+    "es": "Las bóvedas aparecerán aquí…"
+  },
   "Version {version}": {
     "zh-Hans": "版本 {version}",
     "zh-Hant": "版本 {version}",
@@ -2077,15 +2149,6 @@
     "fr": "{studio} présente",
     "de": "{studio} präsentiert",
     "es": "{studio} presenta"
-  },
-  "↩ to create, Esc to cancel": {
-    "zh-Hans": "↩ 创建，Esc 取消",
-    "zh-Hant": "↩ 建立，Esc 取消",
-    "ja": "↩ で作成、Esc でキャンセル",
-    "ko": "↩ 만들기, Esc 취소",
-    "fr": "↩ pour créer, Esc pour annuler",
-    "de": "↩ zum Erstellen, Esc zum Abbrechen",
-    "es": "↩ para crear, Esc para cancelar"
   },
   "Clear": {
     "zh-Hans": "清除",
@@ -2474,15 +2537,6 @@
     "de": "Fenster anheften (⌘⇧P)",
     "es": "Fijar la ventana (⌘⇧P)"
   },
-  "Close Vault": {
-    "zh-Hans": "关闭仓库",
-    "zh-Hant": "關閉儲存庫",
-    "ja": "保管庫を閉じる",
-    "ko": "보관소 닫기",
-    "fr": "Fermer le coffre",
-    "de": "Tresor schließen",
-    "es": "Cerrar la bóveda"
-  },
   "Vaults": {
     "zh-Hans": "仓库",
     "zh-Hant": "儲存庫",
@@ -2518,15 +2572,6 @@
     "fr": "Code",
     "de": "Code",
     "es": "Código"
-  },
-  "Pick a vault to start.": {
-    "zh-Hans": "选择一个仓库开始。",
-    "zh-Hant": "選擇一個儲存庫開始。",
-    "ja": "保管庫を選んで始めましょう。",
-    "ko": "시작할 보관소를 선택하세요.",
-    "fr": "Choisissez un coffre pour commencer.",
-    "de": "Wählen Sie einen Tresor, um zu beginnen.",
-    "es": "Elige una bóveda para empezar."
   },
   "Create a vault to start.": {
     "zh-Hans": "新建一个仓库开始。",
@@ -2789,15 +2834,6 @@
     "de": "{name} ist nicht mehr an seinem Ort.",
     "es": "{name} ya no está donde estaba."
   },
-  "Editing Tools": {
-    "zh-Hans": "编辑工具",
-    "zh-Hant": "編輯工具",
-    "ja": "編集ツール",
-    "ko": "편집 도구",
-    "fr": "Outils d’édition",
-    "de": "Bearbeitungswerkzeuge",
-    "es": "Herramientas de edición"
-  },
   "Heading 1": {
     "zh-Hans": "一级标题",
     "zh-Hant": "標題 1",
@@ -2977,5 +3013,50 @@
     "fr": "Réessayer",
     "de": "Erneut versuchen",
     "es": "Reintentar"
+  },
+  "Share…": {
+    "zh-Hans": "共享…",
+    "zh-Hant": "分享…",
+    "ja": "共有…",
+    "ko": "공유…",
+    "fr": "Partager…",
+    "de": "Teilen …",
+    "es": "Compartir…"
+  },
+  "Making the PDF…": {
+    "zh-Hans": "正在生成 PDF…",
+    "zh-Hant": "正在製作 PDF…",
+    "ja": "PDFを作成中…",
+    "ko": "PDF 만드는 중…",
+    "fr": "Création du PDF…",
+    "de": "PDF wird erstellt …",
+    "es": "Creando el PDF…"
+  },
+  "The note could not be shared: {why}": {
+    "zh-Hans": "无法共享这篇笔记：{why}",
+    "zh-Hant": "無法分享這篇筆記：{why}",
+    "ja": "ノートを共有できませんでした: {why}",
+    "ko": "노트를 공유할 수 없습니다: {why}",
+    "fr": "La note n’a pas pu être partagée : {why}",
+    "de": "Die Notiz konnte nicht geteilt werden: {why}",
+    "es": "No se pudo compartir la nota: {why}"
+  },
+  "Today": {
+    "zh-Hans": "今天",
+    "zh-Hant": "今天",
+    "ja": "今日",
+    "ko": "오늘",
+    "fr": "Aujourd’hui",
+    "de": "Heute",
+    "es": "Hoy"
+  },
+  "Yesterday": {
+    "zh-Hans": "昨天",
+    "zh-Hant": "昨天",
+    "ja": "昨日",
+    "ko": "어제",
+    "fr": "Hier",
+    "de": "Gestern",
+    "es": "Ayer"
   }
 }

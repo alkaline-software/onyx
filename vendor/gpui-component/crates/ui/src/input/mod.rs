@@ -7,6 +7,7 @@ mod overlay;
 pub(crate) mod popovers;
 mod search;
 pub(crate) use search::init as search_init;
+pub use search::{FindWords, set_find_words};
 
 pub(crate) use clear_button::*;
 pub use content_type::*;

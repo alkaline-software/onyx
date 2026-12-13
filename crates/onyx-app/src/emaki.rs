@@ -33,7 +33,7 @@ pub(crate) const SHEET_R: f32 = 10.;
 /// with the window, the vault and the note. Every other is the panel's
 /// while the keyboard is in it.
 const WINDOWS: &[&str] = &[
-    "cmd-shift-a", "cmd-shift-m", "cmd-shift-f", "cmd-shift-b", "cmd-shift-h", "cmd-shift-n", "cmd-shift-o", "cmd-shift-p", "cmd-shift-e", "cmd-shift-w", "cmd-n", "cmd-p", "cmd-k", "cmd-q", "cmd-h", "cmd-alt-h", "cmd-m", "ctrl-cmd-f", "cmd-,",
+    "cmd-shift-a", "cmd-shift-m", "cmd-shift-b", "cmd-shift-h", "cmd-shift-n", "cmd-shift-o", "cmd-shift-p", "cmd-shift-e", "cmd-shift-w", "cmd-n", "cmd-p", "cmd-k", "cmd-q", "cmd-h", "cmd-alt-h", "cmd-m", "ctrl-cmd-f", "cmd-,",
 ];
 const SITE: &str = "https://emaki.lol";
 /// How long Emaki is waited for before it is said that it did not open.
