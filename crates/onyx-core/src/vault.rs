@@ -774,6 +774,9 @@ pub(crate) fn copy_file(from: &Path, to: &Path) -> io::Result<()> {
         may.set_readonly(false);
         fs::set_permissions(to, may)?;
     }
+    // A Mac and Windows copy a file's day with it; Linux writes today's.
+    #[cfg(not(any(target_os = "macos", target_os = "ios", windows)))]
+    fs::File::options().write(true).open(to)?.set_modified(fs::metadata(from)?.modified()?)?;
     Ok(())
 }
 
