@@ -36,7 +36,8 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - A note that has changes is never replaced by what the disk holds. (`docs/window.md`)
 - Nothing goes straight off the disk. (`docs/window.md`)
 - A loose file in a vault goes to its assets by itself, links and all, never while it is still being written, and never unasked in a folder Onyx has kept nothing in. (`docs/window.md`, Where a file belongs)
-- A container converted from Obsidian is a copy: nothing is written where it comes from, and every link leads where it led. (`docs/window.md`, From Obsidian)
+- The assets' folders are Onyx's, one a category and `unused`, kept by itself, links and all, and never while a note's words are not on the device. (`docs/window.md`, Assets)
+- A container converted from Obsidian is a copy: nothing is written where it comes from, every link leads where it led, and what gives way in Onyx's goes to the trash. (`docs/window.md`, From Obsidian)
 - A row's height goes by its kind, never by what stands in it or beside it, in a note and in a frame, from `Rhythm`. (`docs/editor.md`)
 - The editor never slices a line at a byte that is not a character's boundary, and the caret steps by grapheme (`lines::Doc`). (`docs/editor.md`)
 - Typed text arrives through gpui's input handler, never through a key binding, so an input method composes in place. (`docs/editor.md`)
@@ -67,7 +68,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 | You are about to touch | Read first |
 |---|---|
 | `editor.rs`, `editor/`, `embed.rs`, `viewer.rs`, `layout.rs`, `lines.rs`, `markdown.rs`, `tables.rs`, `source.rs`, `sublime.rs`; `onyx-core/src/rhythm.rs`, `html.rs`, `check.rs`: the live preview, the source pane, spacing, the caret, the keys, tables, HTML, pictures, spelling | `docs/editor.md` |
-| `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `shell/intake.rs`, `shell/obsidian.rs`, `panel.rs`, `tabs.rs`, `menubar.rs`, `note_menu.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `browse.rs`, `intake.rs`, `obsidian.rs`, `uses.rs`, `shortcut.rs` | `docs/window.md` |
+| `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `shell/intake.rs`, `shell/obsidian.rs`, `panel.rs`, `tabs.rs`, `menubar.rs`, `note_menu.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `browse.rs`, `intake.rs`, `shelves.rs`, `obsidian.rs`, `uses.rs`, `shortcut.rs` | `docs/window.md` |
 | `emaki.rs`, `vendor/gpui_apple/`, Emaki's panel beside the note; a new key of the window's, which the panel has to leave to it | `docs/emaki.md` |
 | `settings.rs`, `look.rs`, `fonts.rs`, `assets.rs`, `themes/onyx.json`, `scripts/icon/`; anything a person sees, new or changed | `docs/design.md`, then the doc of the part it is in |
 | `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |

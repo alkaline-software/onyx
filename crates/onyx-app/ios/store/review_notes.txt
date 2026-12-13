@@ -4,11 +4,11 @@ Onyx is a note-taking app for people who want to keep their notes as plain markd
 SETUP AND MAIN FEATURES
 No account, sign-in, demo credentials or sample files are needed.
 1. Launch the app. The first page says "Create a vault to start." Tap New Vault…, keep the name "Notes" or type another, and tap Return.
-2. The vault opens. Tap New Note and write. Markdown such as # Heading, **bold**, - [ ] task or a table is drawn as it reads; the marks show only on the line being written.
+2. The vault opens. Tap New Note, keep or type its name, tap Return and write. Markdown such as # Heading, **bold**, - [ ] task or a table is drawn as it reads; the marks show only on the line being written.
 3. Tap the sidebar button at the top left for the vault's files. Folders and notes can be added, renamed, moved and deleted, and a folder can have its own icon and color.
 4. Search across the vault from the search button.
 5. Settings (the gear): light or dark, accent color, typefaces (an extra typeface is downloaded when chosen), text size, language, and spelling and grammar.
-6. With iCloud Drive on, the vault is in Onyx's iCloud folder and a note changed on another device updates in place. Without iCloud it is kept on the device, in Files under On My iPhone, Onyx.
+6. With iCloud Drive on, the vault is in Onyx's iCloud folder and a note changed on another device updates in place. Without iCloud it is kept on the device, in Files under On My iPhone, Onyx. The button at the first page's lower left (iCloud, or On My iPhone) lists both places, and Choose Container… there picks any other folder in Files with the system's picker.
 
 EXTERNAL SERVICES
 - Apple iCloud Drive (the app's own iCloud container), to keep vaults on the user's devices.

@@ -39,6 +39,19 @@ pub enum Press {
     Primary,
     /// What cannot be taken back: the danger's ink and outline.
     Danger,
+    /// One that is another app's, in that app's color: its ink, its outline
+    /// and a wash of it.
+    Of(Gem),
+}
+
+/// The color of something that is another app's: the ink of its words, the
+/// wash they stand on, its outline, and the wash under the pointer.
+#[derive(Clone, Copy, PartialEq)]
+pub struct Gem {
+    pub ink: Hsla,
+    pub wash: Hsla,
+    pub edge: Hsla,
+    pub lit: Hsla,
 }
 
 /// The window's button: a pill with an icon before its word. Every
@@ -50,6 +63,7 @@ pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Int
         Press::Danger => theme.danger,
         Press::Primary => theme.primary_foreground,
         Press::Quiet => theme.foreground,
+        Press::Of(gem) => gem.ink,
     };
     let (ground, edge, hover) = match kind {
         Press::Danger => (None, theme.danger.opacity(0.35), theme.danger.opacity(0.1)),
@@ -57,6 +71,7 @@ pub fn choice_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Int
         // An edge of the ink, not the border's color: on a card the
         // border is the card's own shade and the pill had no outline.
         Press::Quiet => (None, theme.foreground.opacity(0.16), theme.foreground.opacity(0.06)),
+        Press::Of(gem) => (Some(gem.wash), gem.edge, gem.lit),
     };
     h_flex()
         .id(id)
@@ -349,6 +364,11 @@ pub struct Small(bool);
 
 pub fn small() -> Small {
     Small(SMALL.with(|s| s.replace(true)))
+}
+
+/// Whether the menu bar note's frame is the one being built.
+pub fn in_small() -> bool {
+    SMALL.with(std::cell::Cell::get)
 }
 
 impl Drop for Small {
@@ -869,30 +889,20 @@ impl Fig {
 /// (`round`, the box's radius less its border); the border is drawn after.
 /// It paints only inside the box, so whatever stands behind the box (a
 /// selection, another ground) shows past its corners as it should.
+///
+/// It is the border of a larger box with the same middle, whose inside is as
+/// round, cut to the box. Drawn as four paths it cost a pass over the whole
+/// window at each frame and a picture of the window's size kept for it, 16 MB
+/// for a window of 1200 by 860, which is how gpui draws any path.
 pub fn round_corners(ground: Hsla, round: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, _| {
             let r = px(round);
-            let (x0, y0, x1, y1) = (b.left(), b.top(), b.right(), b.bottom());
-            // Each corner, and its two neighbors along the edges; the arc
-            // between them is a cubic's quarter circle.
-            const K: f32 = 0.552_284_8;
-            for (c, a, e) in [
-                (point(x0, y0), point(x0 + r, y0), point(x0, y0 + r)),
-                (point(x1, y0), point(x1 - r, y0), point(x1, y0 + r)),
-                (point(x1, y1), point(x1, y1 - r), point(x1 - r, y1)),
-                (point(x0, y1), point(x0, y1 - r), point(x0 + r, y1)),
-            ] {
-                let mut path = PathBuilder::fill();
-                path.move_to(c);
-                path.line_to(a);
-                path.cubic_bezier_to(e, a + (c - a) * K, e + (c - e) * K);
-                path.close();
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, ground);
-                }
-            }
+            window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
+                // Its inside is the same ink, clear: the curve is mixed of the two.
+                window.paint_quad(quad(b.dilate(r), r * 2., ground.alpha(0.), r, ground, BorderStyle::Solid));
+            });
         },
     )
     .absolute()

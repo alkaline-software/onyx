@@ -24,7 +24,7 @@ use gpui_component::input::Input;
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
-use super::library::{vault_badge, vault_list, vault_name};
+use super::library::{vault_badge, Badge, vault_list, vault_name};
 use super::{contents, garden, greeting, page_ground, titlebar_h, Escape, NameAt, NewFolder, NewNote, Shell, FRAME, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
 use crate::editor::Look;
@@ -34,6 +34,8 @@ use onyx_core::vault;
 
 /// The column's width, the garden's own.
 const COLUMN: f32 = 640.;
+/// Between an iPhone's two buttons and the container under them.
+const UNDER: f32 = 4.;
 /// The least the frame stands at before the garden gives up its room.
 const FRAME_LEAST: f32 = 170.;
 /// In a column narrower than this the buttons show no keys, which leaves
@@ -45,6 +47,9 @@ const TAB_MOST: f32 = 180.;
 const TAB_NEW: f32 = 176.;
 /// The room left past a tab brought into view, out from under the fade.
 const REVEAL: f32 = 34.;
+/// The container's menu is at least as wide as the vaults' in a sidebar of
+/// the width it comes with.
+const MENU_W: f32 = 252.;
 
 /// The vaults' tabs between draws: where each stands in the row, and the
 /// line under the one showing, which slides from the one before.
@@ -132,14 +137,18 @@ impl Shell {
             (true, false) => Sizes { side: 28., title: 36., gaps: [26., 20., 12., 14.], tabs: 46., words: 15., frame: 330., pill: 46. },
             (false, _) => Sizes { side: if self.compact { 16. } else { 32. }, title: 34., gaps: [24., 16., 12., 14.], tabs: 38., words: 13., frame: 292., pill: 36. },
         };
-        // In steps, so the garden is not drawn anew at every width the
-        // page passes as the sidebar slides.
+        // In steps, so what is on the page is not moved at every width it
+        // passes as the sidebar slides.
         let width = (((self.page_w - 2. * s.side) / 8.).floor() * 8.).clamp(120., COLUMN);
         let ground = if self.compact { theme.background } else { page_ground(&theme) };
         let (top, foot) = if self.compact { (4., self.foot_room() + 8.) } else { (16., 24.) };
         let view = f32::from(self.room.height) - if self.compact { f32::from(HAND_TITLE_H) - f32::from(self.foot()) } else { f32::from(titlebar_h() + FRAME) };
         let title_h = (s.title * 1.25).round();
-        let rest = title_h + s.gaps[1] + s.tabs + s.gaps[2] + s.gaps[3] + s.pill;
+        // On an iPhone, whose two buttons take the whole width, the container
+        // has a row of its own under them, left out over the keyboard.
+        let phone = finger && self.compact;
+        let under = if phone && view >= 560. { s.pill - 6. + UNDER } else { 0. };
+        let rest = title_h + s.gaps[1] + s.tabs + s.gaps[2] + s.gaps[3] + s.pill + under;
         let art = garden::tall(width) + s.gaps[0];
         let free = view - top - foot - rest;
         // A low window's frame is less tall, and past that the garden goes.
@@ -154,12 +163,20 @@ impl Shell {
         let frame = match self.vault.as_ref() {
             Some(v) => {
                 let this = cx.entity().downgrade();
-                let menu_of = this.clone();
+                let (menu_of, thumbs_of) = (this.clone(), this.clone());
+                let square = |path: &Path| self.square(path, &theme);
                 let naming = self.rename.clone().and_then(|p| self.naming_at(&p, NameAt::Page, s.words, cx).map(|f| (p, f)));
                 contents::render(
                     contents::Contents {
                         tree: &v.tree,
-                        assets: Some(self.library.files.iter().map(|(p, kind)| (p.as_path(), *kind)).collect()),
+                        assets: Some((self.library.shelves(), self.library.count())),
+                        square: Some(&square as &dyn Fn(&Path) -> AnyElement),
+                        turned: Some({
+                            let drawn: Rc<dyn Fn(&mut Window, &mut App)> = Rc::new(move |_, cx| {
+                                let _ = thumbs_of.update(cx, |s, cx| s.draw_thumbs(cx));
+                            });
+                            drawn
+                        }),
                         width,
                         height: frame_h,
                         ground,
@@ -184,7 +201,6 @@ impl Shell {
         };
         // The two are one pair: at the column's lower right, or the whole
         // width of an iPhone's between them.
-        let phone = finger && self.compact;
         // Before a vault there is nothing to make them in: pale, and they
         // take no press.
         let ready = self.vault.is_some();
@@ -219,6 +235,7 @@ impl Shell {
             .child(frame)
             .child(div().h(px(s.gaps[3])).flex_shrink_0())
             .child(buttons.flex_shrink_0())
+            .when(under > 0., |d| d.child(h_flex().w(px(width)).pt(px(UNDER)).flex_shrink_0().children(self.home_container(&s, cx))))
             .into_any_element()
     }
 
@@ -233,15 +250,11 @@ impl Shell {
                 swallow_click(window, cx);
                 this.choose_container(window, cx)
             }));
-            let new = size(choice_pill("first-new", "icons/folder-plus.svg", t("New Container…").to_string(), Press::Quiet, false, &theme)).on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.new_container(window, cx)
-            }));
-            let obsidian = size(choice_pill("first-obsidian", "icons/diamond.svg", t("From Obsidian…").to_string(), Press::Quiet, false, &theme)).on_click(cx.listener(|this, _, window, cx| {
+            let obsidian = size(choice_pill("first-obsidian", "icons/crystal.svg", t("From Obsidian…").to_string(), Press::Of(super::obsidian::amethyst(cx)), false, &theme)).on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.open_from_obsidian(cx)
             }));
-            (t("Choose a container to start."), t("A container is a folder that keeps all your vaults together."), h_flex().flex_wrap().justify_center().gap(px(8.)).child(choose).child(new).child(obsidian))
+            (t("Choose a container to start."), t("A container is a folder that keeps all your vaults together."), h_flex().flex_wrap().justify_center().gap(px(8.)).child(choose).child(obsidian))
         } else {
             let new = size(choice_pill("first-vault", "icons/plus.svg", t("New Vault…").to_string(), Press::Primary, false, &theme)).on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
@@ -254,13 +267,12 @@ impl Shell {
 
     /// The container at the page's lower left, the folder the tabs' vaults
     /// are in, by where it is kept (`sys::kept_in`): iCloud, or the folder
-    /// it is in. A press lists its whole path and the ways to another. Where the app has the one container there is none to show.
+    /// it is in. A press lists its whole path and the ways to another.
     fn home_container(&self, s: &Sizes, cx: &mut Context<Self>) -> Option<AnyElement> {
-        if crate::sys::fixed_container().is_some() {
-            return None;
-        }
-        let (kept, cloud) = crate::sys::kept_in(&self.container()?);
+        let dir = self.container()?;
+        let (kept, _) = crate::sys::kept_in(&dir);
         let theme = cx.theme().clone();
+        let mark = Badge::container(&dir, &theme);
         let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "container");
         let wash = theme.foreground.opacity(0.05);
         let place = self.container_at.clone();
@@ -286,15 +298,18 @@ impl Shell {
                     this.show_container_menu(cx);
                 }))
                 .child(canvas(move |b, _, _| place.set(b), |_, _, _, _| ()).absolute().inset_0())
-                .child(Icon::default().path(if cloud { "icons/cloud.svg" } else { "icons/folder-open.svg" }).with_size(px(15.)).flex_shrink_0())
+                .child(mark.draw(16.))
                 .child(div().min_w_0().truncate().child(kept))
                 .child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(12.)).flex_shrink_0())
                 .into_any_element(),
         )
     }
 
-    /// The container's menu, rising from its name: where it is, another
-    /// chosen or made, and the container let go.
+    /// The container's menu, rising from its name, in the order and the
+    /// width of the vaults' (`show_vaults_at`): the one there is, ticked, its
+    /// mark a tile as a vault's is, and where it is kept; the ways to another;
+    /// and what is done with it. An iPhone and an iPad list each place there is
+    /// (`sys::containers`), and Files for any other.
     fn show_container_menu(&mut self, cx: &mut Context<Self>) {
         if self.menus.open.as_ref().is_some_and(|m| m.what == "container") {
             self.menus.close(cx);
@@ -302,23 +317,36 @@ impl Shell {
             return;
         }
         let Some(dir) = self.container() else { return };
-        let shown = crate::sys::short_path(&dir);
-        let (parents, name) = match shown.rfind('/') {
-            Some(at) => (shown[..at + 1].to_string(), shown[at + 1..].to_string()),
-            None => (String::new(), shown),
+        let theme = cx.theme().clone();
+        let place = |id: String, dir: &Path, chosen: bool| {
+            let shown = crate::sys::short_path(dir);
+            let (parents, name) = match shown.rfind('/') {
+                Some(at) => (shown[..at].to_string(), shown[at + 1..].to_string()),
+                None => (String::new(), shown),
+            };
+            let (parents, name) = Entry::fit(&parents, &name, 26);
+            Entry::Mark { id: id.into(), mark: Badge::container(dir, &theme), label: name.into(), place: parents.into(), chosen }
         };
         let b = self.container_at.get();
-        let entries = vec![
-            Entry::place(if crate::sys::in_icloud(&dir) { "icons/cloud.svg" } else { "icons/folder.svg" }, &parents, &name),
-            Entry::Rule,
-            Entry::choice("container", "icons/folder-open.svg", t("Choose Container…")),
-            Entry::choice("new", "icons/folder-plus.svg", t("New Container…")),
-            Entry::choice("obsidian", "icons/diamond.svg", t("From Obsidian…")),
-            Entry::Rule,
-            Entry::choice("reveal", "icons/app-window.svg", t(crate::sys::REVEAL_LABEL)),
-            Entry::choice("close", "icons/close.svg", t("Close Container")),
-        ];
+        let choose = Entry::choice("container", "icons/folder-open.svg", t("Choose Container…"));
+        let places = crate::sys::containers();
+        let entries = if places.is_empty() {
+            vec![
+                place("here".into(), &dir, true),
+                Entry::Rule,
+                choose,
+                Entry::Of { id: "obsidian".into(), icon: "icons/crystal.svg", label: t("From Obsidian…").into(), color: super::obsidian::amethyst(cx) },
+                Entry::Rule,
+                Entry::choice("reveal", "icons/app-window.svg", t(crate::sys::REVEAL_LABEL)),
+                Entry::choice("close", "icons/close.svg", t("Close Container")),
+            ]
+        } else {
+            places.iter().enumerate().map(|(i, p)| place(format!("at-{i}"), p, *p == dir)).chain([Entry::Rule, choose]).collect()
+        };
         self.menus.show_above("container", point(b.origin.x, b.origin.y - px(6.)), None, entries);
+        if let Some(m) = self.menus.open.as_mut() {
+            m.least = Some(px(MENU_W));
+        }
         cx.notify();
     }
 
@@ -555,6 +583,10 @@ impl Shell {
     /// it has in the sidebar, its name written here when it is asked.
     fn home_menu(&mut self, path: PathBuf, at: Point<Pixels>, _: &mut Window, cx: &mut Context<Self>) {
         self.menu_at = NameAt::Page;
+        // A category of the assets is a folder of Onyx's own.
+        if self.vault_root().is_some_and(|r| path.parent() == Some(vault::assets(r).as_path())) && !path.is_file() {
+            return self.show_shelf_menu(path, at, cx);
+        }
         if path.is_dir() || vault::is_note(&path) {
             self.show_entry_menu(path, at, cx);
         } else {

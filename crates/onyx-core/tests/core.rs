@@ -220,13 +220,13 @@ fn an_asset_takes_a_free_name_and_one_in_the_vault_stays_put() {
     std::fs::write(&file, "pdf").unwrap();
     let a = vault::copy_asset(r, &file).unwrap();
     let b = vault::copy_asset(r, &file).unwrap();
-    assert_eq!(a, r.join(".onyx/assets/scan (1).pdf"));
-    assert_eq!(b, r.join(".onyx/assets/scan (1) 1.pdf"));
+    assert_eq!(a, r.join(".onyx/assets/pdf/scan (1).pdf"));
+    assert_eq!(b, r.join(".onyx/assets/pdf/scan (1) 1.pdf"));
     assert_eq!(std::fs::read(&b).unwrap(), b"pdf");
     assert_eq!(vault::copy_asset(r, &r.join("picture.png")).unwrap(), r.join("picture.png"));
     let pasted = vault::add_asset(r, "Pasted image.png", b"png").unwrap();
-    assert_eq!(pasted, r.join(".onyx/assets/Pasted image.png"));
-    let leftovers = std::fs::read_dir(r.join(".onyx/assets")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".tmp")).count();
+    assert_eq!(pasted, r.join(".onyx/assets/pictures/Pasted image.png"));
+    let leftovers = std::fs::read_dir(r.join(".onyx/assets/pictures")).unwrap().filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().contains(".tmp")).count();
     assert_eq!(leftovers, 0);
 }
 
@@ -246,7 +246,7 @@ fn assets_coming_in_at_once_each_take_their_own_name() {
     kept.dedup();
     assert_eq!(kept.len(), 8);
     assert!(kept.iter().all(|p| std::fs::read(p).unwrap() == b"pdf"));
-    assert_eq!(std::fs::read_dir(r.join(".onyx/assets")).unwrap().count(), 8);
+    assert_eq!(std::fs::read_dir(r.join(".onyx/assets/pdf")).unwrap().count(), 8);
 }
 
 
@@ -1050,6 +1050,225 @@ fn every_place_a_file_is_used_is_found() {
     assert_eq!(uses(root, &root.join(".onyx/assets/alone.csv"), &held).places.len(), 1);
 }
 
+/// The assets of a vault, by their paths in the folder.
+fn shelved(root: &std::path::Path) -> Vec<String> {
+    let top = vault::assets(root);
+    let mut out: Vec<String> = vault::asset_files(root).iter().map(|p| p.strip_prefix(&top).unwrap().to_string_lossy().replace('\\', "/")).collect();
+    out.sort();
+    out
+}
+
+/// The assets put in their places with no wait; how many were moved.
+fn arrange(root: &std::path::Path, linked: &mut onyx_core::uses::Linked) -> usize {
+    let (done, _) = onyx_core::shelves::arrange_closed(root, linked, &Default::default(), std::time::Duration::ZERO).unwrap();
+    assert_eq!(done.failed, []);
+    done.moves.len()
+}
+
+#[test]
+fn the_assets_stand_in_the_folders_of_their_categories() {
+    use onyx_core::uses::{uses, Linked};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            (".onyx/assets/my map.png", "map"),
+            (".onyx/assets/Trip/cover.png", "trip's"),
+            (".onyx/assets/cover.png", "the top's"),
+            (".onyx/assets/Scans/plan.PDF", "x"),
+            (".onyx/assets/data/a.csv", "x"),
+            (".onyx/assets/alone.zip", "x"),
+            (".onyx/assets/in code.png", "x"),
+            ("A.md", "![map](.onyx/assets/my%20map.png)\n\n`![c](.onyx/assets/in%20code.png)`\n![[cover.png]]\n"),
+            ("trip/B.md", "![c](../.onyx/assets/Trip/cover.png) [p](<../.onyx/assets/Scans/plan.PDF#page=2>)\n<img src=\"../.onyx/assets/my%20map.png\" width=\"20\">\n\n| a |\n|---|\n| ![[.onyx/assets/data/a.csv\\|x]] |\n"),
+        ],
+    );
+    let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+    let mut linked = Linked::default();
+    assert_eq!(arrange(root, &mut linked), 7);
+    assert_eq!(shelved(root), ["pdf/plan.PDF", "pictures/cover 1.png", "pictures/cover.png", "pictures/my map.png", "tables/a.csv", "unused/alone.zip", "unused/in code.png"]);
+    // Every link leads where it led, and is written as it was.
+    let (first, second) = if read(".onyx/assets/pictures/cover.png") == "trip's" { ("cover.png", "cover 1.png") } else { ("cover 1.png", "cover.png") };
+    assert_eq!(read(&format!(".onyx/assets/pictures/{second}")), "the top's");
+    assert_eq!(read("A.md"), format!("![map](.onyx/assets/pictures/my%20map.png)\n\n`![c](.onyx/assets/in%20code.png)`\n![[{second}]]\n"));
+    let first = first.replace(' ', "%20");
+    assert_eq!(
+        read("trip/B.md"),
+        format!("![c](../.onyx/assets/pictures/{first}) [p](<../.onyx/assets/pdf/plan.PDF#page=2>)\n<img src=\"../.onyx/assets/pictures/my%20map.png\" width=\"20\">\n\n| a |\n|---|\n| ![[.onyx/assets/tables/a.csv\\|x]] |\n")
+    );
+    // The folders they left are gone, and nothing is out of place now.
+    let mut folders: Vec<String> = std::fs::read_dir(root.join(".onyx/assets")).unwrap().map(|e| e.unwrap().file_name().to_string_lossy().to_string()).collect();
+    folders.sort();
+    assert_eq!(folders, ["pdf", "pictures", "tables", "unused"]);
+    assert_eq!(arrange(root, &mut linked), 0);
+
+    // A folder someone makes there is emptied into those and goes, and so
+    // does one with nothing in it, in a category's folder too.
+    put(root, &[(".onyx/assets/nonsense/deep/b.pdf", "x"), (".onyx/assets/pictures/mine/c.png", "x"), ("D.md", "[b](.onyx/assets/nonsense/deep/b.pdf) ![c](.onyx/assets/pictures/mine/c.png)")]);
+    std::fs::create_dir_all(root.join(".onyx/assets/untitled folder/in it")).unwrap();
+    std::fs::write(root.join(".onyx/assets/untitled folder/.DS_Store"), "").unwrap();
+    assert!(onyx_core::shelves::prune(root, &[], onyx_core::shelves::EMPTY_STILL), "one just made is left for now");
+    assert!(root.join(".onyx/assets/untitled folder").is_dir());
+    assert_eq!(arrange(root, &mut linked), 2);
+    assert_eq!(read("D.md"), "[b](.onyx/assets/pdf/b.pdf) ![c](.onyx/assets/pictures/c.png)");
+    let dirs = |p: &str| std::fs::read_dir(root.join(p)).unwrap().flatten().filter(|e| e.path().is_dir()).count();
+    assert_eq!((dirs(".onyx/assets"), dirs(".onyx/assets/pictures")), (4, 0));
+
+    // One a note begins to use goes to its type's folder, the link with it;
+    // one no note uses any more goes to the unused.
+    std::fs::write(root.join("A.md"), "now [z](.onyx/assets/unused/alone.zip) and nothing else\n").unwrap();
+    assert!(linked.changed(&[root.join("A.md")]) && !linked.changed(&[root.join("A.md")]));
+    assert_eq!(arrange(root, &mut linked), 2);
+    assert_eq!(read("A.md"), "now [z](.onyx/assets/archives/alone.zip) and nothing else\n");
+    assert!(shelved(root).contains(&"archives/alone.zip".into()) && shelved(root).contains(&format!("unused/{second}")));
+    // The link to it, put back, finds it there, and it goes back.
+    std::fs::write(root.join("C.md"), format!("![[{second}]]\n")).unwrap();
+    assert_eq!(uses(root, &root.join(".onyx/assets/unused").join(second), &Default::default()).places.len(), 1);
+    assert_eq!(arrange(root, &mut linked), 1);
+    assert!(shelved(root).contains(&format!("pictures/{second}")));
+}
+
+#[test]
+fn a_page_and_what_it_draws_stay_together() {
+    use onyx_core::uses::Linked;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(
+        root,
+        &[
+            (".onyx/assets/site/index.html", "<link href=\"css/a.css\"><img src=\"img/fig%201.png\"><p>data.png</p>"),
+            (".onyx/assets/site/css/a.css", "body{background:url(../img/back.png)}"),
+            (".onyx/assets/site/img/fig 1.png", "1"),
+            (".onyx/assets/site/img/back.png", "2"),
+            (".onyx/assets/site/metadata.png", "not named"),
+            (".onyx/assets/paper/main.tex", "\\includegraphics{figures/plot}"),
+            (".onyx/assets/paper/figures/plot.pdf", "3"),
+            (".onyx/assets/run.py", "open('table.csv')"),
+            (".onyx/assets/table.csv", "4"),
+            (".onyx/assets/Board.canvas", "{\"file\":\"old/place/pinned.png\"}"),
+            (".onyx/assets/pinned.png", "5"),
+            ("N.md", "[s](.onyx/assets/site/index.html) [r](.onyx/assets/run.py)\n"),
+        ],
+    );
+    let mut linked = Linked::default();
+    arrange(root, &mut linked);
+    let tex = onyx_core::shelves::Shelf::of_type(std::path::Path::new("main.tex")).folder();
+    assert_ne!(tex, "unused");
+    assert_eq!(
+        shelved(root),
+        [
+            "code/run.py",
+            "html/site/css/a.css",
+            "html/site/img/back.png",
+            "html/site/img/fig 1.png",
+            "html/site/index.html",
+            // What a canvas or a script names is in use, in its own place.
+            "pictures/pinned.png",
+            "tables/table.csv",
+            "unused/Board.canvas",
+            "unused/metadata.png",
+            "unused/paper/figures/plot.pdf",
+            "unused/paper/main.tex",
+        ]
+    );
+    assert_eq!(std::fs::read_to_string(root.join("N.md")).unwrap(), "[s](.onyx/assets/html/site/index.html) [r](.onyx/assets/code/run.py)\n");
+    assert_eq!(arrange(root, &mut linked), 0);
+    // Out of use it goes whole, and comes back whole.
+    std::fs::write(root.join("N.md"), "nothing\n").unwrap();
+    arrange(root, &mut linked);
+    assert!(shelved(root).contains(&"unused/site/img/fig 1.png".into()) && shelved(root).contains(&"unused/site/index.html".into()));
+    std::fs::write(root.join("N.md"), "![[index.html]]\n").unwrap();
+    arrange(root, &mut linked);
+    assert!(shelved(root).contains(&"html/site/img/fig 1.png".into()) && shelved(root).contains(&"html/site/css/a.css".into()));
+    assert_eq!(arrange(root, &mut linked), 0);
+}
+
+#[test]
+fn an_asset_is_put_in_its_place_with_care() {
+    use onyx_core::shelves::{plan, STILL};
+    use onyx_core::uses::{uses, Linked};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, &[(".onyx/assets/a.png", "x"), (".onyx/assets/b.png", "x"), (".onyx/assets/Loud.PNG", "x"), (".onyx/assets/Pictures/c.png", "x"), ("A.md", "![l](.onyx/assets/loud.png) ![c](.onyx/assets/pictures/c.png)\n")]);
+    // Changed a moment ago: waited for.
+    let mut linked = Linked::default();
+    let none = std::collections::HashMap::new();
+    let first = plan(root, &none, &mut linked, &Default::default(), STILL).unwrap();
+    assert!(first.soon && first.done.moves.is_empty());
+    // What is typed and not written yet counts, and one that could not be
+    // moved is left alone.
+    let held = [(root.join("A.md"), "![a](.onyx/assets/a.png)".to_string())].into_iter().collect();
+    let skip = [root.join(".onyx/assets/b.png")].into_iter().collect();
+    let found = plan(root, &held, &mut linked, &skip, std::time::Duration::ZERO).unwrap().done;
+    let of = |name: &str| found.moves.iter().find(|(from, _)| from.ends_with(name)).map(|(_, to)| to.strip_prefix(vault::assets(root)).unwrap().to_string_lossy().replace('\\', "/"));
+    assert_eq!((of("a.png").as_deref(), of("b.png")), (Some("pictures/a.png"), None));
+    for (_, to) in &found.moves {
+        std::fs::remove_file(to).unwrap();
+    }
+    // Where the disk finds a name in other capitals, the note draws it: it
+    // is used, and the link follows. A folder of a category's name is it.
+    let drawn = root.join(".onyx/assets/loud.png").is_file();
+    assert_eq!(uses(root, &root.join(".onyx/assets/Loud.PNG"), &none).places.len(), drawn as usize);
+    arrange(root, &mut linked);
+    if drawn {
+        assert_eq!(shelved(root), ["pictures/Loud.PNG", "pictures/c.png", "unused/a.png", "unused/b.png"]);
+        assert_eq!(std::fs::read_to_string(root.join("A.md")).unwrap(), "![l](.onyx/assets/pictures/Loud.PNG) ![c](.onyx/assets/pictures/c.png)\n");
+    }
+    assert_eq!(arrange(root, &mut linked), 0);
+    // One no note used, put in a note, goes back among its type first, so
+    // its link is written to where it stays.
+    assert_eq!(vault::copy_asset(root, &root.join(".onyx/assets/unused/a.png")).unwrap(), root.join(".onyx/assets/pictures/a.png"));
+}
+
+/// The assets are looked over for a file that came, went or was renamed and
+/// for a link, and for nothing else that is written.
+#[test]
+fn only_what_can_move_an_asset_has_them_looked_over() {
+    use onyx_core::shelves::stirred;
+    use onyx_core::uses::Linked;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, &[(".onyx/assets/a.png", "x"), (".onyx/assets/b.csv", "1"), (".onyx/assets/p.html", "<p>"), ("A.md", "![a](.onyx/assets/a.png) words\n"), ("B.md", "words\n")]);
+    let at = |p: &str| vec![root.join(p)];
+    let mut linked = Linked::default();
+    arrange(root, &mut linked);
+    arrange(root, &mut linked);
+    let mut asks = |p: &str| stirred(root, &at(p), &mut linked);
+    // Nothing new, words alone, a file written over, and what is never listed.
+    assert!(!asks("A.md") && !asks("B.md") && !asks(".onyx/assets/pictures/a.png"));
+    put(root, &[("A.md", "![a](.onyx/assets/pictures/a.png) other words\n"), ("B.md", "more words\n"), (".onyx/assets/unused/b.csv", "2"), ("New.md", "a new note\n")]);
+    assert!(!asks("A.md") && !asks("B.md") && !asks("New.md") && !asks(".onyx/assets/unused/b.csv"));
+    assert!(!asks(".onyx/assets/unused/.DS_Store") && !asks(".onyx/folders.json") && !asks(".onyx"));
+    // A link, a page, a file that came, one that went, and a folder.
+    put(root, &[("B.md", "[b](.onyx/assets/unused/b.csv)\n"), (".onyx/assets/new.png", "x"), ("trip/C.md", "words\n")]);
+    assert!(asks("B.md") && !asks("B.md"));
+    assert!(asks(".onyx/assets/unused/p.html") && asks(".onyx/assets/new.png") && asks("trip"));
+    std::fs::remove_file(root.join(".onyx/assets/unused/b.csv")).unwrap();
+    std::fs::remove_file(root.join("B.md")).unwrap();
+    assert!(asks(".onyx/assets/unused/b.csv") && asks("B.md"));
+}
+
+/// Move All to Trash takes what nothing uses as it is asked, a page with what
+/// it draws as one, and leaves a file whose link was written a moment ago.
+#[test]
+fn the_unused_thrown_away_are_the_ones_nothing_uses() {
+    use onyx_core::shelves::unused;
+    use onyx_core::uses::Linked;
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    put(root, &[(".onyx/assets/a.png", "x"), (".onyx/assets/b.csv", "1"), (".onyx/assets/site/p.html", "<img src=\"img/q.png\">"), (".onyx/assets/site/img/q.png", "x"), (".onyx/assets/z.zip", "x"), ("A.md", "![a](.onyx/assets/a.png)\n")]);
+    let mut linked = Linked::default();
+    arrange(root, &mut linked);
+    let none = Default::default();
+    let names = |found: Vec<std::path::PathBuf>| found.iter().map(|p| p.strip_prefix(root.join(".onyx/assets/unused")).unwrap().to_string_lossy().to_string()).collect::<Vec<_>>();
+    assert_eq!(names(unused(root, &none, &mut linked).unwrap()), ["b.csv", "site", "z.zip"]);
+    // Written in a note on the disk, and typed in one not written yet.
+    put(root, &[("B.md", "[b](.onyx/assets/unused/b.csv)\n")]);
+    let held = [(root.join("A.md"), "![[q.png]]".to_string())].into_iter().collect();
+    assert_eq!(names(unused(root, &held, &mut linked).unwrap()), ["z.zip"]);
+}
+
 #[test]
 fn what_is_loose_in_a_vault_is_told_from_what_is_not() {
     use onyx_core::intake::loose;
@@ -1217,7 +1436,7 @@ fn an_obsidian_container_becomes_an_onyx_one() {
     assert_eq!((found.notes, found.files), (9, 9));
     let progress = obsidian::Progress::default();
     let container = to.path().join("onyx");
-    let report = obsidian::convert(&found, &container, &progress).unwrap();
+    let report = obsidian::convert(&found, &container, Default::default(), "Before", &progress).unwrap();
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     assert_eq!((report.notes, report.files, report.vaults.len()), (9, 9, 3));
     assert!(progress.part() > 0.999, "{}", progress.part());
@@ -1258,9 +1477,14 @@ fn an_obsidian_container_becomes_an_onyx_one() {
         assert!(!v.join(".obsidian").exists());
     }
 
-    // Again: beside the vaults there, under names of their own.
-    let again = obsidian::convert(&found, &container, &Default::default()).unwrap();
-    assert_eq!(rels(&container, again.vaults), ["Daily 1", "Plain 1", "Work 1"]);
+    // Again: every file finds its own, and nothing is written.
+    let made = as_it_stands(&container);
+    assert!(found.coming(&container, Default::default()).iter().all(|c| c.meets && c.new == 0 && c.newer == 0));
+    let again = obsidian::convert(&found, &container, Default::default(), "Before", &Default::default()).unwrap();
+    assert_eq!(rels(&container, again.vaults), ["Daily", "Plain", "Work"]);
+    assert_eq!((again.notes, again.files, again.older, again.links, again.aside), (0, 0, 0, 0, None));
+    assert!(again.failed.is_empty() && again.mended.is_empty());
+    assert!(as_it_stands(&container) == made);
 }
 
 #[test]
@@ -1294,7 +1518,7 @@ fn links_that_led_nowhere_are_mended() {
     );
     let before = as_it_stands(&root.join("from"));
     let to = root.join("to");
-    let report = convert(&look(&root.join("from")).unwrap(), &to, &Default::default()).unwrap();
+    let report = convert(&look(&root.join("from")).unwrap(), &to, Default::default(), "Before", &Default::default()).unwrap();
     assert!(as_it_stands(&root.join("from")) == before);
     assert!(report.failed.is_empty(), "{:?}", report.failed);
     let read = |p: &str| std::fs::read_to_string(to.join(p)).unwrap();
@@ -1408,6 +1632,136 @@ fn a_folder_of_obsidians_is_found_in_the_one_chosen() {
     assert!(onyx_core::obsidian::look(&root.join("none")).is_none());
 }
 
+/// A file's day, in days since 1970.
+fn written_on(path: &std::path::Path, day: u64) {
+    let at = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400);
+    std::fs::File::options().write(true).open(path).unwrap().set_modified(at).unwrap();
+}
+
+/// An Obsidian vault and an Onyx one of its name, with files of their own,
+/// and files both have, the one or the other written last.
+fn two_that_meet(root: &std::path::Path) {
+    put(
+        root,
+        &[
+            ("from/Daily/.obsidian/app.json", r#"{"attachmentFolderPath":"./pics"}"#),
+            ("from/Daily/Newer.md", "obsidian's, later: ![[map.png]]"),
+            ("from/Daily/Older.md", "obsidian's, earlier ![[gone.png]]"),
+            ("from/Daily/Alike.md", "the same"),
+            ("from/Daily/Trip/Only here.md", "[[Newer]] ![[map.png]] ![[kept.png]]"),
+            // Nearer to a note of Onyx's than the one its link leads to.
+            ("from/Daily/Deep.md", "a twin"),
+            ("from/Daily/Trip/pics/map.png", "map 2"),
+            ("from/Daily/Trip/pics/legend.png", "legend"),
+            ("from/Daily/code/.git/HEAD", "ref 2"),
+            ("from/Daily/code/main.rs", "2"),
+            ("from/Work/.obsidian/app.json", "{}"),
+            ("from/Work/Plan.md", "plan"),
+            ("to/daily/Newer.md", "onyx's, earlier"),
+            ("to/daily/Older.md", "onyx's, later"),
+            ("to/daily/Alike.md", "the same"),
+            ("to/daily/Mine.md", "[[Deep]] ![[map.png]] [[Older]]"),
+            ("to/daily/a/b/Deep.md", "the one meant"),
+            ("to/daily/.onyx/assets/Trip/map.png", "map 1"),
+            ("to/daily/.onyx/assets/kept.png", "kept"),
+            ("to/daily/code/.git/HEAD", "ref 1"),
+            ("to/daily/code/old.rs", "1"),
+            ("to/Own/Note.md", "in no vault of Obsidian's"),
+        ],
+    );
+    for (path, day) in [("from/Daily/Newer.md", 200), ("to/daily/Newer.md", 100), ("from/Daily/Older.md", 100), ("to/daily/Older.md", 200), ("from/Daily/Alike.md", 200), ("to/daily/Alike.md", 100), ("from/Daily/Trip/pics/map.png", 200), ("to/daily/.onyx/assets/Trip/map.png", 100), ("to/daily/Mine.md", 100), ("from/Daily/code/main.rs", 200), ("from/Daily/code/.git/HEAD", 200), ("to/daily/code/.git/HEAD", 100), ("to/daily/code/old.rs", 100)] {
+        written_on(&root.join(path), day);
+    }
+}
+
+#[test]
+fn obsidians_vaults_are_merged_with_the_ones_there() {
+    use onyx_core::{obsidian::{convert, look, Coming, Meet, Progress}, vault};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    two_that_meet(root);
+    let (from, to) = (root.join("from"), root.join("to"));
+    let before = as_it_stands(&from);
+    let found = look(&from).unwrap();
+    // `Alike` is later by its day, and told to be the same when it is read.
+    assert_eq!(found.coming(&to, Meet::Merge), [Coming { name: "daily".into(), meets: true, new: 3, newer: 4 }, Coming { name: "Work".into(), meets: false, new: 0, newer: 0 }]);
+    let progress = Progress::default();
+    let report = convert(&found, &to, Meet::Merge, "Before", &progress).unwrap();
+    assert!(progress.part() > 0.999, "{}", progress.part());
+    assert!(as_it_stands(&from) == before, "nothing is written where it comes from");
+    assert!(report.failed.is_empty() && report.mended.is_empty(), "{:?} {:?}", report.failed, report.mended);
+    assert_eq!((report.met, report.notes, report.files, report.older), (2, 4, 3, 3));
+    assert_eq!(rels(&to, report.vaults), ["Work", "daily"]);
+    let read = |p: &str| std::fs::read_to_string(to.join(p)).unwrap();
+    assert_eq!(read("daily/Newer.md"), "obsidian's, later: ![[map.png]]");
+    assert_eq!(read("daily/Older.md"), "onyx's, later");
+    assert_eq!(read("daily/.onyx/assets/Trip/map.png"), "map 2");
+    assert_eq!(read("daily/Trip/Only here.md"), "[[Newer]] ![[map.png]] ![[kept.png]]", "a file of Onyx's is found, and no link of it is mended away");
+    // Onyx's own note still leads where it led, and is as old as it was.
+    assert_eq!(read("daily/Mine.md"), "[[a/b/Deep|Deep]] ![[map.png]] [[Older]]");
+    assert_eq!(std::fs::metadata(to.join("daily/Mine.md")).unwrap().modified().unwrap(), std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(100 * 86_400));
+    // A project with a history is the one or the other, never some of each.
+    assert_eq!(rels(&to, vault::every_file(&to.join("daily/code"))), ["daily/code/.git/HEAD", "daily/code/main.rs"]);
+    assert_eq!(read("Own/Note.md"), "in no vault of Obsidian's");
+    // What gave way is in one folder, and nothing else was left.
+    assert_eq!(report.aside, Some(to.join("Before")));
+    assert_eq!(rels(&to, vault::every_file(&to.join("Before"))), ["Before/daily/.onyx/assets/Trip/map.png", "Before/daily/Newer.md", "Before/daily/code/.git/HEAD", "Before/daily/code/old.rs"]);
+    assert_eq!(read("Before/daily/Newer.md"), "onyx's, earlier");
+    assert_eq!(std::fs::read_dir(&to).unwrap().count(), 4);
+}
+
+#[test]
+fn a_note_written_while_the_rest_is_copied_stays() {
+    use onyx_core::obsidian::{look, prepare, Meet, Progress};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    two_that_meet(root);
+    let to = root.join("to");
+    let staged = prepare(&look(&root.join("from")).unwrap(), &to, Meet::Merge, &Progress::default()).unwrap();
+    std::fs::write(to.join("daily/Newer.md"), "written just now").unwrap();
+    std::fs::write(to.join("daily/Mine.md"), "this too").unwrap();
+    let report = staged.settle("Before").unwrap();
+    assert_eq!((report.notes, report.older), (3, 2));
+    assert_eq!(std::fs::read_to_string(to.join("daily/Newer.md")).unwrap(), "written just now");
+    assert_eq!(std::fs::read_to_string(to.join("daily/Mine.md")).unwrap(), "this too");
+    // Let go of before it is settled, it leaves the container as it was.
+    let was = as_it_stands(&to);
+    drop(prepare(&look(&root.join("from")).unwrap(), &to, Meet::Replace, &Progress::default()).unwrap());
+    assert!(as_it_stands(&to) == was);
+}
+
+#[test]
+fn obsidians_vaults_take_the_place_of_the_ones_there() {
+    use onyx_core::{obsidian::{convert, look, place, prepare, Meet, Place, Progress}, vault};
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    two_that_meet(root);
+    let to = root.join("to");
+    let was = as_it_stands(&to);
+    let found = look(&root.join("from")).unwrap();
+    assert_eq!(found.coming(&to, Meet::Replace).iter().map(|c| (c.name.as_str(), c.meets)).collect::<Vec<_>>(), [("Daily", false), ("Work", false)]);
+    let report = convert(&found, &to, Meet::Replace, "Before", &Progress::default()).unwrap();
+    assert_eq!((report.met, report.notes, report.files), (2, 6, 3));
+    assert_eq!(rels(&to, report.vaults), ["Daily", "Work"]);
+    assert!(!to.join("Own").exists() && !to.join("Daily/Mine.md").exists());
+    let aside = report.aside.unwrap();
+    assert!(as_it_stands(&aside).into_iter().map(|(p, bytes, day)| (to.join(p.strip_prefix(&aside).unwrap()), bytes, day)).collect::<Vec<_>>() == was, "all that was there is in one folder");
+    std::fs::remove_dir_all(&aside).unwrap();
+    assert_eq!(std::fs::read_dir(&to).unwrap().count(), 2);
+
+    // Vaults that are in the container already are never met with
+    // themselves, nor thrown away.
+    put(root, &[("both/A/.obsidian/app.json", "{}"), ("both/A/.onyx/looks.json", "{}"), ("both/A/Note.md", "x")]);
+    let both = root.join("both");
+    for from in [both.join("A"), both.clone()] {
+        assert_eq!(place(&both, &from, Some(&both)), Place::Obsidians);
+        for meet in [Meet::Merge, Meet::Replace] {
+            assert!(prepare(&look(&from).unwrap(), &both, meet, &Progress::default()).is_err());
+        }
+    }
+    assert_eq!(rels(root, vault::every_file(&both)), ["both/A/.obsidian/app.json", "both/A/.onyx/looks.json", "both/A/Note.md"]);
+}
+
 #[test]
 fn a_conversion_stopped_leaves_nothing() {
     use onyx_core::obsidian::{convert, look, Halt, Progress, STAGE};
@@ -1417,16 +1771,16 @@ fn a_conversion_stopped_leaves_nothing() {
     let found = look(&root.join("from")).unwrap();
     let stopped = Progress::default();
     stopped.stop();
-    assert_eq!(convert(&found, &root.join("docs/onyx"), &stopped).unwrap_err(), Halt::Stopped);
+    assert_eq!(convert(&found, &root.join("docs/onyx"), Default::default(), "Before", &stopped).unwrap_err(), Halt::Stopped);
     assert!(!root.join("docs/onyx").exists());
-    assert_eq!(convert(&found, &root.join("there"), &stopped).unwrap_err(), Halt::Stopped);
+    assert_eq!(convert(&found, &root.join("there"), Default::default(), "Before", &stopped).unwrap_err(), Halt::Stopped);
     assert_eq!(rels(root, onyx_core::vault::every_file(&root.join("there"))), ["there/keep.txt"]);
     // A locked file is copied, and its copy is not locked.
     #[cfg(target_os = "macos")]
     {
         let lock = |on: &str| assert!(std::process::Command::new("chflags").args([on]).arg(root.join("from/A/Note.md")).status().unwrap().success());
         lock("uchg");
-        let done = convert(&found, &root.join("there"), &Progress::default()).unwrap();
+        let done = convert(&found, &root.join("there"), Default::default(), "Before", &Progress::default()).unwrap();
         lock("nouchg");
         assert!(done.failed.is_empty(), "{:?}", done.failed);
         std::fs::write(done.vaults[0].join("Note.md"), "y").unwrap();

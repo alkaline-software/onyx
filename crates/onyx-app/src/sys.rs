@@ -5,6 +5,8 @@
 use crate::i18n::phrase;
 
 pub mod cloud;
+#[cfg(target_os = "ios")]
+mod container_touch;
 #[cfg(target_os = "macos")]
 mod hotkeys;
 #[cfg(target_os = "macos")]
@@ -867,7 +869,7 @@ mod panes {
             let held = s.pressed_at.map_or(1., |t| t.elapsed().as_secs_f64());
             s.pressed_at = m.pressed.then(std::time::Instant::now);
             let delay = if m.pressed { 0. } else { (SWELL - held).max(0.) };
-            let grow = if m.pressed { 1.2 } else { 1. };
+            let grow = if m.pressed { 1.1 } else { 1. };
             let view = s.view.clone();
             spring_after(delay, if m.pressed { 0.22 } else { 0.5 }, if m.pressed { 0.85 } else { 0.5 }, move || {
                 // SAFETY: a view's transform set to a scale, in UIKit's animation, on the main thread.
@@ -996,7 +998,7 @@ mod panes {
                     pane.view.setAlpha(f64::from(p.show));
                     pane.show = p.show;
                 }
-                // A press swells the plate, more for a small one, and lets it
+                // A press swells the plate a little, more for a small one, and lets it
                 // back on a spring as the finger lifts. A tap's lift comes
                 // a few frames after its landing, so the plate is let swell
                 // whole first, as the system's buttons do under a tap.
@@ -1008,7 +1010,7 @@ mod panes {
                     if crate::editor::tracing() {
                         eprintln!("trace glass pressed {} {}", p.key, p.pressed);
                     }
-                    let grow = if p.pressed { 1. + (6. / f64::from(f32::from(p.at.size.width).max(1.))).min(0.12) } else { 1. };
+                    let grow = if p.pressed { 1. + (3. / f64::from(f32::from(p.at.size.width).max(1.))).min(0.06) } else { 1. };
                     let view = pane.view.clone();
                     spring_after(delay, if p.pressed { 0.25 } else { 0.5 }, if p.pressed { 0.9 } else { 0.55 }, move || {
                         // SAFETY: a view's transform set to a scale, in UIKit's animation, on the main thread.
@@ -1079,11 +1081,15 @@ pub fn short_path(path: &std::path::Path) -> String {
     if let Ok(rest) = path.strip_prefix(&cloud) {
         return if rest.as_os_str().is_empty() { "iCloud Drive".to_string() } else { format!("iCloud Drive{sep}{}", rest.display()) };
     }
-    // An iPhone's own folder for the app, as Files names it.
+    // An iPhone's own folder for the app, and what was chosen in Files, as
+    // Files names them.
     if cfg!(target_os = "ios") {
+        static PAD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let device = crate::i18n::t(if *PAD.get_or_init(is_pad) { phrase("On My iPad") } else { phrase("On My iPhone") });
+        if let Some(shown) = in_files(&path.to_string_lossy(), device) {
+            return shown;
+        }
         if let Ok(rest) = path.strip_prefix(onyx_core::paths::documents()) {
-            static PAD: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-            let device = crate::i18n::t(if *PAD.get_or_init(is_pad) { phrase("On My iPad") } else { phrase("On My iPhone") });
             return if rest.as_os_str().is_empty() { format!("{device}{sep}Onyx") } else { format!("{device}{sep}Onyx{sep}{}", rest.display()) };
         }
     }
@@ -1092,6 +1098,26 @@ pub fn short_path(path: &std::path::Path) -> String {
         Ok(rest) => format!("~{sep}{}", rest.display()),
         Err(_) => path.display().to_string(),
     }
+}
+
+/// A folder of an iPhone's outside the app, from the system's path of it, as
+/// Files shows it: in iCloud Drive, another app's folder there, or on the
+/// device. None for any other, whose path says nothing to a person.
+fn in_files(path: &str, device: &str) -> Option<String> {
+    let path = format!("{}/", path.trim_end_matches('/'));
+    let after = |mark: &str| path.split_once(mark).map(|(_, rest)| rest.trim_end_matches('/').to_string());
+    let join = |parts: &[&str]| parts.iter().filter(|p| !p.is_empty()).copied().collect::<Vec<_>>().join("/");
+    if let Some(rest) = after("/Mobile Documents/") {
+        let (library, rest) = rest.split_once('/').unwrap_or((&rest, ""));
+        if library == "com~apple~CloudDocs" {
+            return Some(join(&["iCloud Drive", rest]));
+        }
+        // An app's library is a folder called Documents, shown by the app's name.
+        let app = library.rsplit('~').next().unwrap_or(library);
+        let app = app.chars().next().map(|c| c.to_uppercase().collect::<String>() + &app[c.len_utf8()..]).unwrap_or_default();
+        return Some(join(&["iCloud Drive", &app, rest.strip_prefix("Documents").unwrap_or(rest).trim_start_matches('/')]));
+    }
+    after("/File Provider Storage/").map(|rest| join(&[device, &rest]))
 }
 
 /// Whether a path is in iCloud Drive, Onyx's own library in it or any
@@ -1106,6 +1132,10 @@ pub fn in_icloud(path: &std::path::Path) -> bool {
 pub fn kept_in(path: &std::path::Path) -> (String, bool) {
     if in_icloud(path) {
         return ("iCloud".to_string(), true);
+    }
+    // The device's own, as Files names it.
+    if cfg!(target_os = "ios") {
+        return (short_path(path).split('/').find(|p| !p.is_empty()).unwrap_or_default().to_string(), false);
     }
     let folder = path.parent().unwrap_or(path);
     (folder.file_name().map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().to_string()), false)
@@ -1160,6 +1190,8 @@ pub fn warm_icloud() {
             read_shared_name();
         })
         .ok();
+    #[cfg(target_os = "ios")]
+    std::thread::Builder::new().name("container".into()).spawn(container_touch::reopen).ok();
 }
 
 /// The file in Onyx's iCloud container that holds the name a Mac's Onyx
@@ -1237,28 +1269,34 @@ fn icloud_container_now() -> Option<std::path::PathBuf> {
     None
 }
 
-/// The container on an iPhone and an iPad, where an app reaches no folder
-/// but its own and the person chooses none: Onyx's iCloud container, the
-/// Mac's own, so a vault made on either is on both; with no iCloud, the
-/// app's own Documents, which Files shows as On My iPhone, Onyx. `None`
-/// on every other system, where the container is a setting.
-#[cfg(target_os = "ios")]
-pub fn fixed_container() -> Option<std::path::PathBuf> {
-    // Asked as every frame is built: the app's own folder is made and
-    // named once, and the iCloud container's answer is kept as it comes.
-    static OWN: std::sync::OnceLock<Option<std::path::PathBuf>> = std::sync::OnceLock::new();
-    icloud_container().or_else(|| {
-        OWN.get_or_init(|| {
-            let dir = onyx_core::paths::documents();
-            std::fs::create_dir_all(&dir).ok()?;
-            Some(dir)
-        })
-        .clone()
-    })
-}
+/// The containers to choose among by name: an iPhone's and an iPad's, where
+/// Onyx has two of its own and the folder chosen in Files last
+/// (`sys/container_touch.rs`). None on every other system, where any folder
+/// is chosen in the file panel.
 #[cfg(not(target_os = "ios"))]
-pub fn fixed_container() -> Option<std::path::PathBuf> {
-    None
+pub fn containers() -> Vec<std::path::PathBuf> {
+    Vec::new()
+}
+#[cfg(target_os = "ios")]
+pub use container_touch::{container_at, container_meant, containers, keep_container, pick as pick_container};
+
+/// The container the settings mean by what they keep, while it is there.
+#[cfg(not(target_os = "ios"))]
+pub fn container_at(kept: &str) -> Option<std::path::PathBuf> {
+    Some(std::path::PathBuf::from(kept)).filter(|p| !kept.is_empty() && p.is_dir())
+}
+
+/// What the settings keep of a container taken: its path.
+#[cfg(not(target_os = "ios"))]
+pub fn keep_container(dir: &std::path::Path) -> String {
+    dir.to_string_lossy().to_string()
+}
+
+/// The container meant by a folder chosen for one; on an iPhone and an iPad
+/// none where it is out of reach.
+#[cfg(not(target_os = "ios"))]
+pub fn container_meant(chosen: &std::path::Path) -> Option<std::path::PathBuf> {
+    Some(onyx_core::vault::container_meant(chosen))
 }
 
 /// Ask the system to bring a file's contents to this device, when they
@@ -1317,7 +1355,7 @@ mod follow {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
     use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-    use objc2_foundation::{NSArray, NSMetadataItem, NSMetadataItemPathKey, NSMetadataQuery, NSMetadataQueryDidFinishGatheringNotification, NSMetadataQueryDidUpdateNotification, NSMetadataQueryUbiquitousDocumentsScope, NSMetadataQueryUpdateChangedItemsKey, NSMetadataUbiquitousItemDownloadingStatusCurrent, NSMetadataUbiquitousItemDownloadingStatusKey, NSMetadataUbiquitousItemIsDownloadingKey, NSNotification, NSNotificationCenter, NSNumber, NSPredicate, NSString};
+    use objc2_foundation::{NSArray, NSMetadataItem, NSMetadataItemPathKey, NSMetadataQuery, NSMetadataQueryDidFinishGatheringNotification, NSMetadataQueryDidUpdateNotification, NSMetadataQueryAccessibleUbiquitousExternalDocumentsScope, NSMetadataQueryUbiquitousDocumentsScope, NSMetadataQueryUpdateChangedItemsKey, NSMetadataUbiquitousItemDownloadingStatusCurrent, NSMetadataUbiquitousItemDownloadingStatusKey, NSMetadataUbiquitousItemIsDownloadingKey, NSNotification, NSNotificationCenter, NSNumber, NSPredicate, NSString};
 
     define_class!(
         // Told each time the query's results change.
@@ -1407,8 +1445,8 @@ mod follow {
             return;
         }
         let query = NSMetadataQuery::new();
-        // SAFETY: the scope is Foundation's own constant, in an array of strings.
-        let scopes = NSArray::from_slice(&[unsafe { NSMetadataQueryUbiquitousDocumentsScope }]);
+        // SAFETY: the scopes are Foundation's own constants, in an array of strings: Onyx's container, and what was chosen in Files from another place in iCloud.
+        let scopes = NSArray::from_slice(&[unsafe { NSMetadataQueryUbiquitousDocumentsScope }, unsafe { NSMetadataQueryAccessibleUbiquitousExternalDocumentsScope }]);
         // SAFETY: an array of strings is an array of objects.
         unsafe { query.setSearchScopes(Retained::cast_unchecked::<NSArray>(scopes).as_ref()) };
         query.setPredicate(Some(&NSPredicate::predicateWithValue(true)));
@@ -1457,12 +1495,17 @@ pub fn bring_vault(root: &std::path::Path) {
     let _ = root;
 }
 
-/// The iCloud container's answer waited for, as long as `most`: on an
-/// iPhone the window's first page is the container's vaults, and the
-/// answer comes in a moment whether iCloud is set up or not.
+/// The iCloud container's answer waited for, as long as `most`, and with it
+/// the folder chosen in Files at an earlier launch: on an iPhone the window's
+/// first page is the container's vaults, and the answer comes in a moment
+/// whether iCloud is set up or not.
 pub fn await_icloud(most: std::time::Duration) {
     let until = std::time::Instant::now() + most;
-    while ICLOUD.get().is_none() && std::time::Instant::now() < until {
+    #[cfg(target_os = "ios")]
+    let opening = container_touch::opening;
+    #[cfg(not(target_os = "ios"))]
+    let opening = || false;
+    while (ICLOUD.get().is_none() || opening()) && std::time::Instant::now() < until {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
 }
@@ -2822,7 +2865,18 @@ impl Frame {
 
 #[cfg(test)]
 mod tests {
-    use super::kept_in;
+    use super::{in_files, kept_in};
+
+    #[test]
+    fn a_folder_chosen_in_files_reads_as_files_has_it() {
+        let shown = |p: &str| in_files(p, "On My iPhone");
+        let cloud = "/private/var/mobile/Library/Mobile Documents";
+        assert_eq!(shown(&format!("{cloud}/com~apple~CloudDocs/Notes/Work")).as_deref(), Some("iCloud Drive/Notes/Work"));
+        assert_eq!(shown(&format!("{cloud}/com~apple~CloudDocs")).as_deref(), Some("iCloud Drive"));
+        assert_eq!(shown(&format!("{cloud}/iCloud~md~obsidian/Documents/Main")).as_deref(), Some("iCloud Drive/Obsidian/Main"));
+        assert_eq!(shown("/private/var/mobile/Containers/Shared/AppGroup/1B-2C/File Provider Storage/Notes").as_deref(), Some("On My iPhone/Notes"));
+        assert_eq!(shown("/private/var/mobile/Containers/Data/Application/1B-2C/Documents/Notes"), None);
+    }
 
     #[test]
     fn a_container_is_named_by_where_it_is_kept() {

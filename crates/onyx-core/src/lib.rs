@@ -25,6 +25,7 @@ pub mod process;
 mod reading;
 pub mod rhythm;
 pub mod search;
+pub mod shelves;
 pub mod shortcut;
 pub mod update;
 pub mod uses;

@@ -558,8 +558,8 @@ pub fn asset_files(root: &Path) -> Vec<PathBuf> {
 
 /// The file a link or an embed names, a note's or any other: the path as
 /// written from the note's folder, then from the vault's top, then a
-/// file of that name in the assets folder, at its top and then in a folder
-/// of it, then anywhere in the vault outside a dotted folder, the shortest
+/// file of that name in the assets folder, at its top, then in the folder of
+/// its type and in any other of it, then anywhere in the vault outside a dotted folder, the shortest
 /// path first. A heading, a size or an alias after
 /// `#`, `?` or `|` is dropped, and `%20` and its like are read. The path
 /// comes back with its `..` folded away, so it can be told by where it
@@ -612,10 +612,39 @@ pub fn find_file_with(root: Option<&Path>, from: &Path, link: &str, files: &mut 
     if kept.is_file() {
         return Some(kept);
     }
+    // The folder its type has there, and the one of what no note used.
+    for shelf in [crate::shelves::Shelf::of_type(Path::new(&bare)), crate::shelves::Shelf::Unused] {
+        let there = shelf.dir(root).join(&bare);
+        if there.is_file() {
+            return Some(there);
+        }
+    }
     let in_assets = assets(root);
     let mut found: Vec<PathBuf> = files().iter().filter(|p| p.file_name() == Some(bare.as_os_str())).cloned().collect();
     found.sort_by_key(|p| (!p.starts_with(&in_assets), p.components().count()));
     found.into_iter().next()
+}
+
+/// The vault's files by their names, for a caller that looks up the links of
+/// many notes: one that is not where it says is found by its name at once,
+/// where `find_file_with` would go through every file for each.
+#[derive(Default)]
+pub(crate) struct ByName(std::collections::HashMap<std::ffi::OsString, std::sync::Arc<Vec<PathBuf>>>);
+
+impl ByName {
+    pub(crate) fn new(root: &Path) -> Self {
+        let mut found: std::collections::HashMap<std::ffi::OsString, Vec<PathBuf>> = Default::default();
+        for path in all_files(root) {
+            found.entry(path.file_name().unwrap_or_default().to_os_string()).or_default().push(path);
+        }
+        Self(found.into_iter().map(|(name, files)| (name, files.into())).collect())
+    }
+
+    /// Those of the name a link has, for `find_file_with`.
+    pub(crate) fn of(&self, link: &str) -> std::sync::Arc<Vec<PathBuf>> {
+        let name = decoded(named(link, &['#', '?', '|']));
+        Path::new(&name).file_name().and_then(|n| self.0.get(n)).cloned().unwrap_or_default()
+    }
 }
 
 /// What a link names, less what comes after the first of `ends`: a
@@ -645,7 +674,8 @@ pub fn decoded(s: &str) -> String {
 
 /// A name in `dir` claimed for `name`: itself, then `stem 1.ext`,
 /// `stem 2.ext`…, each tried by making it empty only where nothing is,
-/// so two assets coming in at once never take the same name.
+/// so two assets coming in at once never take the same name. The folder is
+/// made again if it went meanwhile (`shelves::prune`).
 pub(crate) fn claim(dir: &Path, name: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
     let p = Path::new(name);
@@ -653,7 +683,9 @@ pub(crate) fn claim(dir: &Path, name: &str) -> io::Result<PathBuf> {
     let ext = p.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
     for n in 0.. {
         let path = dir.join(if n == 0 { format!("{stem}{ext}") } else { format!("{stem} {n}{ext}") });
-        match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+        let open = || fs::OpenOptions::new().write(true).create_new(true).open(&path);
+        let made = open().or_else(|e| if e.kind() == io::ErrorKind::NotFound { fs::create_dir_all(dir).and_then(|_| open()) } else { Err(e) });
+        match made {
             Ok(_) => return Ok(path),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -676,24 +708,39 @@ pub(crate) fn fill(path: &Path, write: impl FnOnce(&Path) -> io::Result<()>) -> 
     result.map(|_| path.to_path_buf())
 }
 
-/// Bytes kept as an asset of the vault, a picture pasted, under
+/// Bytes kept as an asset of the vault, a picture pasted, in the folder of
+/// its type (`shelves`) under
 /// `name` or the first free name after it, written whole. Hands back
 /// where it is.
 pub fn add_asset(root: &Path, name: &str, bytes: &[u8]) -> io::Result<PathBuf> {
-    let path = claim(&assets(root), name)?;
+    let path = claim(&crate::shelves::Shelf::of_type(Path::new(name)).dir(root), name)?;
     fill(&path, |tmp| fs::write(tmp, bytes))
 }
 
-/// A file brought into the vault as an asset: one in the vault already
-/// is used where it is; one from elsewhere is copied into the assets
-/// folder, under its name or the first free name after it,
+/// A file brought into the vault as an asset, to be used in a note: one in
+/// the vault already is used where it is, but for one no note used, which
+/// goes back among its type first so the link is written to where it stays;
+/// one from elsewhere is copied into the folder of its type, under its name or the first free name after it,
 /// through a temp file and a rename. Hands back where it is.
 pub fn copy_asset(root: &Path, from: &Path) -> io::Result<PathBuf> {
+    let shelf = crate::shelves::Shelf::of_type(from);
     if from.starts_with(root) {
-        return Ok(from.to_path_buf());
+        // One alone in the folder, with nothing that has to stay beside it.
+        if from.parent() != Some(crate::shelves::Shelf::Unused.dir(root).as_path()) {
+            return Ok(from.to_path_buf());
+        }
+        let name = from.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let to = claim(&shelf.dir(root), &name)?;
+        return match fs::rename(from, &to) {
+            Ok(()) => Ok(to),
+            Err(_) => {
+                let _ = fs::remove_file(&to);
+                Ok(from.to_path_buf())
+            }
+        };
     }
     let name = from.file_name().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?.to_string_lossy().to_string();
-    let path = claim(&assets(root), &name)?;
+    let path = claim(&shelf.dir(root), &name)?;
     fill(&path, |tmp| copy_file(from, tmp))
 }
 
@@ -807,22 +854,47 @@ pub fn relink_moves(root: &Path, note: &Path, moved_note: &Path, text: &str, mov
 /// a path once the two are in folders of their own: for files Onyx moves
 /// unasked (`intake`).
 pub(crate) fn relink_as(root: &Path, note: &Path, moved_note: &Path, text: &str, moves: &[(PathBuf, PathBuf)], paths: bool) -> Vec<(std::ops::Range<usize>, String)> {
-    use std::collections::HashSet;
-    // The names of everything moved, files under a folder moved too, with
-    // and without their extensions, to know a link that could be one.
-    let mut names: HashSet<String> = HashSet::new();
-    for (from, _) in moves {
-        let mut stack = vec![from.clone()];
-        while let Some(p) = stack.pop() {
-            if let Some(n) = p.file_name().map(|n| n.to_string_lossy().to_string()) {
-                names.insert(n.to_lowercase());
-                names.insert(title(&p).to_lowercase());
-            }
-            if p.is_dir() {
-                stack.extend(fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()));
+    Relink::new(root, moves).edits(note, moved_note, text, paths)
+}
+
+/// `relink_as` for many notes and the same moves: what is read of what moves
+/// and of the vault is read once.
+pub(crate) struct Relink<'a> {
+    root: &'a Path,
+    moves: &'a [(PathBuf, PathBuf)],
+    /// The names of everything moved, files under a folder moved too, with
+    /// and without their extensions, to know a link that could be one.
+    names: std::collections::HashSet<String>,
+    /// The files moved by what they are, however a link writes their names
+    /// (`uses::same`).
+    files: std::collections::HashMap<crate::uses::Id, &'a Path>,
+    /// Where each thing moved goes.
+    to: std::collections::HashMap<&'a Path, &'a Path>,
+    all: std::cell::OnceCell<ByName>,
+}
+
+impl<'a> Relink<'a> {
+    pub(crate) fn new(root: &'a Path, moves: &'a [(PathBuf, PathBuf)]) -> Self {
+        let mut names = std::collections::HashSet::new();
+        for (from, _) in moves {
+            let mut stack = vec![from.clone()];
+            while let Some(p) = stack.pop() {
+                if let Some(n) = p.file_name().map(|n| n.to_string_lossy().to_string()) {
+                    names.insert(n.to_lowercase());
+                    names.insert(title(&p).to_lowercase());
+                }
+                if p.is_dir() {
+                    stack.extend(fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()));
+                }
             }
         }
+        let files = moves.iter().filter(|(from, _)| from.is_file()).filter_map(|(from, _)| crate::uses::same(from).map(|id| (id, from.as_path()))).collect();
+        let to = moves.iter().map(|(from, to)| (from.as_path(), to.as_path())).collect();
+        Relink { root, moves, names, files, to, all: Default::default() }
     }
+
+    pub(crate) fn edits(&self, note: &Path, moved_note: &Path, text: &str, paths: bool) -> Vec<(std::ops::Range<usize>, String)> {
+    let (root, moves, names) = (self.root, self.moves, &self.names);
     let note_moves = note != moved_note;
     let stem = |p: &Path| p.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     // What a link goes to, while it may be one of the moved.
@@ -832,10 +904,14 @@ pub(crate) fn relink_as(root: &Path, note: &Path, moved_note: &Path, text: &str,
             return None;
         }
         let last = decoded(bare.rsplit('/').next().unwrap_or(bare)).to_lowercase();
-        if !names.contains(&last) && !(note_moves && bare.contains('/')) {
+        // A name with letters that can be written two ways is looked up.
+        if !names.contains(&last) && !(note_moves && bare.contains('/')) && (last.is_ascii() || !last.contains('.')) {
             return None;
         }
-        find_file(Some(root), note, bare).or_else(|| if wiki { resolve_link(root, note, bare) } else { None }).map(|p| lexical(&p))
+        let mut all = || self.all.get_or_init(|| ByName::new(root)).of(bare);
+        let found = find_file_with(Some(root), note, bare, &mut all).or_else(|| if wiki { resolve_link(root, note, bare) } else { None })?;
+        let found = lexical(&found);
+        Some(crate::uses::same(&found).and_then(|id| self.files.get(&id)).map_or(found, |p| p.to_path_buf()))
     };
     // The address that takes the old one's place, its tail kept.
     let readdress = |dest: &str, old: &Path, new: &Path, raw: bool, wiki: bool| -> Option<String> {
@@ -866,13 +942,14 @@ pub(crate) fn relink_as(root: &Path, note: &Path, moved_note: &Path, text: &str,
     };
     readdressed(text, &mut |a| {
         let old = target(a.dest, a.wiki)?;
-        let new = moved_path(&old, moves);
+        let new = self.to.get(old.as_path()).map_or_else(|| moved_path(&old, moves), |to| to.to_path_buf());
         if new == old && !note_moves {
             return None;
         }
         let (old_stem, new_stem) = (stem(&old), stem(&new));
         Some(New { to: readdress(a.written, &old, &new, a.angled, a.wiki), words: (old_stem != new_stem).then_some((old_stem, new_stem)), gone: None })
     })
+    }
 }
 
 /// A link of a note as `readdressed` finds it.
@@ -1320,4 +1397,10 @@ mod tests {
         assert_eq!(go("bare"), "bare", "a folder of vaults of any app's");
         assert_eq!(meant(&at("drive"), None), at("drive"), "where Onyx has no folder in iCloud");
     }
+}
+/// The folder a file's tab stands under: a note's own, and for an asset the
+/// assets' folder, whichever of its folders it is in.
+pub fn tab_folder(path: &Path) -> PathBuf {
+    let assets = Path::new(OWN).join(ASSETS);
+    path.ancestors().skip(1).find(|a| a.ends_with(&assets)).or(path.parent()).map(Path::to_path_buf).unwrap_or_default()
 }

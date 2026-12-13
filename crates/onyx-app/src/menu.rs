@@ -39,6 +39,8 @@ pub enum Entry {
     /// its icon is a picture in its own colors (a flag) rather than an
     /// icon in the ink.
     Choice { id: SharedString, icon: &'static str, label: SharedString, picture: bool, chosen: bool },
+    /// A choice that is another app's, in that app's color.
+    Of { id: SharedString, icon: &'static str, label: SharedString, color: crate::widgets::Gem },
     /// A choice that takes something away, last and in the danger's ink.
     Danger { id: SharedString, icon: &'static str, label: SharedString },
     /// Choices of one kind in one row, as icons after the kind's name:
@@ -46,7 +48,8 @@ pub enum Entry {
     /// the pointer, and the one chosen stands lit.
     Icons { label: SharedString, items: Vec<Tool> },
     /// A vault, with its mark in the icon's place (`library::Badge`).
-    Mark { id: SharedString, mark: crate::shell::library::Badge, label: SharedString, chosen: bool },
+    /// `place` is where it is kept, pale at the line's end.
+    Mark { id: SharedString, mark: crate::shell::library::Badge, label: SharedString, place: SharedString, chosen: bool },
     /// Where what the menu is of stands, on its first line: an icon, the
     /// folders, and the name. Nothing to press.
     Place { icon: &'static str, parents: SharedString, name: SharedString },
@@ -78,7 +81,7 @@ impl Tool {
 impl Entry {
     fn id(&self) -> Option<&SharedString> {
         match self {
-            Entry::Choice { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
+            Entry::Choice { id, .. } | Entry::Of { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
             Entry::Icons { .. } | Entry::Place { .. } | Entry::Rule => None,
         }
     }
@@ -90,8 +93,13 @@ impl Entry {
     /// `Place`, its folders cut from their front to the last of them that
     /// fit the line a menu has for it.
     pub fn place(icon: &'static str, parents: &str, name: &str) -> Self {
-        const MOST: usize = 44;
-        let room = MOST.saturating_sub(name.chars().count());
+        let (parents, name) = Self::fit(parents, name, 44);
+        Entry::Place { icon, parents: parents.into(), name: name.into() }
+    }
+
+    /// A path's folders and its name, no longer than `most` letters.
+    pub fn fit(parents: &str, name: &str, most: usize) -> (String, String) {
+        let room = most.saturating_sub(name.chars().count());
         let mut left = parents;
         while left.chars().count() > room {
             match left.trim_end_matches('/').split_once('/') {
@@ -103,8 +111,8 @@ impl Entry {
             }
         }
         let parents = if left.len() < parents.len() { format!("…/{left}") } else { left.to_string() };
-        let name = if name.chars().count() > MOST { name.chars().take(MOST - 1).chain(['…']).collect() } else { name.to_string() };
-        Entry::Place { icon, parents: parents.into(), name: name.into() }
+        let name = if name.chars().count() > most { name.chars().take(most - 1).chain(['…']).collect() } else { name.to_string() };
+        (parents, name)
     }
 
     pub fn danger(id: impl Into<SharedString>, icon: &'static str, label: impl Into<SharedString>) -> Self {
@@ -197,7 +205,7 @@ pub struct Menus {
 /// in, no other app to hand one to but by sharing, no container to
 /// choose, no printing panel but the share sheet's, and no Export, whose
 /// PDF Share makes. Share is theirs alone.
-const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "file-reveal", "open-app", "file-open-app", "container", "canvas-print", "export-pdf", "canvas-export"] } else { &["share"] };
+const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "file-reveal", "open-app", "file-open-app", "canvas-print", "export-pdf", "canvas-export"] } else { &["share"] };
 
 /// A menu's lines as this system has them: the choices of `NOT_HERE`
 /// left out, and no line between groups left at an end or doubled.
@@ -205,7 +213,7 @@ fn here(entries: Vec<Entry>) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
     for entry in entries {
         match &entry {
-            Entry::Choice { id, .. } | Entry::Danger { id, .. } if NOT_HERE.contains(&id.as_ref()) => {}
+            Entry::Choice { id, .. } | Entry::Of { id, .. } | Entry::Danger { id, .. } if NOT_HERE.contains(&id.as_ref()) => {}
             Entry::Rule if out.is_empty() || matches!(out.last(), Some(Entry::Rule)) => {}
             _ => out.push(entry),
         }
@@ -463,10 +471,22 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, going: bool, second: Opti
                 .into_any_element()
         }
         entry => {
-            let (id, icon, label, picture, chosen, danger, mark) = match entry {
-                Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, false, None),
-                Entry::Danger { id, icon, label } => (id, icon, label, false, false, true, None),
-                Entry::Mark { id, mark, label, chosen } => (id, "", label, false, chosen, false, Some(mark)),
+            // In the dark appearance the palette's hover is a shade off the
+            // card and cannot be seen: a wash of the ink is.
+            let wash = match &entry {
+                Entry::Of { color, .. } => color.lit,
+                _ if dark => theme.foreground.opacity(0.11),
+                _ => theme.sidebar_accent,
+            };
+            let place = match &entry {
+                Entry::Mark { place, .. } => Some(place.clone()).filter(|p| !p.is_empty()),
+                _ => None,
+            };
+            let (id, icon, label, picture, chosen, ink, mark) = match entry {
+                Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, None, None),
+                Entry::Of { id, icon, label, color } => (id, icon, label, false, false, Some(color.ink), None),
+                Entry::Danger { id, icon, label } => (id, icon, label, false, false, Some(theme.danger), None),
+                Entry::Mark { id, mark, label, chosen, .. } => (id, "", label, false, chosen, None, Some(mark)),
                 Entry::Rule | Entry::Icons { .. } | Entry::Place { .. } | Entry::Quiet { .. } | Entry::More { .. } | Entry::At { .. } => unreachable!(),
             };
             let pick = pick.clone();
@@ -486,14 +506,13 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, going: bool, second: Opti
                 .rounded(px(if crate::glass::on() && in_hand { 13. } else { hand(6.) }))
                 .text_size(px(hand(13.)))
                 .whitespace_nowrap()
-                .text_color(if danger { theme.danger } else { theme.popover_foreground })
+                .text_color(ink.unwrap_or(theme.popover_foreground))
                 .cursor_pointer()
-                // In the dark appearance the palette's hover is a shade off
-                // the card and cannot be seen: a wash of the ink is.
-                .hover(|s| s.bg(if dark { theme.foreground.opacity(0.11) } else { theme.sidebar_accent }))
+                .hover(move |s| s.bg(wash))
                 .children(crate::widgets::press_light(hand(6.)))
-                .map(|d| if let Some(mark) = mark { d.child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.)))) } else if picture { d.child(img(icon).w(px(hand(17.))).h(px(hand(12.))).flex_shrink_0()) } else { d.child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(if danger { theme.danger } else { theme.muted_foreground })) })
+                .map(|d| if let Some(mark) = mark { d.child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.)))) } else if picture { d.child(img(icon).w(px(hand(17.))).h(px(hand(12.))).flex_shrink_0()) } else { d.child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(ink.unwrap_or(theme.muted_foreground))) })
                 .child(div().flex_1().child(label))
+                .children(place.map(|p| div().pl(px(hand(8.))).text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(p)))
                 .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(hand(14.))).text_color(theme.primary)))
                 .when(!going, |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {

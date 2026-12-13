@@ -8,14 +8,15 @@
 //! switch at the foot, as Emaki's computers' (a compact window's drawer
 //! has the switch and the tabs over the card and no band). The
 //! assets' card lists every file of the folder
-//! by its type (`preview::FileType`), each type a row that opens and shuts
+//! by its category (`shelves::Shelf`), the folder it stands in there, each a row that opens and shuts
 //! over its files, all shut to begin with, a row each: a picture's with its small
-//! square in the icon's place, on a taller row. A press opens the file in a
+//! square in the icon's place, on a taller row. After the types come the
+//! files nothing uses. A press opens the file in a
 //! tab (`open_asset`), drawn as a note is wherever it reads as markdown,
 //! and as itself where it is a picture, a PDF, a video or a sound.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -27,6 +28,7 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::preview::{self, FileType};
+use onyx_core::shelves::Shelf;
 use onyx_core::vault;
 
 use super::{edge_fade, page_ground, tree_row_h, Shell, Tab, ROW_BREATH};
@@ -39,7 +41,7 @@ use crate::widgets::{small_pill, swallow_click, Press, FOLD_ANIM};
 
 /// A picture's row: taller than a file's, so its small square is large
 /// enough to tell one picture from another.
-const PICTURE_ROW_H: f32 = 47.;
+pub(crate) const PICTURE_ROW_H: f32 = 47.;
 const THUMB: f32 = 34.;
 /// The pixels a square is drawn from: three times its size, for a Retina screen and a little more.
 const THUMB_PX: u32 = 102;
@@ -74,8 +76,15 @@ impl SideView {
 /// the folder changes, and each picture's small square once it is drawn.
 #[derive(Default)]
 pub(crate) struct Library {
-    pub files: Vec<(PathBuf, FileType)>,
-    /// The types open in the card.
+    /// The vault they are of.
+    root: PathBuf,
+    files: Vec<(PathBuf, FileType)>,
+    /// The same in their categories, put there as they are read (`set`), not
+    /// at each frame that lists them.
+    shelves: Vec<(Shelf, Vec<(PathBuf, FileType)>)>,
+    /// They have been read: none is none, and not none yet.
+    pub listed: bool,
+    /// The categories open in the card.
     pub folds: Folds,
     /// Files to be brought in sight once the list has them.
     pub want: Vec<PathBuf>,
@@ -89,29 +98,82 @@ pub(crate) struct Library {
     pub gathering: bool,
 }
 
-/// The types of each vault's assets pressed in a list of them, whether
+/// A category's name in the list.
+pub(crate) fn shelf_title(shelf: Shelf) -> &'static str {
+    match shelf {
+        Shelf::Of(of) => type_title(of),
+        Shelf::Unused => t("Unused"),
+    }
+}
+
+/// Its icon: a type's in color, the unused ones' in the muted ink.
+pub(crate) fn shelf_icon(shelf: Shelf, dark: bool, size: f32, theme: &gpui_component::Theme) -> AnyElement {
+    match shelf {
+        Shelf::Of(of) => crate::file_icons::of_type(of, dark, size).size(px(size)).flex_shrink_0().into_any_element(),
+        Shelf::Unused => Icon::default().path("icons/link-off.svg").with_size(px(size)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element(),
+    }
+}
+
+/// The categories there are and their files, in the order they are listed.
+pub(crate) type Listed<'a> = &'a [(Shelf, Vec<(PathBuf, FileType)>)];
+
+impl Library {
+    /// Where a file is listed: the folder it stands in.
+    pub fn shelf(&self, path: &Path) -> Shelf {
+        Shelf::of(&self.root, path)
+    }
+
+    /// The categories there are, each with its files: by type where they are
+    /// of several, and then by name.
+    pub fn shelves(&self) -> Listed<'_> {
+        &self.shelves
+    }
+
+    /// How many files there are.
+    pub fn count(&self) -> usize {
+        self.files.len()
+    }
+
+    /// The files there are now.
+    fn set(&mut self, files: Vec<(PathBuf, FileType)>) {
+        let mut found: HashMap<Shelf, Vec<(PathBuf, FileType)>> = HashMap::new();
+        for (p, of) in &files {
+            found.entry(self.shelf(p)).or_default().push((p.clone(), *of));
+        }
+        self.files = files;
+        self.shelves = Shelf::all()
+            .filter_map(|shelf| {
+                let mut files = found.remove(&shelf)?;
+                files.sort_by_key(|(_, of)| FileType::ALL.iter().position(|o| o == of));
+                Some((shelf, files))
+            })
+            .collect();
+    }
+}
+
+/// The categories of each vault's assets pressed in a list of them, whether
 /// each is open, and since when. One never pressed is shut. The Assets card
 /// and the vault's page have one each.
 #[derive(Default)]
-pub(crate) struct Folds(RefCell<HashMap<(PathBuf, FileType), (bool, Instant)>>);
+pub(crate) struct Folds(RefCell<HashMap<(PathBuf, Shelf), (bool, Instant)>>);
 
 impl Folds {
-    /// A type opened, or shut.
-    pub fn turn(&self, vault: &Path, of: FileType) {
+    /// A category opened, or shut.
+    pub fn turn(&self, vault: &Path, of: Shelf) {
         let mut all = self.0.borrow_mut();
         let at = all.entry((vault.to_path_buf(), of)).or_insert((false, Instant::now()));
         *at = (!at.0, Instant::now());
     }
 
-    /// A type open at once, with no fold drawn.
-    fn open(&self, vault: &Path, of: FileType) {
+    /// A category open at once, with no fold drawn.
+    fn open(&self, vault: &Path, of: Shelf) {
         let then = Instant::now().checked_sub(FOLD_ANIM * 2).unwrap_or_else(Instant::now);
         self.0.borrow_mut().entry((vault.to_path_buf(), of)).and_modify(|at| at.0 = true).or_insert((true, then));
     }
 
-    /// Whether a type is open, and how much of its files shows: 1 open, 0
+    /// Whether a category is open, and how much of its files shows: 1 open, 0
     /// shut, between the two on its way.
-    pub fn at(&self, vault: &Path, of: FileType) -> (bool, f32) {
+    pub fn at(&self, vault: &Path, of: Shelf) -> (bool, f32) {
         let Some((open, since)) = self.0.borrow().get(&(vault.to_path_buf(), of)).copied() else { return (false, 0.) };
         let t = ease_out_quint()((since.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()).min(1.));
         (open, if open { t } else { 1. - t })
@@ -192,7 +254,7 @@ fn name_of(path: &Path) -> String {
 
 /// A type's name over its files. A format's own name is the same in every
 /// language.
-pub(super) fn type_title(of: FileType) -> &'static str {
+fn type_title(of: FileType) -> &'static str {
     match of {
         FileType::Picture => t("Pictures"),
         FileType::Pdf => "PDF",
@@ -238,9 +300,10 @@ impl Shell {
             self.library.kept = Some(crate::pictures::Kept::new(cx));
         }
         let Some(root) = self.vault_root().map(Path::to_path_buf) else {
-            self.library.files.clear();
+            self.library.set(Vec::new());
             return;
         };
+        self.library.root = root.clone();
         let task = cx.background_spawn(async move {
             vault::asset_files(&root)
                 .into_iter()
@@ -253,8 +316,11 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let files = task.await;
             let _ = this.update(cx, |s, cx| {
-                s.library.thumbs.retain(|p, _| files.iter().any(|(f, _)| f == p));
-                s.library.files = files;
+                let here: HashSet<&Path> = files.iter().map(|(f, _)| f.as_path()).collect();
+                s.library.thumbs.retain(|p, _| here.contains(p.as_path()));
+                s.library.set(files);
+                s.library.listed = true;
+                s.taken_up(cx);
                 s.assets_wanted(cx);
                 s.draw_thumbs(cx);
                 cx.notify();
@@ -263,30 +329,75 @@ impl Shell {
         .detach();
     }
 
+    /// A file put in a note from among the unused goes back to its type's
+    /// folder as the link is written (`vault::copy_asset`), in the editor,
+    /// which knows no tabs: its own tab, where it has one, follows it here.
+    fn taken_up(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.vault_root() else { return };
+        let moves: Vec<(PathBuf, PathBuf)> = self
+            .tabs
+            .iter()
+            .filter(|t| t.asset.is_some() && t.path.parent() == Some(Shelf::Unused.dir(root).as_path()) && !t.path.exists())
+            .filter_map(|t| Some((t.path.clone(), Shelf::of_type(&t.path).dir(root).join(t.path.file_name()?))))
+            .filter(|(_, to)| to.is_file())
+            .collect();
+        if moves.is_empty() {
+            return;
+        }
+        let Some(window) = cx.try_global::<crate::MainShell>().map(|m| m.1) else { return };
+        cx.spawn(async move |this, cx| {
+            let _ = window.update(cx, |_, window, cx| this.update(cx, |s, cx| s.follow_moves(&moves, window, cx)));
+        })
+        .detach();
+    }
+
+    /// Assets moved or renamed stay in the list at their new places until it
+    /// is read again, with their squares; and where the file chosen went to
+    /// another category while its own was open, that one opens.
+    pub(crate) fn assets_moved(&mut self, moves: &[(PathBuf, PathBuf)]) {
+        let root = self.library.root.clone();
+        let gone: HashMap<&Path, &Path> = moves.iter().filter(|(from, _)| from.starts_with(vault::assets(&root))).map(|(from, to)| (from.as_path(), to.as_path())).collect();
+        let mut files = std::mem::take(&mut self.library.files);
+        for (from, _) in &mut files {
+            let Some(to) = gone.get(from.as_path()).map(|to| to.to_path_buf()) else { continue };
+            let from = std::mem::replace(from, to.clone());
+            let (was, is) = (self.library.shelf(&from), self.library.shelf(&to));
+            if let Some(square) = self.library.thumbs.remove(&from) {
+                self.library.thumbs.insert(to.clone(), square);
+            }
+            if was != is && self.library.folds.at(&root, was).0 && self.choice.marked.iter().any(|m| *m == to) {
+                self.library.folds.open(&root, is);
+            }
+        }
+        self.library.set(files);
+        for p in self.library.want.iter_mut().chain(self.notice.iter_mut().flat_map(|n| n.seen.iter_mut())) {
+            *p = vault::moved_path(p, moves);
+        }
+    }
+
     /// The files asked for (`show_in_assets`) in sight: their types open,
     /// the first of them in view, and one alone chosen.
     fn assets_wanted(&mut self, cx: &mut Context<Self>) {
         let want: Vec<PathBuf> = std::mem::take(&mut self.library.want).into_iter().filter(|w| self.library.files.iter().any(|(p, _)| p == w)).collect();
         let Some(root) = self.vault_root().map(Path::to_path_buf).filter(|_| !want.is_empty()) else { return };
-        for (p, of) in &self.library.files {
+        for (p, _) in &self.library.files {
             if want.contains(p) {
-                self.library.folds.open(&root, *of);
+                self.library.folds.open(&root, self.library.shelf(p));
             }
         }
         let mut y = super::LIST_TOP;
         let mut first = None;
-        for of in FileType::ALL {
-            let files: Vec<&PathBuf> = self.library.files.iter().filter(|(_, k)| *k == of).map(|(p, _)| p).collect();
-            if files.is_empty() {
+        for (shelf, files) in self.library.shelves() {
+            let shelf = *shelf;
+            y += tree_row_h();
+            if !self.library.folds.at(&root, shelf).0 {
                 continue;
             }
-            y += tree_row_h();
-            if self.library.folds.at(&root, of).0 {
-                let h = if of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
-                if let Some(i) = files.iter().position(|p| want.contains(p)) {
-                    first.get_or_insert(y + i as f32 * h);
+            for (p, of) in files {
+                if want.iter().any(|w| w == p) {
+                    first.get_or_insert(y);
                 }
-                y += files.len() as f32 * h;
+                y += if *of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
             }
         }
         if let Some(at) = first {
@@ -299,14 +410,13 @@ impl Shell {
     }
 
     /// Each picture's square not drawn yet, drawn off the main thread, two
-    /// at a time (`layout::DECODING`), and only while the Assets card is
-    /// open with its pictures: a vault opened on its notes reads none.
-    fn draw_thumbs(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.vault_root().filter(|_| self.side_view == SideView::Assets) else { return };
-        if !self.library.folds.at(root, FileType::Picture).0 {
-            return;
-        }
-        let wanted: Vec<PathBuf> = self.library.files.iter().filter(|(p, k)| *k == FileType::Picture && !is_svg(p) && !self.library.thumbs.contains_key(p)).map(|(p, _)| p.clone()).collect();
+    /// at a time (`layout::DECODING`), and only while the Assets card or the
+    /// vault's page is open with its pictures: a vault opened on its notes
+    /// reads none.
+    pub(crate) fn draw_thumbs(&mut self, cx: &mut Context<Self>) {
+        let Some(root) = self.vault_root() else { return };
+        let out = |shelf: Shelf| (self.side_view == SideView::Assets && self.library.folds.at(root, shelf).0) || self.home.shows(root, shelf);
+        let wanted: Vec<PathBuf> = self.library.files.iter().filter(|(p, k)| *k == FileType::Picture && !is_svg(p) && !self.library.thumbs.contains_key(p) && out(self.library.shelf(p))).map(|(p, _)| p.clone()).collect();
         for path in wanted {
             self.library.thumbs.insert(path.clone(), None);
             let task = cx.background_spawn({
@@ -404,6 +514,18 @@ impl Shell {
             (Some((from, _)), Some(k)) => of(from) + (of(self.side_view) - of(from)) * k,
             _ => of(self.side_view),
         };
+        // Beside New Note and New Folder the tabs have so much room, and where
+        // their icons do not fit in it, as in a long language under a finger,
+        // they are the words alone.
+        const GAP: f32 = 14.;
+        let finger = crate::widgets::in_hand();
+        let ends = if finger { (12., 12.) } else { (SIDE_LEAD, SIDE_LEAD) };
+        // On a Mac the icon is centered in the sidebar's column.
+        let col = if finger { 15. } else { SIDE_COL };
+        let tools_gap = if crate::glass::on() || !finger { SIDE_GAP } else { 2. };
+        let (wn, wa) = self.side_tab_w.get();
+        let room = f32::from(self.sidebar_w) - 18. - ends.0 - ends.1 - 2. * band_tool_w() - tools_gap - SIDE_GAP;
+        let icons = 2. * (col + SIDE_GAP) + wn.ceil() + wa.ceil() + GAP <= room;
         let tab = |view: SideView, w: Option<f32>| {
             let (name, icon) = if view == SideView::Notes { (t("Notes"), "icons/file-text.svg") } else { (t("Assets"), "icons/image.svg") };
             let open = view == self.side_view;
@@ -428,9 +550,9 @@ impl Shell {
                     swallow_click(window, cx);
                     this.set_side_view(view, window, cx);
                 }))
-                // On a Mac the icon is centered in the sidebar's column.
                 .child(match w {
-                    Some(_) => div().w(px(SIDE_COL)).flex_shrink_0().flex().justify_center().child(Icon::default().path(icon).with_size(px(13.))).into_any_element(),
+                    Some(_) if !icons => div().w(px(0.)).mr(px(-SIDE_GAP)).into_any_element(),
+                    Some(_) => div().w(px(col)).flex_shrink_0().flex().justify_center().child(Icon::default().path(icon).with_size(px(13.))).into_any_element(),
                     None => Icon::default().path(icon).with_size(px(hand(13.))).into_any_element(),
                 })
                 .child(div().min_w_0().truncate().child(name))
@@ -456,10 +578,9 @@ impl Shell {
         // The tabs: each its icon in the sidebar's column and its word
         // after it, as a row has them; the line under the open one from
         // its icon's edge to its word's end.
-        const GAP: f32 = 14.;
-        let (wn, wa) = self.side_tab_w.get();
-        let (tn, ta) = (SIDE_STEP + wn.ceil(), SIDE_STEP + wa.ceil());
-        let blank = (SIDE_COL - 13.) / 2.;
+        let step = if icons { col + SIDE_GAP } else { 0. };
+        let (tn, ta) = (step + wn.ceil(), step + wa.ceil());
+        let blank = if icons { (col - 13.) / 2. } else { 0. };
         let line_x = now(&|v| if v == SideView::Notes { blank } else { tn + GAP + blank });
         let line_w = now(&|v| if v == SideView::Notes { tn - blank } else { ta - blank });
         let tabs = h_flex()
@@ -490,15 +611,15 @@ impl Shell {
             }
             None => (note, folder),
         };
-        let tools = h_flex().flex_shrink_0().gap(px(if crate::glass::on() || !crate::widgets::in_hand() { SIDE_GAP } else { 2. })).child(note).child(folder);
+        let tools = h_flex().flex_shrink_0().gap(px(tools_gap)).child(note).child(folder);
         // The row, its hairline the card's edge, the open tab's line on it.
         let row = h_flex()
             .relative()
             .flex_shrink_0()
             .h(px(hand(36.)))
             // The Notes icon in the first column, the tools in the last two.
-            .pl(px(if crate::widgets::in_hand() { 10. } else { SIDE_LEAD }))
-            .pr(px(if crate::widgets::in_hand() { 12. } else { SIDE_LEAD }))
+            .pl(px(ends.0 + if icons { 0. } else { (col - 13.) / 2. }))
+            .pr(px(ends.1))
             .items_center()
             .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme.foreground.opacity(0.1)))
             .child(tabs)
@@ -681,7 +802,7 @@ impl Shell {
             .into_iter()
             .map(|p| {
                 let chosen = open.as_ref() == Some(&p);
-                Entry::Mark { id: p.to_string_lossy().to_string().into(), mark: Badge::of(&p, &vault_name(&p), &theme, cx), label: vault_name(&p).into(), chosen }
+                Entry::Mark { id: p.to_string_lossy().to_string().into(), mark: Badge::of(&p, &vault_name(&p), &theme, cx), label: vault_name(&p).into(), place: "".into(), chosen }
             })
             .collect();
         if !entries.is_empty() {
@@ -691,9 +812,7 @@ impl Shell {
         if self.container().is_some() {
             entries.push(Entry::choice("new", "icons/plus.svg", t("New Vault…")));
         }
-        if crate::sys::fixed_container().is_none() {
-            entries.push(Entry::choice("container", "icons/folder-open.svg", t("Choose Container…")));
-        }
+        entries.push(Entry::choice("container", "icons/folder-open.svg", t("Choose Container…")));
         if above {
             self.menus.show_above("vaults", at, width, entries);
         } else {
@@ -724,34 +843,34 @@ impl Shell {
         let root = self.vault_root().unwrap_or(Path::new(""));
         let mut y = 0.;
         let mut sections: Vec<AnyElement> = Vec::new();
-        for of in FileType::ALL {
-            let count = self.library.files.iter().filter(|(_, k)| *k == of).count();
-            if count == 0 {
-                continue;
-            }
-            let (open, t) = self.library.folds.at(root, of);
-            sections.push(self.type_row(of, open, count, theme, cx));
+        for (shelf, files) in self.library.shelves() {
+            let shelf = *shelf;
+            let (open, t) = self.library.folds.at(root, shelf);
+            sections.push(self.type_row(shelf, open, files.len(), theme, cx));
             y += tree_row_h();
             if t == 0. {
                 continue;
             }
             // The files in view of as much of them as the fold has let out.
-            let row_h = if of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
-            let tall = (count as f32 * row_h * t).round();
-            let mut group = div().relative().w_full().h(px(tall)).flex_shrink_0().overflow_hidden();
-            for (i, (p, _)) in self.library.files.iter().filter(|(_, k)| *k == of).enumerate() {
-                let at = i as f32 * row_h;
-                if at < tall && y + at + row_h > from && y + at < to {
-                    group = group.child(div().absolute().left_0().w_full().top(px(at)).child(self.render_asset_row(p, of == FileType::Picture, theme, cx)));
+            let row_h = |of: FileType| if of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
+            let tall = (files.iter().map(|(_, of)| row_h(*of)).sum::<f32>() * t).round();
+            let mut out = div().relative().w_full().h(px(tall)).flex_shrink_0().overflow_hidden();
+            let mut at = 0.;
+            for (p, of) in files {
+                if at < tall && y + at + row_h(*of) > from && y + at < to {
+                    out = out.child(div().absolute().left_0().w_full().top(px(at)).child(self.render_asset_row(p, *of == FileType::Picture, theme, cx)));
                 }
+                at += row_h(*of);
             }
-            sections.push(group.when(t < 1., |d| d.child(crate::widgets::next_frame())).into_any_element());
+            sections.push(out.when(t < 1., |d| d.child(crate::widgets::next_frame())).into_any_element());
             y += tall;
         }
+        let empty = self.library.listed && self.library.files.is_empty();
         div()
             .relative()
             .flex_1()
             .min_h_0()
+            .children(empty.then(|| super::places::nothing_in(&self.look, t("Pictures and files go here…"), super::places::SIDE_ART, &self.side_fig, cx.entity_id(), theme)))
             .child(
                 v_flex()
                     .id("assets-list")
@@ -774,9 +893,11 @@ impl Shell {
     /// A type's row, a folder's of the tree: the chevron, the type's icon
     /// in color, its name and how many files are under it. A press shows
     /// them and puts them away.
-    fn type_row(&self, of: FileType, open: bool, count: usize, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn type_row(&self, of: Shelf, open: bool, count: usize, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let cols = super::tree_cols();
         let hover_bg = theme.foreground.opacity(0.07);
+        let dir = of.dir(&self.library.root);
+        let held = self.pressed.as_ref() == Some(&dir);
         div()
             .id(ElementId::Name(format!("asset-type-{of:?}").into()))
             .group("asset-row")
@@ -795,6 +916,10 @@ impl Shell {
                     cx.notify();
                 }
             }))
+            .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                this.show_shelf_menu(dir.clone(), ev.position, cx);
+            }))
             .child(
                 h_flex()
                     .size_full()
@@ -804,13 +929,31 @@ impl Shell {
                     .items_center()
                     .rounded(px(hand(7.)))
                     .group_hover("asset-row", move |s| s.bg(hover_bg))
+                    .when(held, |d| d.bg(theme.foreground.opacity(0.1)))
                     .children(crate::widgets::press_light(hand(7.)))
                     .child(div().w(px(cols.col)).flex_shrink_0().flex().justify_center().child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground)))
-                    .child(crate::file_icons::of_type(of, true, hand(16.)).size(px(hand(16.))).flex_shrink_0())
-                    .child(div().flex_1().min_w_0().truncate().child(type_title(of)))
+                    .child(shelf_icon(of, true, hand(16.), theme))
+                    .child(div().flex_1().min_w_0().truncate().child(shelf_title(of)))
                     .child(div().flex_shrink_0().text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(count.to_string())),
             )
             .into_any_element()
+    }
+
+    /// A picture's small square, in the Assets card and on the vault's page.
+    pub(crate) fn square(&self, path: &Path, theme: &gpui_component::Theme) -> AnyElement {
+        let square: AnyElement = if let Some(kept) = self.library.kept.as_ref().filter(|_| is_svg(path)) {
+            img(crate::pictures::through(kept, ImageSource::Resource(Resource::Path(path.to_path_buf().into())), THUMB_PX)).size_full().object_fit(ObjectFit::Contain).into_any_element()
+        } else if is_svg(path) {
+            div().into_any_element()
+        } else {
+            match self.library.thumbs.get(path).cloned().flatten() {
+                Some(drawn) => fade_keyed(format!("thumb-{}", path.display()), img(drawn).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+                // A HEIC photo, which only a Mac's system reads here.
+                None if !cfg!(target_os = "macos") && preview::kind(path) != preview::Kind::Picture => div().size_full().flex().items_center().justify_center().child(crate::file_icons::of_type(FileType::Picture, true, 16.).size(px(16.))).into_any_element(),
+                None => div().into_any_element(),
+            }
+        };
+        div().size(px(THUMB)).flex_shrink_0().rounded(px(6.)).overflow_hidden().bg(theme.foreground.opacity(0.06)).border_1().border_color(theme.foreground.opacity(0.08)).child(square).into_any_element()
     }
 
     /// A file's row: its icon and its whole name, or for a picture its
@@ -828,19 +971,7 @@ impl Shell {
         let mark: AnyElement = if !picture {
             crate::file_icons::of_file(&name, true, hand(16.)).size(px(hand(16.))).flex_shrink_0().into_any_element()
         } else {
-            let square: AnyElement = if let Some(kept) = self.library.kept.as_ref().filter(|_| is_svg(path)) {
-                img(crate::pictures::through(kept, ImageSource::Resource(Resource::Path(path.to_path_buf().into())), THUMB_PX)).size_full().object_fit(ObjectFit::Contain).into_any_element()
-            } else if is_svg(path) {
-                div().into_any_element()
-            } else {
-                match self.library.thumbs.get(path).cloned().flatten() {
-                    Some(drawn) => fade_keyed(format!("thumb-{}", path.display()), img(drawn).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
-                    // A HEIC photo, which only a Mac's system reads here.
-                    None if !cfg!(target_os = "macos") && preview::kind(path) != preview::Kind::Picture => div().size_full().flex().items_center().justify_center().child(crate::file_icons::of_type(FileType::Picture, true, 16.).size(px(16.))).into_any_element(),
-                    None => div().into_any_element(),
-                }
-            };
-            div().size(px(THUMB)).flex_shrink_0().rounded(px(6.)).overflow_hidden().bg(theme.foreground.opacity(0.06)).border_1().border_color(theme.foreground.opacity(0.08)).child(square).into_any_element()
+            self.square(path, theme)
         };
         let (open, menu) = (path.to_path_buf(), path.to_path_buf());
         // As the tree's rows: the row takes the press, its plate is lit a
@@ -885,6 +1016,18 @@ impl Shell {
             }))
             .child(plate)
             .into_any_element()
+    }
+
+    /// A category's menu, the folder's it is.
+    pub(crate) fn show_shelf_menu(&mut self, dir: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let unused = dir.file_name().is_some_and(|n| n == Shelf::Unused.folder());
+        self.pressed = Some(dir);
+        let mut items = vec![Entry::choice("copy-path", "icons/link.svg", t("Copy Path")), Entry::choice("reveal", "icons/folder-open.svg", t(crate::sys::REVEAL_LABEL))];
+        if unused {
+            items.extend([Entry::Rule, Entry::choice("trash", "icons/trash.svg", t("Move All to Trash"))]);
+        }
+        self.menus.show("shelf", at, items);
+        cx.notify();
     }
 
     /// An asset's menu, in the order every menu here keeps: its name,
@@ -1186,14 +1329,10 @@ impl Shell {
     }
 }
 
-/// The container a configuration names, while it is there. On an iPhone
-/// and an iPad it is no setting: the one place the app has
-/// (`sys::fixed_container`).
+/// The container a configuration names, while it is there
+/// (`sys::container_at`): on an iPhone and an iPad there is always one.
 pub(crate) fn container_of(cfg: &onyx_core::config::Config) -> Option<PathBuf> {
-    if let Some(fixed) = crate::sys::fixed_container() {
-        return Some(fixed);
-    }
-    Some(PathBuf::from(&cfg.app.container)).filter(|p| !cfg.app.container.is_empty() && p.is_dir())
+    crate::sys::container_at(&cfg.app.container)
 }
 
 /// The vaults to offer, for the sidebar's list, the landing page and the
@@ -1213,7 +1352,8 @@ pub(crate) fn vault_list(folder: Option<&Path>) -> Vec<PathBuf> {
     if let Some(v) = kept {
         return v;
     }
-    let listed = vault::vaults_in(folder);
+    let mut listed = vault::vaults_in(folder);
+    LEAVING.with_borrow(|l| listed.retain(|p| Some(p) != l.as_ref()));
     VAULTS.set(Some((Instant::now(), key, listed.clone())));
     listed
 }
@@ -1225,6 +1365,14 @@ const LOOK_AGAIN: Duration = Duration::from_millis(500);
 thread_local! {
     static VAULTS: std::cell::RefCell<Option<(Instant, PathBuf, Vec<PathBuf>)>> = const { std::cell::RefCell::new(None) };
     static CONTAINER: std::cell::RefCell<Option<(Instant, Option<PathBuf>)>> = const { std::cell::RefCell::new(None) };
+    static LEAVING: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
+}
+
+/// A folder of the container's on its way to the trash, which is no vault
+/// and shows in no list meanwhile.
+pub(crate) fn leaving(folder: Option<PathBuf>) {
+    LEAVING.set(folder);
+    forget_vaults();
 }
 
 /// This app made, renamed or showed a vault, or chose or closed the
@@ -1267,6 +1415,12 @@ pub(crate) fn trash_vault(root: &Path) -> Result<(), String> {
     } else {
         vault::trash(root)?;
     }
+    forget_vault(root);
+    Ok(())
+}
+
+/// What remembered a vault that has gone forgets it.
+pub(crate) fn forget_vault(root: &Path) {
     forget_vaults();
     let mut ui = crate::ui_state::UiState::load();
     ui.forget(root);
@@ -1274,7 +1428,6 @@ pub(crate) fn trash_vault(root: &Path) -> Result<(), String> {
         ui.menu_vault = None;
     }
     ui.save_later();
-    Ok(())
 }
 
 pub(crate) fn vault_name(path: &Path) -> String {
@@ -1305,11 +1458,22 @@ pub(crate) struct Badge {
 impl Badge {
     pub fn of(root: &Path, name: &str, theme: &gpui_component::Theme, cx: &mut App) -> Self {
         let look = crate::folder_look::vault_look(root, cx);
-        let fill = tile_ink(vault_ink(root, theme, cx), theme.mode.is_dark());
+        let (fill, on) = Self::inks(vault_ink(root, theme, cx), theme);
+        Self { glyph: look.icon.map(|g| crate::folder_look::glyph(&g)), letter: name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(), fill, on }
+    }
+
+    /// The container's, the tile of a vault with no color: iCloud's cloud,
+    /// or a folder.
+    pub fn container(dir: &Path, theme: &gpui_component::Theme) -> Self {
+        let (fill, on) = Self::inks(theme.muted_foreground, theme);
+        Self { glyph: Some(if crate::sys::in_icloud(dir) { "icons/cloud.svg" } else { "icons/folder.svg" }.into()), letter: String::new(), fill, on }
+    }
+
+    fn inks(ink: Hsla, theme: &gpui_component::Theme) -> (Hsla, Hsla) {
+        let fill = tile_ink(ink, theme.mode.is_dark());
         let rgb = fill.to_rgb();
         let bright = 0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b;
-        let on = if bright > 0.7 { gpui::black().opacity(0.78) } else { gpui::white() };
-        Self { glyph: look.icon.map(|g| crate::folder_look::glyph(&g)), letter: name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(), fill, on }
+        (fill, if bright > 0.7 { gpui::black().opacity(0.78) } else { gpui::white() })
     }
 
     pub fn draw(&self, size: f32) -> Div {
@@ -1432,14 +1596,13 @@ pub(crate) fn vault_switch(id: impl Into<ElementId>, root: &Path, name: &str, fi
 /// and `SIDE_COL` wide, its words `SIDE_GAP` after it; and at the right
 /// the same column mirrored, `SIDE_LEAD` from the edge, a thing's plate
 /// in each (Collapse All Folders, New Note and New Folder, a folder's
-/// own), the one before it `SIDE_STEP` further in. The band is 36 tall,
+/// own), the one before it 28 further in. The band is 36 tall,
 /// so its mark has as much air over and under it as before it. A row's
 /// plate stands `SIDE_INSET` in from the card. An iPhone's and an iPad's
 /// sidebar keeps its own, a finger's.
 pub(crate) const SIDE_LEAD: f32 = 7.;
 pub(crate) const SIDE_COL: f32 = 22.;
 pub(crate) const SIDE_GAP: f32 = 6.;
-pub(crate) const SIDE_STEP: f32 = SIDE_COL + SIDE_GAP;
 pub(crate) const SIDE_INSET: f32 = 4.;
 
 /// A vault's menu, one wherever a vault is shown, in either window: its
@@ -1469,6 +1632,11 @@ pub(crate) fn collapse_tool(key: &'static str, on: bool, theme: &gpui_component:
     band_tool(key, "icons/fold.svg", t("Collapse All Folders").into(), on, theme)
 }
 
+/// How wide a tool on the vault's band is.
+fn band_tool_w() -> f32 {
+    if crate::widgets::in_hand() { 32. } else { 22. }
+}
+
 /// A button of an icon alone on the sidebar's head, Emaki's band button:
 /// a 22 plate that lights in the sidebar's accent under the pointer, and
 /// while it can do nothing (`on` false) pale at 0.45, taking no press and
@@ -1477,7 +1645,7 @@ pub(crate) fn band_tool(key: &'static str, icon: &'static str, words: SharedStri
     let (lit, fg, muted) = (theme.sidebar_accent, theme.foreground, theme.muted_foreground);
     let d = div()
         .id(key)
-        .size(px(if crate::widgets::in_hand() { 32. } else { 22. }))
+        .size(px(band_tool_w()))
         .flex_shrink_0()
         .flex()
         .items_center()

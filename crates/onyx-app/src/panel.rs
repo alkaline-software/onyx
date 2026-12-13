@@ -1,7 +1,7 @@
 //! The file panel: Onyx's own, wherever a folder or files are asked for
 //! (the container, From Obsidian's two folders, the person's picture, a
 //! file for a note, a file for Emaki's message) and wherever something is
-//! named and placed (a new container, an export). It is Emaki's opening
+//! named and placed (an export). It is Emaki's opening
 //! panel, so the studio's products ask in one way, the same on every
 //! system; never the system's dialog. An iPhone and an iPad keep theirs,
 //! where an app reaches no folder but through it.
@@ -99,10 +99,8 @@ const OWN_FOLDERS: [&str; 9] = [phrase("Desktop"), phrase("Documents"), phrase("
 /// What the panel is asked for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub(crate) enum For {
-    /// The container, a folder there already.
+    /// The container: a folder there already, or one made with New Folder.
     Container,
-    /// A container named and placed.
-    NewContainer,
     /// The Obsidian container copied from, and the folder copied to.
     Obsidian,
     Convert,
@@ -124,14 +122,13 @@ impl For {
 
     /// Something new is named, in the folder chosen, else the one showing.
     fn names(self) -> bool {
-        matches!(self, For::NewContainer | For::Export)
+        matches!(self, For::Export)
     }
 
     /// The window's title.
     fn title(self) -> &'static str {
         match self {
             For::Container => phrase("Choose Container…"),
-            For::NewContainer => phrase("New Container…"),
             For::Obsidian | For::Convert => phrase("From Obsidian"),
             For::Picture => phrase("Avatar"),
             For::Insert => phrase("Insert"),
@@ -144,7 +141,6 @@ impl For {
     fn action(self) -> (&'static str, &'static str) {
         match self {
             For::Container | For::Obsidian | For::Convert => ("icons/folder-open.svg", phrase("Choose")),
-            For::NewContainer => ("icons/folder-plus.svg", phrase("Create")),
             For::Picture => ("icons/image.svg", phrase("Choose")),
             For::Insert => ("icons/plus.svg", phrase("Insert")),
             For::Attach => ("icons/plus.svg", phrase("Attach")),
@@ -579,11 +575,6 @@ fn step_name(path: &str) -> String {
         return app;
     }
     Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string())
-}
-
-/// The folder a folder is in, as the panel has it.
-pub(crate) fn folder_of(dir: &Path) -> Option<PathBuf> {
-    parent_of(&text(dir)).map(PathBuf::from)
 }
 
 fn name_of(path: &Path) -> String {
@@ -1058,6 +1049,10 @@ impl Panel {
         if !self.can_choose(cx) {
             return;
         }
+        // A folder still being named is the one meant: made, then taken.
+        if let Some(name) = self.naming.as_ref().filter(|_| self.what.folder()).map(|n| n.read(cx).value().trim().to_string()) {
+            return self.make(name, true, window, cx);
+        }
         let chosen: Vec<Row> = self.rows(cx).into_iter().filter(|r| self.chosen.contains(&r.path)).collect();
         let dir = chosen.first().filter(|r| r.entry.dir).map(|r| r.path.clone()).unwrap_or_else(|| self.path.clone());
         if self.what.folder() {
@@ -1107,20 +1102,21 @@ impl Panel {
         window.remove_window();
     }
 
-    /// New Folder: a row at the head of the list to name it in.
+    /// New Folder: a row at the head of the list to name it in. One made
+    /// for the container is offered Onyx's name, while that is free.
     fn new_folder(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if !matches!(self.read, Read::Ready(_)) {
-            return;
-        }
+        let Read::Ready(listing) = &self.read else { return };
+        let ours = self.what == For::Container && !listing.entries.iter().any(|e| e.name.eq_ignore_ascii_case(vault::CONTAINER));
+        let offered = if ours { "Onyx" } else { t("Untitled Folder") };
         let input = cx.new(|cx| {
             let mut s = InputState::new(window, cx);
-            s.set_value(t("Untitled Folder"), window, cx);
+            s.set_value(offered, window, cx);
             s
         });
         cx.subscribe_in(&input, window, |this, input, ev: &InputEvent, window, cx| {
             if let InputEvent::PressEnter { .. } = ev {
                 let name = input.read(cx).value().trim().to_string();
-                this.make(name, window, cx);
+                this.make(name, false, window, cx);
             }
         })
         .detach();
@@ -1134,8 +1130,9 @@ impl Panel {
         cx.notify();
     }
 
-    /// The folder named is made where the panel is, and chosen there.
-    fn make(&mut self, name: String, window: &mut Window, cx: &mut Context<Self>) {
+    /// The folder named is made where the panel is, and chosen there; with
+    /// `take` it is what the panel answers.
+    fn make(&mut self, name: String, take: bool, window: &mut Window, cx: &mut Context<Self>) {
         if name.is_empty() {
             return;
         }
@@ -1145,13 +1142,14 @@ impl Panel {
             async move { browse::make_folder(&path, &name) }
         });
         window.focus(&self.focus, cx);
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let got = task.await;
-            let _ = this.update(cx, |this, cx| {
+            let _ = this.update_in(cx, |this, window, cx| {
                 if this.serial != serial {
                     return;
                 }
                 match got {
+                    Ok(made) if take => this.answer(vec![made.into()], path, window, cx),
                     Ok(made) => {
                         this.choose_after = Some(made);
                         this.go(path, false, cx);
@@ -2592,7 +2590,7 @@ impl Panel {
                     .border_1()
                     .border_color(edge)
                     .focus(|s| s.border_color(theme.primary))
-                    .child(crate::file_icons::picture(if self.what == For::Export { &typed } else { "" }, self.what == For::NewContainer, false, dark, ICON_W).size(px(ICON_W)).flex_shrink_0())
+                    .child(crate::file_icons::picture(&typed, false, false, dark, ICON_W).size(px(ICON_W)).flex_shrink_0())
                     .child(div().flex_1().min_w_0().child(Input::new(name).appearance(false).bordered(false).px_0().text_size(px(13.))))
                     .children(said.map(|s| div().absolute().left_0().bottom(px(FOOT_H - 8.)).max_w_full().px(px(10.)).py(px(5.)).rounded(px(7.)).bg(theme.popover).border_1().border_color(theme.border).shadow(float_shadow(&theme)).child(s)))
             }

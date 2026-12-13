@@ -30,8 +30,8 @@ shots <- list(
   list("iphone", "3-dark", "dark", "Projects/Website.md", "sidebar;wait=800;pan=220,600,220,380"),
   list("iphone", "4-writing", "light", "Recipes/Sourdough.md", "sidebar;wait=800;tap=40,226"),
   list("iphone", "5-settings", "light", kyoto, "sidebar", "general"),
-  list("ipad", "1-note", "light", "Recipes/Sourdough.md", "wait=800;tap=83,275;wait=500;tap=83,246;wait=600;tap=100,364;wait=900"),
-  list("ipad", "2-source", "dark", "Projects/Website.md", "source;wait=800;tap=83,216;wait=600;tap=100,305"),
+  list("ipad", "1-note", "light", "Recipes/Sourdough.md", "wait=800;tap=83,375;wait=500;tap=83,336;wait=600;tap=100,376;wait=900"),
+  list("ipad", "2-source", "dark", "Projects/Website.md", "source;wait=800;tap=83,255;wait=600;tap=100,336;wait=900;tap=100,376;wait=900"),
   list("ipad", "3-settings", "light", kyoto, "wait=500", "general")
 )
 

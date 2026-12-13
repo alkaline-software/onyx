@@ -33,9 +33,16 @@
 //! told in the report. A link to a note there is none of is left: in both
 //! apps a press on one makes the note.
 //!
+//! **A container that has vaults already** is met one of two ways (`Meet`).
+//! Merged, a vault goes into the one of its name: a file there is none of
+//! comes to its place, and of two at one path the one written last stays.
+//! Replaced, the vaults there go and these come. What gives way is never
+//! deleted: it is put in one folder (`Report::aside`) for the trash.
+//!
 //! A container is made whole or not at all: the vaults are put together in
-//! a dotted folder there (`STAGE`) and moved to their names at the end, and
-//! one stopped, or that fails, leaves nothing.
+//! a dotted folder there (`STAGE`, `prepare`), which takes the time, and go
+//! to their places at the end (`Staged::settle`), which takes none to speak
+//! of. One stopped, or that fails before that, leaves nothing.
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -43,6 +50,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
 
 use unicode_normalization::UnicodeNormalization as _;
 
@@ -62,6 +70,10 @@ const EACH: u64 = 32 * 1024;
 /// Why a file was not copied, where no system error says: its words are in
 /// iCloud alone.
 pub const IN_ICLOUD: &str = "it is still in iCloud";
+
+/// Two files written this near each other are as old as each other: a sync
+/// and some disks keep a day to the second, or to two.
+const AS_OLD: Duration = Duration::from_secs(2);
 
 // -- a vault of Obsidian's --------------------------------------------------
 
@@ -250,11 +262,82 @@ impl Found {
         self.vaults.iter().map(|v| v.notes.len() + v.texts.len())
     }
 
-    /// The name each vault will have in the container `to`: its own, or
-    /// the first free one after it.
-    pub fn names_in(&self, to: &Path) -> Vec<String> {
-        self.vaults.iter().map(|v| name_of(&free_name(to, &composed(&name_of(&v.root)), None))).collect()
+    /// What each vault brings to the container `to`, in their order, met as
+    /// `meet` says. The names and the days of the files are looked at, and
+    /// nothing in them.
+    pub fn coming(&self, to: &Path, meet: Meet) -> Vec<Coming> {
+        let over = self.meets(to, meet);
+        self.vaults
+            .iter()
+            .zip(over)
+            .map(|(v, over)| {
+                let Some(there) = over else {
+                    let name = composed(&name_of(&v.root));
+                    return Coming { name: if meet == Meet::Replace { name } else { name_of(&free_name(to, &name, None)) }, meets: false, new: 0, newer: 0 };
+                };
+                let mut c = Coming { name: name_of(&there), meets: true, new: 0, newer: 0 };
+                let files = planned(v, &Attachments::of(&v.root), &mut Names::default(), false).into_iter().map(|f| (f.from, f.to));
+                for (from, at) in files.chain(v.whole.iter().map(|rel| (rel.clone(), clean(rel)))) {
+                    match written(&there.join(at)) {
+                        None => c.new += 1,
+                        Some(there) if written(&v.root.join(from)).is_some_and(|here| newer(here, there)) => c.newer += 1,
+                        Some(_) => {}
+                    }
+                }
+                c
+            })
+            .collect()
     }
+
+    /// The vault of the container `to` each one goes into: of its name, as
+    /// Obsidian tells two names apart.
+    fn meets(&self, to: &Path, meet: Meet) -> Vec<Option<PathBuf>> {
+        let mut there = if meet == Meet::Merge { vault::vaults_in(to) } else { Vec::new() };
+        self.vaults
+            .iter()
+            .map(|v| {
+                let name = same(&name_of(&v.root));
+                there.iter().position(|p| same(&name_of(p)) == name).map(|i| there.remove(i))
+            })
+            .collect()
+    }
+}
+
+/// How the vaults meet those the container has.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum Meet {
+    /// Each into the one of its name, the newer of two files at one path
+    /// staying; one of no such name beside them.
+    #[default]
+    Merge,
+    /// The ones there go, and these come in their place.
+    Replace,
+}
+
+/// What a vault brings, as the window says it before anything is copied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Coming {
+    /// The name it will have in the container.
+    pub name: String,
+    /// Whether it goes into a vault that is there.
+    pub meets: bool,
+    /// Files the vault there has none of, and files it has an older one of.
+    pub new: usize,
+    pub newer: usize,
+}
+
+/// When a file was written, or a folder that stays whole: the last of its
+/// files. None where there is none.
+fn written(path: &Path) -> Option<SystemTime> {
+    let meta = fs::metadata(path).ok()?;
+    if !meta.is_dir() {
+        return meta.modified().ok();
+    }
+    vault::every_file(path).iter().filter_map(|p| fs::metadata(p).ok()?.modified().ok()).max().or_else(|| meta.modified().ok())
+}
+
+fn newer(a: SystemTime, b: SystemTime) -> bool {
+    a.duration_since(b).is_ok_and(|by| by > AS_OLD)
 }
 
 /// The folder with the vaults when `chosen` is picked: itself, or, with
@@ -386,13 +469,16 @@ pub fn place(chosen: &Path, from: &Path, current: Option<&Path>) -> Place {
         let ours = current.is_some_and(|c| real(c) == real(dir)) || !vaults.is_empty() && vaults.iter().all(|v| vault::own(v).is_dir());
         ours.then_some(vaults.len())
     };
+    // Nor where the vaults copied from stand among the container's own,
+    // which would be merged into themselves, or thrown away.
+    let apart = |dir: PathBuf, n: usize| if n > 0 && holds_any(&dir, &[from]) { Place::Obsidians } else { Place::In(dir, n) };
     if let Some(n) = as_it_is(chosen) {
-        return Place::In(chosen.to_path_buf(), n);
+        return apart(chosen.to_path_buf(), n);
     }
     let meant = vault::container_meant(chosen);
     if meant != chosen {
         let beside = vault::vaults_in(&meant).len();
-        return Place::In(meant, beside);
+        return apart(meant, beside);
     }
     // One there by another case is the same folder on most disks.
     if vault::vaults_in(chosen).iter().any(|p| vault::called_onyx(p)) {
@@ -400,6 +486,14 @@ pub fn place(chosen: &Path, from: &Path, current: Option<&Path>) -> Place {
         return Place::In(free.unwrap_or_else(|| chosen.join(vault::CONTAINER)), 0);
     }
     Place::In(free_name(chosen, vault::CONTAINER, None), 0)
+}
+
+/// Whether one of `those` is a vault of the container `dir`, or in one, or
+/// has one in it, by whatever link.
+fn holds_any(dir: &Path, those: &[&Path]) -> bool {
+    let real = |p: &Path| p.canonicalize().ok();
+    let those: Vec<PathBuf> = those.iter().filter(|p| !p.as_os_str().is_empty()).filter_map(|p| real(p)).collect();
+    vault::vaults_in(dir).iter().filter_map(|p| real(p)).any(|v| those.iter().any(|t| t.starts_with(&v) || v.starts_with(t)))
 }
 
 /// A folder with nothing of the person's in it, or not there yet.
@@ -472,6 +566,13 @@ pub struct Report {
     pub mended: Vec<Mend>,
     /// What could not be copied, where it was, and why.
     pub failed: Vec<(PathBuf, String)>,
+    /// How many vaults were there before, and how many files of theirs gave
+    /// way to a newer one.
+    pub met: usize,
+    pub older: usize,
+    /// The folder with what gave way, in the container: for the trash, which
+    /// is the caller's to put it in.
+    pub aside: Option<PathBuf>,
 }
 
 /// A link to a file that led nowhere in Obsidian, and what it is now.
@@ -511,102 +612,371 @@ impl From<io::Error> for Halt {
 }
 
 /// The vaults found copied into the container `to`, made if it is not
-/// there. Whole, or nothing of it is left. A file that cannot be copied is
-/// said in the report and the rest goes on; a disk that is full ends it.
-pub fn convert(found: &Found, to: &Path, progress: &Progress) -> Result<Report, Halt> {
+/// there, whole, and put in their places: `prepare` and `Staged::settle`.
+pub fn convert(found: &Found, to: &Path, meet: Meet, aside: &str, progress: &Progress) -> Result<Report, Halt> {
+    prepare(found, to, meet, progress)?.settle(aside)
+}
+
+/// The vaults put together in the container, at `STAGE`, and nothing of the
+/// container's touched yet. Let go of, it leaves nothing.
+pub struct Staged {
+    report: Report,
+    stage: PathBuf,
+    /// The container was made for it.
+    new: bool,
+    settled: bool,
+    meet: Meet,
+    lands: Vec<Land>,
+}
+
+/// One vault put together: its name, the vault it goes into, and what of it.
+struct Land {
+    name: String,
+    over: Option<PathBuf>,
+    made: Made,
+}
+
+#[derive(Default)]
+struct Made {
+    items: Vec<Item>,
+    /// Folders with nothing in them.
+    empty: Vec<PathBuf>,
+    /// Notes of the vault it goes into whose links would lead elsewhere once
+    /// these files are there: the words they were read with, and the changes.
+    edits: Vec<(PathBuf, String, Vec<(std::ops::Range<usize>, String)>)>,
+}
+
+/// A file put together, or a folder that stays whole.
+struct Item {
+    from: PathBuf,
+    rel: PathBuf,
+    note: bool,
+}
+
+/// The long part: every file copied, and every link made to lead where it
+/// led. A file that cannot be copied is said in the report and the rest goes
+/// on; a disk that is full ends it.
+pub fn prepare(found: &Found, to: &Path, meet: Meet, progress: &Progress) -> Result<Staged, Halt> {
     progress.all.store(found.units.max(1), Ordering::Relaxed);
-    let new = !to.exists();
+    if holds_any(to, &found.vaults().collect::<Vec<_>>()) {
+        return Err(Halt::Failed("the vaults are in the container already".into()));
+    }
     let stage = to.join(STAGE);
-    let made = (|| {
-        // One left by a copy of Onyx that ended in the middle.
-        if stage.exists() {
-            fs::remove_dir_all(&stage)?;
+    let mut staged = Staged { report: Report { container: to.to_path_buf(), ..Default::default() }, stage: stage.clone(), new: !to.exists(), settled: false, meet, lands: Vec::new() };
+    // One left by a copy of Onyx that ended in the middle.
+    if stage.exists() {
+        fs::remove_dir_all(&stage)?;
+    }
+    fs::create_dir_all(&stage)?;
+    for (i, (v, over)) in found.vaults.iter().zip(found.meets(to, meet)).enumerate() {
+        let root = stage.join(i.to_string());
+        fs::create_dir(&root)?;
+        let made = copy_vault(v, &found.vaults, &root, over.as_deref(), progress, &mut staged.report)?;
+        staged.lands.push(Land { name: composed(&name_of(&v.root)), over, made });
+    }
+    Ok(staged)
+}
+
+impl Drop for Staged {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.stage);
+        if self.new && !self.settled {
+            // Only as empty as it was made.
+            let _ = fs::remove_dir(&self.report.container);
         }
-        fs::create_dir_all(&stage)?;
-        let mut report = Report { container: to.to_path_buf(), ..Default::default() };
-        for (i, v) in found.vaults.iter().enumerate() {
-            let root = stage.join(i.to_string());
-            fs::create_dir(&root)?;
-            copy_vault(v, &found.vaults, &root, progress, &mut report)?;
-        }
-        for (i, v) in found.vaults.iter().enumerate() {
-            let name = composed(&name_of(&v.root));
-            let at = free_name(to, &name, None);
-            let was = stage.join(i.to_string());
-            fs::rename(&was, &at)?;
-            for m in &mut report.mended {
-                if let Ok(rel) = m.note.strip_prefix(&was) {
+    }
+}
+
+impl Staged {
+    /// The short part: each vault to its place, by renames alone. What gives
+    /// way goes into a folder named `aside` in the container.
+    pub fn settle(mut self, aside: &str) -> Result<Report, Halt> {
+        let to = self.report.container.clone();
+        let there = vault::vaults_in(&to);
+        self.report.met = there.len();
+        let aside = free_name(&to, aside, None);
+        // Every rename made, to be taken back where one fails.
+        let mut moved: Vec<(PathBuf, PathBuf)> = Vec::new();
+        let mut go = |from: &Path, at: PathBuf| -> io::Result<PathBuf> {
+            fs::rename(from, &at)?;
+            moved.push((from.to_path_buf(), at.clone()));
+            Ok(at)
+        };
+        let whole = (|| {
+            if self.meet == Meet::Replace && !there.is_empty() {
+                fs::create_dir(&aside)?;
+                for old in &there {
+                    go(old, aside.join(name_of(old)))?;
+                }
+            }
+            let mut places = Vec::new();
+            for (i, land) in self.lands.iter().enumerate() {
+                places.push(match &land.over {
+                    Some(over) => over.clone(),
+                    None => go(&self.stage.join(i.to_string()), free_name(&to, &land.name, None))?,
+                });
+            }
+            Ok::<_, io::Error>(places)
+        })();
+        let places = match whole {
+            Ok(places) => places,
+            Err(e) => {
+                for (from, at) in moved.iter().rev() {
+                    let _ = fs::rename(at, from);
+                }
+                let _ = fs::remove_dir(&aside);
+                return Err(e.into());
+            }
+        };
+        self.settled = true;
+        for (i, (land, at)) in self.lands.iter().zip(&places).enumerate() {
+            let root = self.stage.join(i.to_string());
+            let stays = match &land.over {
+                Some(_) => merged(&root, at, &aside.join(name_of(at)), &land.made, &mut self.report),
+                None => HashSet::new(),
+            };
+            // A note that gave way to the one there has nothing to tell.
+            self.report.mended.retain(|m| !m.note.strip_prefix(&root).is_ok_and(|rel| stays.contains(rel)));
+            for m in &mut self.report.mended {
+                if let Ok(rel) = m.note.strip_prefix(&root) {
                     m.note = at.join(rel);
                 }
             }
-            report.vaults.push(at);
         }
-        Ok(report)
-    })();
-    let _ = fs::remove_dir_all(&stage);
-    if made.is_err() && new {
-        // Only as empty as it was made.
-        let _ = fs::remove_dir(to);
+        self.report.vaults = places;
+        self.report.aside = aside.is_dir().then_some(aside);
+        Ok(std::mem::take(&mut self.report))
     }
-    made
 }
 
-/// One vault put together at `root`, an empty folder: the notes where they
-/// were, then the plain text among them, then every other file in the
-/// assets, and the links last, when everything is where it will be.
-fn copy_vault(v: &Vault, all: &[Vault], root: &Path, progress: &Progress, report: &mut Report) -> Result<(), Halt> {
-    let kept = Attachments::of(&v.root);
-    // Where each file went, by its path in the old vault.
-    let mut went: Vec<(String, PathBuf)> = Vec::new();
-    let mut notes: Vec<(String, PathBuf)> = Vec::new();
-    let clean = |rel: &Path| -> PathBuf { rel.components().map(|c| composed(&c.as_os_str().to_string_lossy())).collect() };
-    let free = |dir: &Path, stem: &str, ext: Option<&str>| -> io::Result<PathBuf> {
-        fs::create_dir_all(dir)?;
-        Ok(free_name(dir, stem, ext))
-    };
-    let parted = |rel: &Path| -> (String, Option<String>) {
-        let p = clean(rel);
-        (p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), p.extension().map(|e| e.to_string_lossy().to_string()))
-    };
-    let up = |rel: &Path| rel.parent().map(clean).unwrap_or_default();
+/// A vault put together at `root` moved into the one of its name at `at`,
+/// file by file: the ones that did not go are given back. The days are
+/// asked again here, since a note may have been written while the rest was
+/// copied.
+fn merged(root: &Path, at: &Path, aside: &Path, made: &Made, report: &mut Report) -> HashSet<PathBuf> {
+    let mut stays = HashSet::new();
+    for item in &made.items {
+        let (from, to) = (root.join(&item.rel), at.join(&item.rel));
+        let went = (|| -> io::Result<bool> {
+            let up = |p: &Path| p.parent().map_or(Ok(()), fs::create_dir_all);
+            let Some(there) = written(&to) else {
+                up(&to)?;
+                return fs::rename(&from, &to).map(|()| true);
+            };
+            if from.is_dir() != to.is_dir() {
+                return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a folder and a file have one name"));
+            }
+            if !written(&from).is_some_and(|here| newer(here, there)) || alike(&from, &to) {
+                return Ok(false);
+            }
+            let old = aside.join(&item.rel);
+            up(&old)?;
+            fs::rename(&to, &old)?;
+            if let Err(e) = fs::rename(&from, &to) {
+                let _ = fs::rename(&old, &to);
+                return Err(e);
+            }
+            report.older += 1;
+            Ok(true)
+        })();
+        match went {
+            Ok(true) => continue,
+            Ok(false) => {}
+            Err(e) => report.failed.push((item.from.clone(), e.to_string())),
+        }
+        *if item.note { &mut report.notes } else { &mut report.files } -= 1;
+        stays.insert(item.rel.clone());
+    }
+    for rel in &made.empty {
+        let _ = fs::create_dir_all(at.join(rel));
+    }
+    for (rel, text, edits) in &made.edits {
+        let note = at.join(rel);
+        let Ok(day) = fs::metadata(&note).and_then(|m| m.modified()) else { continue };
+        if vault::read(&note).is_ok_and(|now| now == *text) && vault::write(&note, &apply_edits(text, edits)).is_ok() {
+            report.links += edits.len();
+            let _ = fs::File::options().write(true).open(&note).and_then(|f| f.set_modified(day));
+        }
+    }
+    stays
+}
 
+/// Whether two files hold the same, a piece at a time: one may be a film.
+/// One in iCloud alone is not fetched to be told.
+fn alike(a: &Path, b: &Path) -> bool {
+    use io::Read as _;
+    let size = |p: &Path| fs::metadata(p).ok().filter(|m| m.is_file()).map(|m| m.len());
+    if size(a).is_none() || size(a) != size(b) || !vault::at_hand(a) || !vault::at_hand(b) {
+        return false;
+    }
+    let (Ok(a), Ok(b)) = (fs::File::open(a), fs::File::open(b)) else { return false };
+    let (mut a, mut b) = (io::BufReader::new(a).bytes(), io::BufReader::new(b).bytes());
+    loop {
+        match (a.next(), b.next()) {
+            (None, None) => return true,
+            (Some(Ok(x)), Some(Ok(y))) if x == y => {}
+            _ => return false,
+        }
+    }
+}
+
+/// A path with every name in it composed.
+fn clean(rel: &Path) -> PathBuf {
+    rel.components().map(|c| composed(&c.as_os_str().to_string_lossy())).collect()
+}
+
+/// The names taken in the new vault, by the whole path.
+#[derive(Default)]
+struct Names(HashSet<String>);
+
+impl Names {
+    /// `stem` in the folder `dir`, or the first name free after it, which is
+    /// taken then: the same files come to the same names every time, which
+    /// is how one merged again finds its own.
+    fn free(&mut self, dir: &Path, stem: &str, ext: Option<&str>) -> PathBuf {
+        for n in 0.. {
+            let base = if n == 0 { stem.to_string() } else { format!("{stem} {n}") };
+            let at = dir.join(ext.map_or(base.clone(), |e| format!("{base}.{e}")));
+            if self.0.insert(same(&slashed(&at))) {
+                return at;
+            }
+        }
+        unreachable!()
+    }
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Note,
+    /// Plain text, a note in the new vault.
+    Text,
+    File,
+}
+
+/// A file and where it goes, from the vaults' tops.
+struct Planned {
+    from: PathBuf,
+    to: PathBuf,
+    kind: Kind,
+}
+
+fn parted(path: &Path) -> (String, Option<String>) {
+    let p = clean(path);
+    (p.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default(), p.extension().map(|e| e.to_string_lossy().to_string()))
+}
+
+/// Where every file of a vault goes: the notes where they were, then the
+/// plain text among them, then every other file in the assets. A text whose
+/// words cannot be read for certain stays a file, which is known by reading
+/// it: `sure`, or else it is taken for a note.
+fn planned(v: &Vault, kept: &Attachments, names: &mut Names, sure: bool) -> Vec<Planned> {
+    let up = |rel: &Path| rel.parent().map(clean).unwrap_or_default();
+    let in_assets = |rel: &Path| Path::new(vault::OWN).join(vault::ASSETS).join(kept.out_of(&up(rel)));
+    let mut out = Vec::new();
     for rel in &v.notes {
         let (stem, ext) = parted(rel);
-        let to = free(&root.join(up(rel)), &stem, ext.as_deref())?;
-        if one(&v.root.join(rel), &to, None, progress, report)? {
-            report.notes += 1;
-            went.push((slashed(rel), to.clone()));
-            notes.push((slashed(rel), to));
-        }
+        out.push(Planned { from: rel.clone(), to: names.free(&up(rel), &stem, ext.as_deref()), kind: Kind::Note });
     }
     for rel in &v.texts {
         let (stem, ext) = parted(rel);
-        let from = v.root.join(rel);
-        // A text whose words cannot be read for certain stays a file.
-        let text = words(&from);
-        let (dir, ext) = if text.is_some() { (root.join(up(rel)), Some(vault::NOTE_EXTS[0].to_string())) } else { (assets(root).join(kept.out_of(&up(rel))), ext) };
-        let to = free(&dir, &stem, ext.as_deref())?;
-        let a_note = text.is_some();
-        if one(&from, &to, text, progress, report)? {
-            *if a_note { &mut report.notes } else { &mut report.files } += 1;
-            went.push((slashed(rel), to));
-        }
+        let (to, kind) = if !sure || words(&v.root.join(rel)).is_some() { (names.free(&up(rel), &stem, Some(vault::NOTE_EXTS[0])), Kind::Text) } else { (names.free(&in_assets(rel), &stem, ext.as_deref()), Kind::File) };
+        out.push(Planned { from: rel.clone(), to, kind });
     }
     for rel in &v.files {
         let (stem, ext) = parted(rel);
-        let to = free(&assets(root).join(kept.out_of(&up(rel))), &stem, ext.as_deref())?;
-        if one(&v.root.join(rel), &to, None, progress, report)? {
-            report.files += 1;
-            went.push((slashed(rel), to));
-        }
+        out.push(Planned { from: rel.clone(), to: names.free(&in_assets(rel), &stem, ext.as_deref()), kind: Kind::File });
     }
-    for rel in &v.whole {
-        let to = root.join(clean(rel));
+    out
+}
+
+/// What came of a file on its way into the new vault.
+#[derive(Clone, Copy, PartialEq)]
+enum Came {
+    Copied,
+    /// The vault it goes into has one as new: an empty file stands for it
+    /// here, for the links.
+    Stays,
+    Failed,
+}
+
+/// A vault being put together at `root`, over the one at `over` if it goes
+/// into one.
+struct Into<'a> {
+    root: &'a Path,
+    over: Option<&'a Path>,
+    progress: &'a Progress,
+    made: Made,
+}
+
+impl Into<'_> {
+    fn file(&mut self, from: &Path, rel: &Path, kind: Kind, report: &mut Report) -> Result<Came, Halt> {
+        let to = self.root.join(rel);
         if let Some(dir) = to.parent() {
             fs::create_dir_all(dir)?;
         }
-        as_it_is(&v.root.join(rel), &to, progress, report)?;
+        if self.stays(from, rel) {
+            fs::File::create(&to)?;
+            self.progress.ends(fs::metadata(from).map_or(0, |m| m.len()) + EACH);
+            return Ok(Came::Stays);
+        }
+        let text = if kind == Kind::Text { words(from) } else { None };
+        if !one(from, &to, text, self.progress, report)? {
+            return Ok(Came::Failed);
+        }
+        let note = kind != Kind::File;
+        *if note { &mut report.notes } else { &mut report.files } += 1;
+        self.made.items.push(Item { from: from.to_path_buf(), rel: rel.to_path_buf(), note });
+        Ok(Came::Copied)
+    }
+
+    /// Whether the vault it goes into has this, and as new.
+    fn stays(&self, from: &Path, rel: &Path) -> bool {
+        self.over.and_then(|over| written(&over.join(rel))).is_some_and(|there| !written(from).is_some_and(|here| newer(here, there)))
+    }
+}
+
+/// One vault put together at `root`, an empty folder: every file where
+/// `planned` has it, and the links last, when everything is where it will
+/// be. Over a vault that is there, only what is new to it comes, and an
+/// empty file stands for each of its own while the links are asked.
+fn copy_vault(v: &Vault, all: &[Vault], root: &Path, over: Option<&Path>, progress: &Progress, report: &mut Report) -> Result<Made, Halt> {
+    let kept = Attachments::of(&v.root);
+    let mut names = Names::default();
+    let mut into = Into { root, over, progress, made: Made::default() };
+    // Where each file went, by its path in the old vault.
+    let mut went: Vec<(String, PathBuf)> = Vec::new();
+    let mut notes: Vec<(String, PathBuf)> = Vec::new();
+    for Planned { from, to, kind } in planned(v, &kept, &mut names, true) {
+        let came = into.file(&v.root.join(&from), &to, kind, report)?;
+        if came != Came::Failed {
+            went.push((slashed(&from), root.join(&to)));
+        }
+        if kind == Kind::Note {
+            match came {
+                Came::Copied => notes.push((slashed(&from), root.join(&to))),
+                _ => progress.ends(EACH),
+            }
+        }
+    }
+    for rel in &v.whole {
+        let (from, to) = (v.root.join(rel), root.join(clean(rel)));
+        if let Some(dir) = to.parent() {
+            fs::create_dir_all(dir)?;
+        }
+        if into.stays(&from, &clean(rel)) {
+            for inner in v.in_whole.iter().filter(|p| p.starts_with(rel)) {
+                let stands = root.join(clean(inner));
+                if let Some(dir) = stands.parent() {
+                    fs::create_dir_all(dir)?;
+                }
+                fs::File::create(&stands)?;
+                progress.ends(fs::metadata(v.root.join(inner)).map_or(0, |m| m.len()) + EACH);
+            }
+            continue;
+        }
+        as_it_is(&from, &to, progress, report)?;
         report.files += 1;
+        into.made.items.push(Item { from, rel: clean(rel), note: false });
     }
     for rel in &v.in_whole {
         let to = root.join(clean(rel));
@@ -618,6 +988,7 @@ fn copy_vault(v: &Vault, all: &[Vault], root: &Path, progress: &Progress, report
     // attachments.
     for rel in v.empty.iter().filter(|rel| !kept.holds(rel)) {
         fs::create_dir_all(root.join(clean(rel)))?;
+        into.made.empty.push(clean(rel));
     }
     report.failed.extend(v.away.iter().map(|rel| (v.root.join(rel), IN_ICLOUD.to_string())));
 
@@ -641,16 +1012,21 @@ fn copy_vault(v: &Vault, all: &[Vault], root: &Path, progress: &Progress, report
         for (name, there) in sought {
             let Some((from, how)) = there.map(|p| (p, How::Moved)).or_else(|| lost.find(&name)) else { continue };
             let (stem, ext) = parted(Path::new(&name_of(&from)));
-            let to = free(&assets(root), &stem, ext.as_deref())?;
-            if one(&from, &to, None, progress, report)? {
-                report.files += 1;
+            let to = names.free(&Path::new(vault::OWN).join(vault::ASSETS), &stem, ext.as_deref());
+            if into.file(&from, &to, Kind::File, report)? != Came::Failed {
                 missing.came.insert(went.len(), how);
-                went.push((name, to));
+                went.push((name, root.join(to)));
             }
         }
         index = Index::of(went.iter().map(|(rel, _)| rel.as_str()));
     }
+    if let Some(over) = over {
+        stand_in(root, over, &into.made.items)?;
+    }
     let here = Here::of(root);
+    if let Some(over) = over {
+        into.made.edits = led_away(over, &here, &into.made.items);
+    }
     for (rel, note) in &notes {
         if progress.stopped() {
             return Err(Halt::Stopped);
@@ -670,7 +1046,67 @@ fn copy_vault(v: &Vault, all: &[Vault], root: &Path, progress: &Progress, report
         }
         progress.ends(EACH);
     }
+    Ok(into.made)
+}
+
+/// An empty file at `root` for each the vault at `over` has and it has not,
+/// so a link is asked of everything that will be there. What is in a folder
+/// that gives way whole will not be.
+fn stand_in(root: &Path, over: &Path, items: &[Item]) -> io::Result<()> {
+    let coming: HashSet<&Path> = items.iter().map(|i| i.rel.as_path()).collect();
+    for path in vault::all_files(over) {
+        let Ok(rel) = path.strip_prefix(over) else { continue };
+        let at = root.join(rel);
+        if at.exists() || rel.ancestors().any(|up| coming.contains(up)) {
+            continue;
+        }
+        if let Some(dir) = at.parent() {
+            // A file has the name of a folder there: the one will not go in.
+            if fs::create_dir_all(dir).is_err() {
+                continue;
+            }
+        }
+        fs::File::create(&at)?;
+    }
     Ok(())
+}
+
+/// The links of the notes at `over` that a file coming in would take for
+/// itself, its name being nearer to them than the one they lead to: written
+/// as paths, so they lead where they led.
+fn led_away(over: &Path, here: &Here, items: &[Item]) -> Vec<(PathBuf, String, Vec<(std::ops::Range<usize>, String)>)> {
+    let was = Here::of(over);
+    let called = |rel: &Path| [same(&name_of(rel)), same(&vault::title(rel))];
+    let coming: HashSet<&Path> = items.iter().map(|i| i.rel.as_path()).collect();
+    let mut twice: HashSet<String> = items.iter().filter(|i| written(&over.join(&i.rel)).is_none()).flat_map(|i| called(&i.rel)).collect();
+    let there: HashSet<String> = was.files.values().flat_map(|v| v.iter()).flat_map(|p| called(p)).collect();
+    twice.retain(|name| there.contains(name));
+    if twice.is_empty() {
+        return Vec::new();
+    }
+    let mut out = Vec::new();
+    for note in was.notes.values().flat_map(|v| v.iter()) {
+        let Ok(rel) = note.strip_prefix(over) else { continue };
+        // One that gives way takes its links with it.
+        if rel.ancestors().any(|up| coming.contains(up)) {
+            continue;
+        }
+        let Ok(text) = vault::read(note) else { continue };
+        let now = here.root.join(rel);
+        let edits = readdressed(&text, &mut |a: Address| {
+            let named = named(&a)?;
+            if !twice.contains(&same(last(&named))) {
+                return None;
+            }
+            let led = was.opens(note, &named, a.wiki)?;
+            let to = here.root.join(led.strip_prefix(over).ok()?);
+            (here.opens(&now, &named, a.wiki)? != to).then(|| address(&a, &named, &now, &to, here))?
+        });
+        if !edits.is_empty() {
+            out.push((rel.to_path_buf(), text, edits));
+        }
+    }
+    out
 }
 
 /// One file copied, or the words of one written: whether it was.
@@ -970,9 +1406,6 @@ fn named(a: &Address) -> Option<String> {
 fn relinked(text: &str, rel: &str, note: &Path, index: &Index, went: &[(String, PathBuf)], here: &Here, missing: &Missing, mended: &mut Vec<Mend>) -> Vec<(std::ops::Range<usize>, String)> {
     readdressed(text, &mut |a: Address| {
         let named = named(&a)?;
-        let cut = a.written.find(if a.wiki { &['#'][..] } else { &['#', '?'][..] }).unwrap_or(a.written.len());
-        let (path, tail) = a.written.split_at(cut);
-        let path = path.trim();
         let mut mend = |how: How| mended.push(Mend { note: note.to_path_buf(), line: text[..a.at].matches('\n').count() + 1, name: last(&named).to_string(), how });
         let to = match index.dest(&named, rel) {
             Some(i) => {
@@ -987,6 +1420,8 @@ fn relinked(text: &str, rel: &str, note: &Path, index: &Index, went: &[(String, 
                     mend(missing.came.get(&i).cloned().unwrap_or(How::Moved));
                     i
                 }
+                // The vault it goes into has the file it names.
+                None if here.opens(note, &named, a.wiki).is_some() => return None,
                 None if a.stays => return None,
                 None => {
                     mend(How::Gone);
@@ -1007,27 +1442,35 @@ fn relinked(text: &str, rel: &str, note: &Path, index: &Index, went: &[(String, 
         if leads && (by_name || as_said(dir) || as_said(here.root)) {
             return None;
         }
-        let written = if a.wiki {
-            // A note's extension is left out where it was.
-            let short = is_note(to) && !is_note(Path::new(&named));
-            let full = to.strip_prefix(here.root).unwrap_or(to);
-            let full = if short { full.with_extension("") } else { full.to_path_buf() };
-            let name = name_of(&full);
-            if here.finds(note, &name, to) {
-                name
-            } else if by_name && a.named {
-                // The words it showed stay its words.
-                return Some(New::to(format!("{}{tail}|{}", slashed(&full), a.written.trim())));
-            } else {
-                slashed(&full)
-            }
-        } else if a.angled {
-            path_from(note, to, |p| p.to_string())
-        } else {
-            path_from(note, to, encoded)
-        };
-        (written != path).then(|| New::to(format!("{written}{tail}")))
+        address(&a, &named, note, to, here)
     })
+}
+
+/// A link to `to` as the note `note` writes it: none where it is so already.
+fn address(a: &Address, named: &str, note: &Path, to: &Path, here: &Here) -> Option<New> {
+    let cut = a.written.find(if a.wiki { &['#'][..] } else { &['#', '?'][..] }).unwrap_or(a.written.len());
+    let (path, tail) = a.written.split_at(cut);
+    let path = path.trim();
+    let written = if a.wiki {
+        // A note's extension is left out where it was.
+        let short = is_note(to) && !is_note(Path::new(named));
+        let full = to.strip_prefix(here.root).unwrap_or(to);
+        let full = if short { full.with_extension("") } else { full.to_path_buf() };
+        let name = name_of(&full);
+        if here.finds(note, &name, to) {
+            name
+        } else if !named.contains('/') && a.named {
+            // The words it showed stay its words.
+            return Some(New::to(format!("{}{tail}|{}", slashed(&full), a.written.trim())));
+        } else {
+            slashed(&full)
+        }
+    } else if a.angled {
+        path_from(note, to, |p| p.to_string())
+    } else {
+        path_from(note, to, encoded)
+    };
+    (written != path).then(|| New::to(format!("{written}{tail}")))
 }
 
 /// An address of the web or of another app, which no file answers.

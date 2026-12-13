@@ -153,3 +153,27 @@ draw <- function(W, name) {
 }
 draw(640, "wide")
 draw(420, "narrow")
+
+# The garden's right side by itself, for the sidebar while there is no vault
+# to show (`garden::corner`): the wide drawing's big stone and the small one by
+# it, in their rings, whole here where there is no wall to cut them. 290 by
+# 130, drawn at `at` of that, its lines written thicker by as much.
+corner <- function(at = .72) {
+  box <- c(251, 50, 290, 130)
+  stones <- list(stone(396, 125, 62, 56, .02, TRUE), stone(486, 139, 24, 20, 0, TRUE))
+  write <- function(layer, body, defs = "") writeLines(sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%d" height="%d" viewBox="%s" fill="none" stroke="currentColor" stroke-width="%s" stroke-linecap="round" stroke-linejoin="round"><defs>%s</defs>%s</svg>', box[3], box[4], paste(box, collapse = " "), num(1.5 / at), paste(defs, collapse = ""), paste(body, collapse = "")), file.path(out, sprintf("corner-%s.svg", layer)))
+  t <- seq(0, 2 * pi, length.out = 181)
+  # In the sets the wide drawing has, which breathe apart.
+  for (set in 0:2) write(sprintf("ring-%d", set), vapply(Filter(function(n) min(n %/% 2, 2) == set, 0:6), function(n) stroke(path(396 + (63 + 13 * n) * cos(t), 114 + (16 + 13 * .56 * n) * sin(t), TRUE), if (n %% 2) .27 else .42), ""))
+  write("stone-shade", vapply(stones, function(s) fill(whole(s)), ""))
+  clips <- vapply(1:2, function(i) sprintf('<clipPath id="c%d"><path d="%s"/></clipPath>', i, whole(stones[[i]])), "")
+  write("stone", vapply(1:2, function(i) {
+    s <- stones[[i]]
+    s$x <- s$x - s$a * .13
+    s$y <- s$y - s$h * .17
+    sprintf('<g clip-path="url(#c%d)">%s</g>', i, fill(whole(s)))
+  }, ""), clips)
+  write("stone-pencil", unlist(lapply(stones, function(s) apply(shade(s), 1, function(q) { p <- arc(s, q[2], q[3], q[1], 1.15); stroke(path(p[, 1], p[, 2]), q[4]) }))))
+  write("stone-edge", vapply(stones, function(s) stroke(whole(s), .78), ""))
+}
+corner()

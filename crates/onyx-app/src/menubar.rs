@@ -243,6 +243,8 @@ pub(crate) struct MenuNote {
     folder_look: Option<(Entity<crate::folder_look::Picker>, Subscription)>,
     /// The landing page's drawing and the person's name for its greeting.
     home_fig: Rc<RefCell<Fig>>,
+    /// The drawing's in the tree with nothing in it.
+    side_fig: Rc<RefCell<Fig>>,
     user_name: String,
     /// The vault's tree beside the note, and its slide in or out: which
     /// way and since when.
@@ -299,6 +301,7 @@ impl MenuNote {
             folder_look: None,
             delete_ask: None,
             home_fig: Rc::default(),
+            side_fig: Rc::default(),
             user_name: Shell::name_of(&cfg),
             tree_open: UiState::load().menu_tree.unwrap_or(true),
             tree_anim: None,
@@ -1628,7 +1631,7 @@ impl MenuNote {
         let theme = cx.theme().clone();
         let mut entries: Vec<Entry> = known_vaults()
             .into_iter()
-            .map(|v| Entry::Mark { id: v.to_string_lossy().to_string().into(), mark: crate::shell::library::Badge::of(&v, &vault_name(&v), &theme, cx), label: vault_name(&v).into(), chosen: shown.as_ref() == Some(&v) })
+            .map(|v| Entry::Mark { id: v.to_string_lossy().to_string().into(), mark: crate::shell::library::Badge::of(&v, &vault_name(&v), &theme, cx), label: vault_name(&v).into(), place: "".into(), chosen: shown.as_ref() == Some(&v) })
             .collect();
         if !entries.is_empty() {
             entries.push(Entry::Rule);
@@ -1900,20 +1903,26 @@ impl MenuNote {
     fn render_landing(&self, cx: &mut Context<Self>) -> AnyElement {
         use crate::shell::{garden, landing};
         let theme = cx.theme().clone();
-        const TOP: f32 = 14.;
-        const FOOT: f32 = 18.;
-        const GAPS: [f32; 3] = [12., 14., 10.];
+        const TOP: f32 = 16.;
+        const FOOT: f32 = 16.;
+        const GAPS: [f32; 3] = [8., 12., 10.];
+        // The drawing's share of the width: the card is low, and the room is
+        // the notes'.
+        const ART: f32 = 0.7;
         let width = NOTE_W - 2. - TREE_W - 2. * 24.;
-        let (title, pill) = (hand(28.), hand(34.).round());
+        let (title, pill) = (21_f32, 28_f32);
+        let art = (width * ART).round();
         let title_h = (title * 1.25).round();
         let words = h_flex().w(px(width)).h(px(title_h)).flex_shrink_0().justify_center().child(div().min_w_0().truncate().text_size(px(title)).line_height(relative(1.25)).child(self.look.styled(crate::shell::greeting(&self.user_name), theme.foreground)));
-        let height = NOTE_H - 2. - HEAD_H - TOP - garden::tall(width) - GAPS[0] - title_h - GAPS[1] - GAPS[2] - pill - FOOT;
+        let height = NOTE_H - 2. - HEAD_H - TOP - garden::tall(art) - GAPS[0] - title_h - GAPS[1] - GAPS[2] - pill - FOOT;
         let held = self.browse.tree.clone().filter(|_| self.browse.vault.is_some()).map(|tree| {
             let (this, menu_of) = (cx.entity().downgrade(), cx.entity().downgrade());
             contents::render(
                 contents::Contents {
                     tree: &tree,
                     assets: None,
+                    square: None,
+                    turned: None,
                     width,
                     height,
                     ground: theme.background,
@@ -1991,7 +2000,7 @@ impl MenuNote {
             .justify_center()
             .pt(px(TOP))
             .pb(px(FOOT))
-            .child(garden::garden(&self.home_fig, width, theme.background, &theme, cx.entity_id()))
+            .child(garden::garden(&self.home_fig, art, theme.background, &theme, cx.entity_id()))
             .child(div().h(px(GAPS[0])).flex_shrink_0())
             .child(words)
             .children(held.map(|h| div().mt(px(GAPS[1])).mb(px(GAPS[2])).flex_shrink_0().child(h)))
@@ -2110,6 +2119,7 @@ impl MenuNote {
                     .flex_1()
                     .min_h_0()
                     .relative()
+                    .child(crate::shell::places::nothing_in(&self.look, t("Folders and notes go here…"), crate::shell::places::MENU_ART, &self.side_fig, cx.entity_id(), &theme))
                     .child(div().id("menu-note-vaults").size_full().overflow_y_scroll().track_scroll(&scroll).child(v_flex().px(px(INSET)).pt(px(4.)).pb(px(10.)).gap(px(6.)).children(rows)))
                     .child(crate::shell::edge_fade(&scroll, ground, true, px(0.)))
                     .child(crate::shell::edge_fade_at(&scroll, ground, false, Corners { bottom_left: px(RADIUS - 1.), ..Default::default() }))
@@ -2258,14 +2268,12 @@ impl MenuNote {
         if self.browse.vault.is_none() && crate::shell::library::container_now().is_some() {
             return self.render_vault_list(ground, cx);
         }
+        let nothing = || crate::shell::places::nothing_in(&self.look, t("Folders and notes go here…"), crate::shell::places::MENU_ART, &self.side_fig, cx.entity_id(), &theme);
         let Some(root) = self.browse.vault.clone() else {
-            return div().flex_1().into_any_element();
+            return div().relative().flex_1().min_h_0().child(nothing()).into_any_element();
         };
         let Some(tree) = self.browse.tree.clone() else { return div().flex_1().into_any_element() };
-        let naming_root = self.browse.naming.as_ref().is_some_and(|n| n.dir == root);
-        if tree.children.is_empty() && !naming_root {
-            return div().flex_1().into_any_element();
-        }
+        let nothing = tree.children.is_empty().then(nothing);
         let mut rows = Vec::new();
         self.tree_rows(&root, &tree.children, 0, &theme, window, cx, &mut rows);
         let scroll = self.browse.scroll.clone();
@@ -2274,6 +2282,7 @@ impl MenuNote {
             .flex_1()
             .min_h_0()
             .relative()
+            .children(nothing)
             .child(
                 div()
                     .id("menu-note-tree")
@@ -2964,6 +2973,18 @@ pub(crate) fn vault_going(root: &Path, write: bool, cx: &mut App) {
     note.update(cx, |n, cx| {
         n.main_busy = true;
         n.vault_going(root, write, cx);
+        n.main_busy = false;
+    });
+}
+
+/// Every note with changes here written, as the files are about to be
+/// written by something else. Asked from inside the main window's update, as
+/// `vault_going` is.
+pub(crate) fn write_all(cx: &mut App) {
+    let Some(note) = cx.try_global::<MenuBarNote>().map(|g| g.0.clone()) else { return };
+    note.update(cx, |n, cx| {
+        n.main_busy = true;
+        n.save(cx);
         n.main_busy = false;
     });
 }

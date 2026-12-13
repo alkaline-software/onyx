@@ -49,9 +49,9 @@ fn main() {
         },
         // An Obsidian container said, or copied as an Onyx one.
         Some("obsidian") => match args.get(1) {
-            Some(from) => obsidian_to(std::path::Path::new(from), args.get(2).map(std::path::Path::new)),
+            Some(from) => obsidian_to(std::path::Path::new(from), args.get(2).map(std::path::Path::new), args.get(3).is_some_and(|a| a == "replace")),
             None => {
-                eprintln!("usage: onyx-core obsidian <container> [<where to>]");
+                eprintln!("usage: onyx-core obsidian <container> [<where to> [replace]]");
                 2
             }
         },
@@ -102,7 +102,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to>] | trash <path> | pdf <note> <out> <fonts> | docx <note> <out> | html <note> <out> | --try-update <version> <bundle>");
+            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to> [replace]] | trash <path> | pdf <note> <out> <fonts> | docx <note> <out> | html <note> <out> | --try-update <version> <bundle>");
             2
         }
     };
@@ -189,9 +189,10 @@ fn document_of(kind: &str, args: &[String]) -> i32 {
 }
 
 /// What of Obsidian's is in `from`, and with `to` the same copied there as
-/// the window's From Obsidian… does it.
-fn obsidian_to(from: &std::path::Path, to: Option<&std::path::Path>) -> i32 {
-    use onyx_core::obsidian::{convert, look, place, Place, Progress};
+/// the window's From Obsidian… does it: merged with the vaults there, or in
+/// their place.
+fn obsidian_to(from: &std::path::Path, to: Option<&std::path::Path>, replace: bool) -> i32 {
+    use onyx_core::obsidian::{convert, look, place, Meet, Place, Progress};
     let Some(found) = look(from) else {
         eprintln!("onyx-core: no vault of Obsidian's there");
         return 1;
@@ -205,8 +206,18 @@ fn obsidian_to(from: &std::path::Path, to: Option<&std::path::Path>) -> i32 {
         eprintln!("onyx-core: {} is in the container copied from", to.display());
         return 1;
     };
-    match convert(&found, &to, &Progress::default()) {
+    let meet = if replace { Meet::Replace } else { Meet::Merge };
+    for c in found.coming(&to, meet).iter().filter(|c| c.meets) {
+        println!("into    {}: {} new, {} newer", c.name, c.new, c.newer);
+    }
+    match convert(&found, &to, meet, "Onyx before Obsidian", &Progress::default()) {
         Ok(done) => {
+            if let Some(aside) = &done.aside {
+                match onyx_core::vault::trash(aside) {
+                    Ok(()) => println!("trashed {}", aside.display()),
+                    Err(why) => println!("kept    {}: {why}", aside.display()),
+                }
+            }
             for v in &done.vaults {
                 println!("made    {}", v.display());
             }

@@ -245,12 +245,13 @@ impl Tabs {
         Self { start: true, small: true, least: Some(pill - pill_chrome(1)), ..Self::default() }
     }
 
-    /// The pills: one folder's tabs together, the pills in the order
+    /// The pills: one folder's tabs together, the assets' all in one, the
+    /// pills in the order
     /// their first tabs had and each pill's tabs in theirs.
     pub fn group(tabs: &[PathBuf]) -> Vec<(PathBuf, Vec<PathBuf>)> {
         let mut groups: Vec<(PathBuf, Vec<PathBuf>)> = Vec::new();
         for path in tabs {
-            let folder = path.parent().map(Path::to_path_buf).unwrap_or_default();
+            let folder = onyx_core::vault::tab_folder(path);
             match groups.iter_mut().find(|(f, _)| *f == folder) {
                 Some((_, keys)) => keys.push(path.clone()),
                 None => groups.push((folder, vec![path.clone()])),

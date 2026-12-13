@@ -347,7 +347,13 @@ impl Shell {
         if cfg!(target_os = "ios") {
             let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "more");
             let left = self.round_button("strip-source", source, self.source_shown(), note, |this, window, cx| this.toggle_source(window, cx), cx);
-            let right = self.round_button("strip-more", "icons/ellipsis.svg", listed, self.place_shown().is_some(), Self::open_more, cx);
+            // While a name is written the one thing to press there lets it go,
+            // where a finger has no Esc.
+            let right = if self.naming() {
+                self.round_button("strip-cancel", "icons/close.svg", false, true, Self::cancel_naming, cx)
+            } else {
+                self.round_button("strip-more", "icons/ellipsis.svg", listed, self.place_shown().is_some(), Self::open_more, cx)
+            };
             return (end().child(left).into_any_element(), end().child(right).into_any_element());
         }
         let icon = Icon::default().path(source).with_size(px(15.)).into_any_element();

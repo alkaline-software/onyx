@@ -687,6 +687,7 @@ impl Shell {
             }
         }
         self.home.follow(moves);
+        self.assets_moved(moves);
         if let Some(v) = self.vault.as_mut() {
             v.unfolded = v.unfolded.iter().map(|f| vault::moved_path(f, moves)).collect();
         }

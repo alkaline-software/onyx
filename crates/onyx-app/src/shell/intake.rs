@@ -12,12 +12,17 @@
 //!   container's: as they come, and as Onyx starts for what came while it
 //!   was not running. One still being written is waited for.
 //!
+//! - **The assets stand in the folders of their categories**
+//!   (`onyx_core::shelves`), as the list shows them, in every vault: looked
+//!   over as Onyx starts and as files or the notes' links change (`arrange`).
+//!
 //! A folder Onyx has kept nothing in is the person's as it is, and its
 //! files are asked about once before any is moved (`may_tidy`): a container
 //! may be a Documents folder, each folder in it a vault by name alone.
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 use futures::StreamExt as _;
@@ -26,7 +31,8 @@ use gpui::*;
 use gpui_component::{h_flex, v_flex, Icon, Sizable as _};
 
 use onyx_core::intake::{self, Done};
-use onyx_core::uses::{uses, Use, Uses};
+use onyx_core::shelves;
+use onyx_core::uses::{uses, Linked, Use, Uses};
 use onyx_core::vault;
 
 use super::library::{vault_list, vault_name, SideView};
@@ -45,6 +51,19 @@ const NEWS_GATHER: Duration = Duration::from_millis(700);
 /// How often a file still changing is looked at again before the next
 /// change of the folder is waited for.
 const TRIES: u64 = 12;
+/// The assets are looked over once nothing changed for this long: a link cut
+/// from one note and pasted in another is in neither for a moment.
+const ARRANGE_AFTER: Duration = Duration::from_millis(2500);
+
+/// A vault whose assets are kept in their folders.
+#[derive(Default)]
+struct Arranged {
+    /// What its notes link to, for whoever looks next.
+    linked: Arc<Mutex<Linked>>,
+    /// How many times a change asked for a look, and whether one is on.
+    asked: u64,
+    on: bool,
+}
 
 #[derive(Default)]
 pub(crate) struct Intake {
@@ -53,6 +72,8 @@ pub(crate) struct Intake {
     again: HashSet<PathBuf>,
     /// Files that could not be moved, said once and left alone.
     failed: HashSet<PathBuf>,
+    /// The vaults' assets, kept in their folders (`arrange`).
+    arranged: HashMap<PathBuf, Arranged>,
     /// What was moved and not said yet.
     news: News,
     /// The container watched for its vaults not open.
@@ -200,7 +221,8 @@ impl Shell {
     /// it comes back in front: what was put there while nothing watched.
     pub(crate) fn look_all(&mut self, cx: &mut Context<Self>) {
         for root in vault_list(self.container().as_deref()) {
-            self.look_loose(root, cx);
+            self.look_loose(root.clone(), cx);
+            self.arrange(root, cx);
         }
     }
 
@@ -221,7 +243,8 @@ impl Shell {
             self.intake.container = Some((dir, None));
             return;
         }
-        let (tx, mut rx) = futures::channel::mpsc::unbounded::<PathBuf>();
+        // Each vault, what changed in it, and whether that may be loose.
+        let (tx, mut rx) = futures::channel::mpsc::unbounded::<(PathBuf, PathBuf, bool)>();
         let top = dir.clone();
         let watcher = vault::watch(&dir, move |paths| {
             for path in paths {
@@ -231,9 +254,8 @@ impl Shell {
                     continue;
                 }
                 let root = top.join(name);
-                if may_be_loose(&root, &path) {
-                    let _ = tx.unbounded_send(root);
-                }
+                let loose = may_be_loose(&root, &path);
+                let _ = tx.unbounded_send((root, path, loose));
             }
         })
         .ok();
@@ -241,14 +263,20 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             while let Some(first) = rx.next().await {
                 cx.background_executor().timer(WATCH_GATHER).await;
-                let mut roots = HashSet::from([first]);
-                while let Ok(root) = rx.try_recv() {
-                    roots.insert(root);
+                let mut roots = HashMap::from([(first.0, (vec![first.1], first.2))]);
+                while let Ok((root, path, loose)) = rx.try_recv() {
+                    let of = roots.entry(root).or_default();
+                    of.0.push(path);
+                    of.1 |= loose;
                 }
                 let gone = this.update(cx, |s, cx| {
-                    for root in roots {
+                    for (root, (paths, loose)) in roots {
                         // The one open says so itself (`disk_changed`).
-                        if s.vault_root() != Some(root.as_path()) {
+                        if s.vault_root() == Some(root.as_path()) {
+                            continue;
+                        }
+                        s.stirred(&root, paths, cx);
+                        if loose {
                             s.look_loose(root, cx);
                         }
                     }
@@ -411,6 +439,172 @@ impl Shell {
         self.follow_moves(&done.moves, window, cx);
         self.reread_assets(cx);
         Some(done)
+    }
+
+    // -- the assets in their folders --------------------------------------------
+
+    /// A vault's assets looked over, and each that is not in the folder of its
+    /// category moved there, its links with it (`onyx_core::shelves`): the
+    /// folders are Onyx's, made and named by it, so the list and the file
+    /// manager show one thing. Once nothing has changed for a moment. An
+    /// iPhone and an iPad leave it to the computers the vault is on.
+    pub(crate) fn arrange(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        if cfg!(target_os = "ios") {
+            return;
+        }
+        let of = self.intake.arranged.entry(root.clone()).or_default();
+        of.asked += 1;
+        if std::mem::replace(&mut of.on, true) {
+            return;
+        }
+        let linked = of.linked.clone();
+        cx.spawn(async move |this, cx| {
+            let mut tries = 0;
+            loop {
+                // Until it has been still.
+                let asked = |cx: &mut AsyncApp| this.update(cx, |s, _| s.intake.arranged.get(&root).map_or(0, |a| a.asked));
+                let Ok(mut seen) = asked(cx) else { return };
+                loop {
+                    cx.background_executor().timer(ARRANGE_AFTER).await;
+                    let Ok(now) = asked(cx) else { return };
+                    if std::mem::replace(&mut seen, now) == now {
+                        break;
+                    }
+                    tries = 0;
+                }
+                crate::editor::stamp("assets looked over");
+                let Some(soon) = Self::put_on_shelves(&this, &root, linked.clone(), cx).await else { return };
+                let Ok(now) = asked(cx) else { return };
+                if now == seen {
+                    tries += 1;
+                    if !soon || tries > TRIES {
+                        break;
+                    }
+                }
+            }
+            let _ = this.update(cx, |s, _| {
+                if let Some(of) = s.intake.arranged.get_mut(&root) {
+                    of.on = false;
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// What changed on the disk in a vault, by Onyx or by another app: the
+    /// assets are looked over where it can put one out of its place, and
+    /// nothing else is done for it (`shelves::stirred`).
+    pub(super) fn stirred(&mut self, root: &Path, changed: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if cfg!(target_os = "ios") {
+            return;
+        }
+        let root = root.to_path_buf();
+        let linked = self.intake.arranged.entry(root.clone()).or_default().linked.clone();
+        let here = root.clone();
+        let looked = cx.background_spawn(async move { shelves::stirred(&here, &changed, &mut linked.lock().unwrap_or_else(|e| e.into_inner())) });
+        cx.spawn(async move |this, cx| {
+            if looked.await {
+                let _ = this.update(cx, |s, cx| s.arrange(root, cx));
+            }
+        })
+        .detach();
+    }
+
+    /// Move All to Trash, from Unused's menu in the vault open: what stands
+    /// there and nothing uses as it is asked (`shelves::unused`), out of the
+    /// vault as one thing done, so one ⌘Z puts all of it back.
+    pub(super) fn trash_unused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
+        crate::menubar::write_all(cx);
+        let held: HashMap<PathBuf, String> = self.tabs.iter().filter(|t| t.asset.is_none() && t.dirty).map(|t| (t.path.clone(), t.editor.read(cx).text())).collect();
+        let linked = self.intake.arranged.entry(root.clone()).or_default().linked.clone();
+        let here = root.clone();
+        let found = cx.background_spawn(async move { shelves::unused(&here, &held, &mut linked.lock().unwrap_or_else(|e| e.into_inner())) });
+        cx.spawn_in(window, async move |this, cx| {
+            let found = found.await;
+            let _ = this.update_in(cx, |s, window, cx| {
+                if s.vault_root() != Some(root.as_path()) {
+                    return;
+                }
+                match found {
+                    Some(files) => s.remove(files, window, cx),
+                    None => s.say(t("Some notes are still in iCloud, so Onyx cannot tell which files are unused.").to_string(), cx),
+                }
+            });
+        })
+        .detach();
+    }
+
+    /// The moves found and made, in the vault open through its editors
+    /// (`tidy_open`). Whether to look again soon; none once the window is gone.
+    async fn put_on_shelves(this: &WeakEntity<Self>, root: &Path, linked: Arc<Mutex<Linked>>, cx: &mut AsyncApp) -> Option<bool> {
+        let here = root.to_path_buf();
+        let (open, skip) = this
+            .update(cx, |s, cx| {
+                let open = (s.vault_root() == Some(root)).then(|| {
+                    // What the menu bar note holds unwritten is written first.
+                    crate::menubar::write_all(cx);
+                    let notes = || s.tabs.iter().filter(|t| t.asset.is_none());
+                    let held: HashMap<PathBuf, String> = notes().filter(|t| t.dirty).map(|t| (t.path.clone(), t.editor.read(cx).text())).collect();
+                    (notes().map(|t| t.path.clone()).collect::<Vec<_>>(), held)
+                });
+                (open, s.intake.failed.clone())
+            })
+            .ok()?;
+        let Some((open, held)) = open else {
+            let found = cx.background_executor().spawn(async move { shelves::arrange_closed(&here, &mut linked.lock().unwrap_or_else(|e| e.into_inner()), &skip, shelves::STILL) }).await;
+            let (done, soon) = found.unwrap_or_default();
+            return this.update(cx, |s, cx| s.shelved(root, done, cx)).ok().map(|_| soon);
+        };
+        let found = cx
+            .background_executor()
+            .spawn(async move {
+                let plan = shelves::plan(&here, &held, &mut linked.lock().unwrap_or_else(|e| e.into_inner()), &skip, shelves::STILL)?;
+                let notes = intake::relinked(&here, &plan.done.moves, &open);
+                Some((plan, notes))
+            })
+            .await;
+        let Some((plan, notes)) = found else { return Some(false) };
+        let mut moved = None;
+        if !plan.done.moves.is_empty() {
+            let window = cx.update(|cx| cx.try_global::<crate::MainShell>().map(|m| m.1));
+            moved = window.and_then(|w| {
+                let done = plan.done.clone();
+                w.update(cx, |_, window, cx| this.update(cx, |s, cx| s.tidy_open(root, done, window, cx)).ok().flatten()).ok().flatten()
+            });
+        }
+        let here = root.to_path_buf();
+        let (done, empty) = cx
+            .background_executor()
+            .spawn(async move {
+                // Another vault shown meanwhile: the files alone.
+                let done = moved.unwrap_or_else(|| intake::tidy(plan.done));
+                intake::write_relinked(notes);
+                let empty = shelves::prune(&here, &done.moves, shelves::EMPTY_STILL);
+                (done, empty)
+            })
+            .await;
+        this.update(cx, |s, cx| s.shelved(root, done, cx)).ok().map(|_| plan.soon || empty)
+    }
+
+    /// What was moved among the assets is not said: they are where the list
+    /// has them. What could not be is, once.
+    fn shelved(&mut self, root: &Path, done: Done, cx: &mut Context<Self>) {
+        for (from, why) in &done.failed {
+            if self.intake.failed.insert(from.clone()) {
+                self.say(tf("{name} could not be moved: {why}", &[("name", &file_name(from)), ("why", why)]), cx);
+            }
+        }
+        if done.moves.is_empty() {
+            return;
+        }
+        crate::menubar::files_changed(cx);
+        // The tabs kept of a vault that is not open follow too.
+        if self.vault_root() != Some(root) {
+            let mut ui = UiState::load();
+            ui.follow(&done.moves);
+            ui.save_later();
+        }
     }
 
     /// What was moved, gathered to be said once (`say_news`).

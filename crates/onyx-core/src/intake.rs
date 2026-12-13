@@ -8,16 +8,18 @@
 //!   `tidy`): Finder, a download, a sync. Such a file is loose: no list of
 //!   Onyx's shows it. It is moved, and every note's links follow it.
 //!
-//! A file keeps its path: what stood in `Trip/maps` stands in
+//! A file keeps its path as it comes: what stood in `Trip/maps` stands in
 //! `.onyx/assets/Trip/maps`, so files that name one another (a page and
-//! its pictures, a paper and its figures) still find one another.
+//! its pictures, a paper and its figures) can be told before each goes to
+//! the folder of its type (`shelves`).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-use crate::vault::{self, apply_edits, assets, at_hand, claim, fill, is_note, notes, relink_as};
+use crate::vault::{self, apply_edits, assets, at_hand, claim, fill, is_note, notes, relink_as, Relink};
 
 /// The most files one drop brings in.
 const MOST: usize = 10_000;
@@ -38,7 +40,7 @@ fn name_of(path: &Path) -> String {
 
 /// A file that is not the person's: dotted, a system's own, an Office
 /// file's lock, or one still being written.
-fn passed_by(path: &Path) -> bool {
+pub(crate) fn passed_by(path: &Path) -> bool {
     let name = name_of(path);
     name.starts_with('.') || name.starts_with("~$") || matches!(name.as_str(), "Icon\r" | "desktop.ini" | "Thumbs.db") || PARTS.contains(&ext_of(path).as_str())
 }
@@ -52,7 +54,7 @@ pub(crate) fn left_whole(dir: &Path) -> bool {
 
 /// Every file under `dir` that is not passed by, in folders that are not
 /// left whole. A link to a file elsewhere is not followed.
-fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
+pub(crate) fn files_under(dir: &Path, out: &mut Vec<PathBuf>) {
     let mut folders = vec![dir.to_path_buf()];
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder).into_iter().flatten().flatten() {
@@ -157,13 +159,21 @@ pub fn tidy_plan(root: &Path, files: &[PathBuf]) -> Done {
 /// while the files are still where they were.
 pub fn relinked(root: &Path, moves: &[(PathBuf, PathBuf)], open: &[PathBuf]) -> Vec<(PathBuf, String, String)> {
     let mut out = Vec::new();
+    if moves.is_empty() {
+        return out;
+    }
+    let relink = Relink::new(root, moves);
+    let claimed: HashSet<&Path> = moves.iter().map(|(_, to)| to.as_path()).filter(|to| is_note(to)).collect();
     for note in notes(root) {
         // A place claimed for a note is an empty file until it is filled.
-        if open.contains(&note) || !at_hand(&note) || moves.iter().any(|(_, to)| *to == note) {
+        if open.contains(&note) || !at_hand(&note) || claimed.contains(note.as_path()) {
             continue;
         }
         let Ok(text) = vault::read(&note) else { continue };
-        let edits = relink_as(root, &note, &note, &text, moves, true);
+        if !crate::uses::may_link(&text) {
+            continue;
+        }
+        let edits = relink.edits(&note, &note, &text, true);
         if !edits.is_empty() {
             let after = apply_edits(&text, &edits);
             out.push((note, text, after));
@@ -183,7 +193,7 @@ pub fn tidy(plan: Done) -> Done {
     let mut done = Done { moves: Vec::new(), failed: plan.failed };
     for (from, to) in plan.moves {
         // Text kept in anything but plain UTF-8 is written again as it.
-        let again = is_note(&to).then(|| words(&from)).flatten().filter(|w| fs::metadata(&from).is_ok_and(|m| m.len() != w.len() as u64));
+        let again = (is_note(&to) && !is_note(&from)).then(|| words(&from)).flatten().filter(|w| fs::metadata(&from).is_ok_and(|m| m.len() != w.len() as u64));
         match fs::rename(&from, &to) {
             Ok(()) => {
                 if let Some(text) = again {

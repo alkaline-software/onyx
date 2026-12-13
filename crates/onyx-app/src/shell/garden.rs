@@ -87,7 +87,15 @@ pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, w: f32, ground: Hsla, theme: &gpui_
     let dark = theme.mode.is_dark();
     let c = |light: u32, night: u32| -> Hsla { rgb(if dark { night } else { light }).into() };
     let ink = theme.foreground;
-    let layer = |path: &'static str, x: f32, y: f32, w: f32, h: f32, color: Hsla| svg().path(path).absolute().left(px(x * k)).top(px(y * k)).w(px(w * k)).h(px(h * k)).text_color(color);
+    // Each is laid at the drawing's own size and brought to the page's as it
+    // is painted: gpui makes a picture for every size one is laid at and keeps
+    // it, 6 MB of them a width, and a window pulled narrower passes many.
+    let layer_at = |path: &'static str, x: f32, y: f32, w: f32, h: f32, color: Hsla, out: f32, down: f32| {
+        let (x, y) = ((x + w / 2.) * k - w / 2., (y + h / 2.) * k - h / 2.);
+        let to = Transformation::scale(size(k * out, k * out)).with_translation(point(px(0.), px(down)));
+        svg().path(path).absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).text_color(color).with_transformation(to)
+    };
+    let layer = |path: &'static str, x: f32, y: f32, w: f32, h: f32, color: Hsla| layer_at(path, x, y, w, h, color, 1., 0.);
     let crown = |path: &'static str, color: Hsla| layer(path, p.crown + 3. * wind, 0., 112., 40., color);
     // A set of rings out or in a little about its stone, each its own way.
     // Stretched from the picture's middle, which is not the stone's, so it
@@ -95,7 +103,7 @@ pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, w: f32, ground: Hsla, theme: &gpui_
     let ring = |path: &'static str, (x, y, half): (f32, f32, f32), set: usize| {
         let out = 1. + 0.028 * ((set as f32 * 2.2 + 2.4 * wind).sin() - (set as f32 * 2.2).sin());
         let back = (y - 110.) * (1. - out) * k;
-        layer(path, x - half, 64. - SAND, 2. * half, 92., ink).with_transformation(Transformation::scale(size(out, out)).with_translation(point(px(0.), px(back))))
+        layer_at(path, x - half, 64. - SAND, 2. * half, 92., ink, out, back)
     };
     let rings = p.rings.iter().zip(&p.ring_art).flat_map(|(at, art)| art.iter().enumerate().map(move |(set, path)| (*path, *at, set))).map(|(path, at, set)| ring(path, at, set));
     let stone = |path: &'static str, color: Hsla| layer(path, p.stones.0, 64., p.stones.1, 80., color);
@@ -137,4 +145,30 @@ pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, w: f32, ground: Hsla, theme: &gpui_
         .child(stone(p.stone_art[1], c(0xEBEAEB, 0x47464D)))
         .child(stone(p.stone_art[2], c(0x1F1E1D, 0x000000)))
         .child(stone(p.stone_art[3], ink))
+}
+
+/// Its right side by itself, the big stone and the small one in their rings,
+/// for a sidebar with nothing in it (`places::nothing_in`), at `at` of its
+/// size. The rings breathe as the page's do, by the spring in `fig`, which
+/// follows the pointer over the whole of the sidebar's empty ground.
+pub(crate) fn corner(fig: &Rc<RefCell<Fig>>, at: f32, theme: &gpui_component::Theme) -> Div {
+    let (wind, lift, _) = fig.borrow().at();
+    let dark = theme.mode.is_dark();
+    let c = |light: u32, night: u32| -> Hsla { rgb(if dark { night } else { light }).into() };
+    let layer = |path: &'static str, color: Hsla| svg().path(path).absolute().inset_0().size_full().text_color(color);
+    let ring = |(set, path): (usize, &'static str)| {
+        let from = set as f32 * 2.2;
+        let out = 1. + 0.03 * ((from + 2.4 * wind + 1.4 * lift).sin() - from.sin());
+        layer(path, theme.foreground).with_transformation(Transformation::scale(size(out, out)))
+    };
+    div()
+        .relative()
+        .w(px(290. * at))
+        .h(px(130. * at))
+        .flex_shrink_0()
+        .children(["icons/home/corner-ring-0.svg", "icons/home/corner-ring-1.svg", "icons/home/corner-ring-2.svg"].into_iter().enumerate().map(ring))
+        .child(layer("icons/home/corner-stone-shade.svg", c(0xD6D5D8, 0x333238)))
+        .child(layer("icons/home/corner-stone.svg", c(0xEBEAEB, 0x47464D)))
+        .child(layer("icons/home/corner-stone-pencil.svg", c(0x1F1E1D, 0x000000)))
+        .child(layer("icons/home/corner-stone-edge.svg", theme.foreground))
 }

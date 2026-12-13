@@ -485,6 +485,8 @@ pub struct Shell {
     ground: Cell<Option<Hsla>>,
     /// The drawing over the vault page's greeting, as it answers the pointer.
     home_fig: Rc<RefCell<Fig>>,
+    /// The drawing's in a sidebar with nothing in it.
+    side_fig: Rc<RefCell<Fig>>,
     /// Whom the vault's page greets: the account's first name.
     user_name: String,
     /// The notes card flown out from the rail: when it was asked, and
@@ -1107,6 +1109,7 @@ impl Shell {
             win_move: false,
             ground: Cell::new(None),
             home_fig: Rc::default(),
+            side_fig: Rc::default(),
             user_name: String::new(),
             rail_fly: None,
             search_open: false,
@@ -1185,7 +1188,7 @@ impl Shell {
         let vault = onyx_core::paths::from_env("ONYX_VAULT").or_else(|| ui.vault.clone()).filter(|p| p.is_dir());
         // Before there was a container, the vault open was anywhere:
         // the folder it is in becomes the container, so it opens as before.
-        if shell.cfg.app.container.is_empty() && crate::sys::fixed_container().is_none() {
+        if shell.cfg.app.container.is_empty() && cfg!(not(target_os = "ios")) {
             if let Some(parent) = vault.as_ref().and_then(|v| v.parent()) {
                 shell.set_container(parent.to_path_buf());
             }
@@ -1406,6 +1409,7 @@ impl Shell {
         self.reread_assets(cx);
         self.gather_assets(cx);
         self.look_loose(root.clone(), cx);
+        self.arrange(root.clone(), cx);
         self.save_ui(window);
         window.focus(&self.focus, cx);
         cx.notify();
@@ -1572,6 +1576,7 @@ impl Shell {
         if Self::assets_changed(&root, paths) {
             self.reread_assets(cx);
         }
+        self.stirred(&root, paths.to_vec(), cx);
         let old = root.join(vault::OLD_ASSETS);
         if paths.iter().any(|p| p.starts_with(&old) && p.file_name().is_some_and(|n| n != ".DS_Store")) {
             self.gather_assets(cx);
@@ -1684,10 +1689,24 @@ impl Shell {
 
     /// Ask for the container, in the file panel: a folder there already,
     /// its folders each a vault as they are, or a new one made with the
-    /// panel's New Folder.
+    /// panel's New Folder. On an iPhone and an iPad, in the system's picker of
+    /// Files, the one way an app is let into a folder not its own.
+    #[cfg(target_os = "ios")]
     pub(crate) fn choose_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.menus.close(cx);
-        let rx = panel::ask(Ask::new(For::Container).beside(self.container()), cx);
+        let rx = crate::sys::pick_container(self.container().as_deref());
+        cx.spawn_in(window, async move |this, cx| {
+            let Some(dir) = rx.await.ok().flatten() else { return };
+            let _ = this.update_in(cx, |s, window, cx| s.take_container(dir, window, cx));
+        })
+        .detach();
+    }
+    #[cfg(not(target_os = "ios"))]
+    pub(crate) fn choose_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.menus.close(cx);
+        // Beside the one there is; before there is one, where one is
+        // likely made.
+        let rx = panel::ask(Ask { at: Some(onyx_core::paths::documents()), ..Ask::new(For::Container) }.beside(self.container()), cx);
         cx.spawn_in(window, async move |this, cx| {
             let Some(dir) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
             let _ = cx.update(|window, cx| {
@@ -1699,13 +1718,17 @@ impl Shell {
 
     /// A folder chosen for the container: the container it means
     /// (`vault::container_meant`), and where that is another than the one
-    /// chosen the window says which.
+    /// chosen the window says which. A vault chosen for itself on an iPhone,
+    /// which lets the app into no folder over it, is said to be one.
     fn take_container(&mut self, chosen: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let from = chosen.clone();
-        let meant = cx.background_spawn(async move { vault::container_meant(&from) });
+        let meant = cx.background_spawn(async move { crate::sys::container_meant(&from) });
         cx.spawn_in(window, async move |this, cx| {
-            let dir = meant.await;
+            let meant = meant.await;
             let _ = this.update_in(cx, |s, window, cx| {
+                let Some(dir) = meant else {
+                    return s.say(t("That folder is a vault. Choose the folder it is in.").to_string(), cx);
+                };
                 s.use_container(dir.clone(), window, cx);
                 if dir != chosen {
                     let icon = if crate::sys::in_icloud(&dir) { "icons/cloud.svg" } else { "icons/folder-open.svg" };
@@ -1716,27 +1739,9 @@ impl Shell {
         .detach();
     }
 
-    /// A container made: where, and its name, asked in the file panel,
-    /// beside the one there is.
-    pub(crate) fn new_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.menus.close(cx);
-        let at = self.container().and_then(|c| panel::folder_of(&c)).unwrap_or_else(onyx_core::paths::documents);
-        let rx = panel::ask(Ask { at: Some(at), name: Some("Onyx".into()), ..Ask::new(For::NewContainer) }, cx);
-        cx.spawn_in(window, async move |this, cx| {
-            let Some(dir) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
-            let _ = cx.update(|window, cx| {
-                let _ = this.update(cx, |s, cx| match std::fs::create_dir_all(&dir) {
-                    Ok(()) => s.use_container(dir.clone(), window, cx),
-                    Err(e) => s.say(tf("The folder could not be made: {why}", &[("why", &e)]), cx),
-                });
-            });
-        })
-        .detach();
-    }
-
     /// The container kept in the settings.
     fn set_container(&mut self, dir: PathBuf) {
-        let path = dir.to_string_lossy().to_string();
+        let path = crate::sys::keep_container(&dir);
         self.cfg.app.container = path.clone();
         let _ = Config::edit(move |c| c.app.container = path);
         library::forget_vaults();
@@ -1753,7 +1758,7 @@ impl Shell {
         cx.notify();
     }
 
-    /// The container let go, from its row in Settings: the vault shown
+    /// The container let go, from its menu on the vault's page: the vault shown
     /// closes and the window is as at its first launch, the page offering
     /// Choose Container…. The vaults stay where they are on the disk.
     pub(crate) fn close_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -2681,6 +2686,22 @@ impl Shell {
         Ok(to)
     }
 
+    /// Whether a name is being written somewhere: a new vault's, a new note's
+    /// or folder's, or one changed where it stands.
+    pub(crate) fn naming(&self) -> bool {
+        self.new_vault || self.rename.is_some() || self.making.is_some()
+    }
+
+    /// The name being written let go, whatever it is of, as Esc does: by the
+    /// button a finger has for it.
+    pub(crate) fn cancel_naming(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.new_vault {
+            self.cancel_new_vault(window, cx);
+        } else {
+            self.cancel_rename(window, cx);
+        }
+    }
+
     fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rename = None;
         self.making = None;
@@ -3034,7 +3055,7 @@ impl Shell {
             }
             ("entry", "close-folder") => {
                 if let Some(p) = pressed {
-                    for tab in self.tabs.iter().map(|t| t.path.clone()).filter(|o| o.parent() == Some(p.as_path())).collect::<Vec<_>>() {
+                    for tab in self.tabs.iter().map(|t| t.path.clone()).filter(|o| vault::tab_folder(o) == p).collect::<Vec<_>>() {
                         self.close_tab(&tab, window, cx);
                     }
                 }
@@ -3043,7 +3064,6 @@ impl Shell {
             ("vault" | "vaults", "new") => self.start_new_vault(window, cx),
             ("vaults", "container") => self.choose_container(window, cx),
             ("container", "container") => self.choose_container(window, cx),
-            ("container", "new") => self.new_container(window, cx),
             ("container", "obsidian") => self.open_from_obsidian(cx),
             ("container", "reveal") => {
                 if let Some(dir) = self.container() {
@@ -3051,6 +3071,25 @@ impl Shell {
                 }
             }
             ("container", "close") => self.close_container(window, cx),
+            // One of an iPhone's own places, or the folder chosen before.
+            ("container", at) => {
+                if let Some(dir) = at.strip_prefix("at-").and_then(|n| n.parse().ok()).and_then(|n: usize| crate::sys::containers().get(n).cloned()) {
+                    if self.container().as_ref() != Some(&dir) {
+                        self.use_container(dir, window, cx);
+                    }
+                }
+            }
+            ("shelf", "copy-path") => {
+                if let Some(p) = pressed {
+                    crate::widgets::to_clipboard(p.to_string_lossy().to_string(), cx);
+                }
+            }
+            ("shelf", "trash") => self.trash_unused(window, cx),
+            ("shelf", "reveal") => {
+                if let Some(p) = pressed {
+                    crate::sys::reveal(&p);
+                }
+            }
             ("vaults", path) => {
                 if self.vault_root() != Some(Path::new(path)) {
                     self.switch_vault(PathBuf::from(path), window, cx);
@@ -4039,11 +4078,14 @@ impl Shell {
             return self.render_side_stack(div().flex().flex_col().child(assets), ground, theme, cx);
         }
         let rows = self.render_tree(theme, cx);
+        // Still there behind the first one's name while it is written.
+        let empty = self.vault.as_ref().is_some_and(|v| v.tree.children.is_empty());
         let list = div().flex().flex_col().child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
+                    .children(empty.then(|| places::nothing_in(&self.look, t("Folders and notes go here…"), places::SIDE_ART, &self.side_fig, cx.entity_id(), theme)))
                     .child(
                         self.register_tree_keys(v_flex().id("side-list"), cx)
                             .on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -5043,33 +5085,40 @@ impl Shell {
         }
         // A compact window's file has a close button at the row's right
         // end, the menu button's twin: it closes what the foot bar's menu
-        // closes, and goes under the drawer's dim as the drawer comes.
-        let close = (compact && self.shown.is_some()).then(|| {
+        // closes, and goes under the drawer's dim as the drawer comes. While a
+        // name is written on the vault's page it lets that go.
+        let naming = compact && self.naming();
+        let close = (compact && (self.shown.is_some() || naming)).then(|| {
             let close_at = self.close_at.clone();
             self.scrollers.fixed(close_at.clone());
             crate::glass::show("close", 1. - k);
             let x = self.card_x + px(self.card_w) - strip_end() - size;
-            button("strip-close", "icons/close.svg", t("Close Tab").into())
+            button("strip-close", "icons/close.svg", if naming { t("Cancel") } else { t("Close Tab") }.into())
                 .absolute()
                 .left(x)
                 .top(hand_y)
                 .when(!glass, |d| d.opacity(1. - k))
                 .child(canvas(move |b, _, _| close_at.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
-                .on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+                .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                     swallow_click(window, cx);
                     if e.click_count() > 1 {
                         return;
                     }
-                    if let Some(path) = this.shown.clone() {
+                    if naming {
+                        this.cancel_naming(window, cx);
+                    } else if let Some(path) = this.shown.clone() {
                         this.close_tab(&path, window, cx);
                     }
                 }))
         });
+        // A name written in the drawer is let go by the button beside it, the
+        // one thing lit there.
+        let lets_go = naming && self.sidebar_open;
         div()
             .absolute()
             .top_0()
             .left_0()
-            .child(button("strip-sidebar", "icons/panel-left.svg", t("Sidebar (⌘⇧B)").into()).absolute().left(sx).top(sy).child(canvas(move |b, _, _| strip_at.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full()).on_click(cx.listener(|this, e: &ClickEvent, window, cx| {
+            .child(button("strip-sidebar", if lets_go { "icons/close.svg" } else { "icons/panel-left.svg" }, if lets_go { t("Cancel") } else { t("Sidebar (⌘⇧B)") }.into()).absolute().left(sx).top(sy).child(canvas(move |b, _, _| strip_at.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full()).on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                 swallow_click(window, cx);
                 // A finger's second tap in a row is the first one again,
                 // sent before the drawer was seen to move.
@@ -5081,6 +5130,9 @@ impl Shell {
                 // where it was left, every press of this button drawing
                 // nothing until the next swipe. It goes, the drawer taken
                 // as it was seen.
+                if lets_go {
+                    return this.cancel_naming(window, cx);
+                }
                 if let Some(pulled) = this.side_pull.take() {
                     crate::editor::stamp(&format!("stale pull {pulled}"));
                     this.side_swipe = None;
@@ -7159,7 +7211,6 @@ impl Shell {
     fn probe_panel(&mut self, step: &str, window: &mut Window, cx: &mut Context<Self>) {
         match step.split_once('=') {
             Some(("ask", "container")) => self.choose_container(window, cx),
-            Some(("ask", "new")) => self.new_container(window, cx),
             Some(("ask", "picture")) => self.pick_avatar(cx),
             #[cfg(not(target_os = "ios"))]
             Some(("ask", "export")) => self.export_now(window, cx),

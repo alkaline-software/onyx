@@ -18,6 +18,10 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **A picture leaves the GPU with what showed it,** however that went: a note's editor, a frame and a card each let their pictures go as they are dropped (`on_release`), as a tab closed always did (`let_pictures_go`); a picture the note no longer shows goes after the next layout (`Pictures::met`), and a PDF's pages scrolled out of view but those it showed (`Embed::out_of_sight`). Dropped with the tab alone, a copy stayed in the window's atlas until the app quit.
 - **Nothing large is copied to read a little of it, or held whole to pass it on.** A carried font's family is read from its name table where the file lies (`fonts::table_in`), not from a copy of all its tables: the faces of Chinese are 8 to 26 MB each, every face is asked at launch, and the allocator kept 45 MB of the copies it freed for as long as the app ran. A face's pack comes to a file, its sum taken as it comes, and each face goes from it to its own file through a buffer (`faces::fetch`): held whole, Download All left the allocator keeping 97 MB.
 - **A file read for many asks is read once.** A PDF is parsed once while it is unchanged, the last few kept (`preview::open_pdf`); its pages are kept within a size (`KEEP_BYTES`), not a count; its text, a glyph and its place each, is read a page at a time where the pointer comes, and whole only for the find or Select All. The vault's files are listed for a picture's source at most every two seconds (`Pictures::files`).
+- **An SVG that fills a page is laid at one size and scaled as it is painted** (`Transformation::scale`, `garden::garden`). gpui makes a picture of an SVG for every size it is laid at and keeps it until the app quits: the garden's fourteen layers are 6 MB a width, and a narrow window pulled by its edge kept 150 MB.
+- **Nothing on a page that is always there is drawn as a path.** A frame with any path in it costs a pass over the whole window and a picture of its size kept (16 MB at 1200 by 860); a round corner is a quad's border (`widgets::round_corners`).
+- **A list is put in order where it changes, not where it is drawn** (`Library::set`): the assets were sorted into their categories at every frame, 1.3 ms of it with 3,000 files.
+- **A watch on the disk asks first whether the change matters** (`shelves::stirred`), off the window's thread, from what it remembers of the last look; only then is a vault walked. Many links looked up are looked up in a map by name (`vault::ByName`), never each through the whole list.
 - **What the network could not give is not asked again at once.** A link card's page that could not be reached is kept as failed for an hour; one link is fetched once at a time; the cache's names are a hash that stays the same between builds, and files not written for two months go at launch (`link_card::prune`).
 - **A clock runs only while it has something to move, in a window someone can see.** The caret blinks only in the window in front (`Editor::active`), and stops when the menu bar note's window goes (`Editor::window_gone`). Emaki draws nothing for its panel while that is put away or the window is out of sight (`EmakiPanel::sync`). The vault's watcher sleeps until a change comes (`watch_changes`). The toolkit's notifications move on a clock only while one shows (`vendor/gpui-component/UPSTREAM.md`, 83): started with every window and never stopped, it woke an iPad 20 times a second at rest.
 - **A change on the disk costs what it changed.** A note's own words changed, an autosave among them, read the note again and walk no tree; a file's times, rights or extended attributes (iCloud and Spotlight touch them all day) are no change (`vault::quiet`).
@@ -38,6 +42,57 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 ## Log
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
+
+### The landing page, the file panel, From Obsidian and the assets' folders, 2026-12-13
+
+Covers `528bf72` (v1.0.2) to the commit that adds this entry: Insert and the new bars, Emaki's panel beside the note in the terminal's place, the vault's page with its garden, folders, notes and assets, the file panel, From Obsidian, files put in their place, and the assets' folders with Unused. Release builds on an M-series Mac, each a probe copy with a scratch home: v1.0.2 as installed (signed ad hoc), the tree as this pass found it, and this pass. The sample vault is the store's (13 notes), the big one made for it: 5,000 notes in 100 folders and 3,000 files, four links a note, two of them to nothing.
+
+| The assets of the big vault looked over, off the window's thread | Before | This pass |
+|---|---|---|
+| At launch, nothing to move | 1.8 s | 0.58 s |
+| Again, after a file or a link changed | 0.93 to 1.4 s | 0.27 to 0.32 s |
+| The links of 5,000 notes found for 3,000 files moved (once, the first time) | 4.0 s | 0.18 s |
+| A save of words in a note | 0.04 ms | 0.07 ms, the same within what two runs differ by |
+
+| Looks at the assets, counted with `ONYX_TRACE` in two small vaults | This pass |
+|---|---|
+| Launch | 1 a vault |
+| Idle for 60 seconds | 0 |
+| Words saved six times in the vault open, four in the other; a file written over; a new note with no link | 0 |
+| A file added, or a link to an unused one written | 2 (the move, and the look its own change asks for) |
+| A file renamed, or removed | 1 |
+
+| A frame, from the window's render to its thread free, the garden moving under the pointer (630 to 710 frames a run, two runs) | Before | This pass |
+|---|---|---|
+| The vault's page, the big vault | 2.6 to 2.7 ms, 6.5 at the 99th | 1.7 ms, 4.4 to 5.1 at the 99th |
+| The sidebar on Assets beside it | 3.0 ms, 8.1 to 8.4 at the 99th | 1.65 and 2.8 ms, 4.1 and 7.1 at the 99th |
+
+| Memory at rest | v1.0.2 | Before | This pass |
+|---|---|---|---|
+| The vault's page (v1.0.2 had words alone there) | 137 MB | 167 MB | 153 to 156 MB |
+| The same after a narrow window was pulled through 45 widths | | 311 to 319 MB | 155 MB |
+| A note open | 243 to 244 MB | 245 to 247 MB | 244 MB |
+
+Idle CPU from 10 seconds after launch for 20 is 0.00 to 0.10% of a core in all three builds on the vault's page, a note and Assets, with no idle wakeup; `ps` counts hundredths of a second.
+
+Found and fixed:
+- The watcher asked for a look at every note written in a vault not open, and at every write to an asset, a file written over where it stands among them. `shelves::stirred` answers both vaults alike from what the last look left in memory.
+- Each link that led nowhere, and each to another note, was searched for through the list of every file (`find_file_with`): 10,000 links by 8,000 files. `vault::ByName` keeps the list by name for a caller with many. The notes' claimed places and each moved file's new one are looked up the same way.
+- The assets were sorted into their categories at every frame of both lists, a path built for each file; now where they are read (`Library::set`). Squares kept after a reading and files followed after a move were looked up one list through the other.
+- The garden was made anew at each width the page has in a narrow window, and each kept on the GPU. It is laid at its own size and scaled.
+- `round_corners` drew four paths, so the page and every note with a frame or a card paid for gpui's path pass and its picture of the window. It is a quad's border now; its clear inside has to be the same ink at no opacity, since transparent black left a gray fringe on the curve.
+
+Looked at and left as they are:
+- While anything moves the window holds about 115 MB more of the GPU's memory, in v1.0.2 as now, and the system takes it back within seconds of the last frame. The first guess was the path pass; a build without it held the same.
+- `Page::day` reads the date of a note's file for the rows drawn, at most every five seconds and only while the window draws: a dozen `stat`s of 2 µs. `Shell::container` is one `stat`, asked four or five times a frame of the vault's page.
+- Emaki is looked for every two seconds only while its panel is open with no Emaki on the Mac to show, and the timer goes with the panel. Every other timer new since v1.0.2 is one shot or ends with what it waits for.
+- The first time a large vault is arranged its notes are written one at a time through the disk's cache, 5 ms each (27 s for 5,000), off the window's thread; links find their files by name meanwhile.
+
+The same day's last changes, looked at after it: the container chosen on an iPhone and an iPad, a button that lets a name go, and a glass that swells half as much under a finger. The container is asked of memory under a lock and by one `stat`, as a Mac's is; the places there are, only as its menu opens. Its bookmark is read and opened once, on a thread of its own at launch, which the window waits for within the second and a half it already gave iCloud. The button is one plate of glass while a name is written. The container's row left Settings. Nothing new runs at rest.
+
+Left for later:
+- A key in a note of 20,000 lines reads the whole note again, as in the entries below.
+- The iPhone's and the iPad's own idle cost with the new page, from Instruments.
 
 ### v1.0.2, 2026-12-10
 
