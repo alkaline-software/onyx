@@ -1,0 +1,6 @@
+• A new front page: your vaults as tabs, with the open vault's folders, notes and files
+• Insert a table, a picture or a file at the caret
+• Keep your vaults in any folder in Files, chosen from the front page
+• Files sorted by type, with the ones no note uses listed together
+• Show in Note goes to the note that uses a file
+• A button cancels a name you are writing

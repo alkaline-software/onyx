@@ -1,5 +1,23 @@
 # Changelog
 
+## v1.1.0
+
+1. **A new front page.** A garden drawing, your vaults as tabs, and the open vault's folders, notes and files beside them, on the Mac, iPhone and iPad.
+2. **Insert.** A table, a picture or a file goes in at the caret, from one bar of tools on every device.
+3. **Files in their place.** Pictures and other files dropped in a vault go to its assets, sorted in folders by type, and every link follows.
+4. **Unused files.** Files no note uses are listed together, to put in a note or move to the Trash at once.
+5. **Show in Note.** A file's menu goes to the note that uses it.
+6. **From Obsidian.** An Obsidian container is copied into Onyx's with its links mended; the original is left as it is.
+7. **Choosing a container.** It stands at the front page's corner, and on iPhone and iPad it can be any folder in Files.
+8. **A file panel of its own.** On the Mac, folders and files are chosen, named and arranged in Onyx's own panel.
+9. **Emaki beside the note.** The terminal gives way to Emaki's panel, which works in the open vault. It needs the next version of Emaki.
+10. **iPhone and iPad.** A name being written can be canceled with a button, and the glass swells less under a finger.
+
+**Fixes**
+
+- Resizing a narrow window no longer takes up more and more memory.
+- The sidebar's tabs and buttons fit in every language.
+
 ## v1.0.2
 
 1. **The sidebar on one grid.** Every icon, name and button in the sidebar and the menu bar note's tree stands on the same columns, with even room on every side, as in Emaki.
