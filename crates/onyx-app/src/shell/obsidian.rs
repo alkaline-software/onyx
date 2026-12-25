@@ -587,10 +587,10 @@ impl Shell {
             for c in coming {
                 let end = if c.meets {
                     let came: Vec<String> = [(c.new, phrase("{n} new")), (c.newer, phrase("{n} newer"))].into_iter().filter(|(n, _)| *n > 0).map(|(n, words)| tf(words, &[("n", &n)])).collect();
-                    let (words, ink) = if came.is_empty() { (t("Nothing new").to_string(), quiet) } else { (came.join(t(", ")), theme.primary) };
+                    let (words, ink) = if came.is_empty() { (t("Nothing new").to_string(), quiet) } else { (came.join(t(", ")), theme.link) };
                     div().text_size(px(12.)).text_color(ink).child(words).into_any_element()
                 } else {
-                    mark("icons/plus.svg", theme.primary)
+                    mark("icons/plus.svg", theme.link)
                 };
                 to_rows.push(Self::obsidian_row(vault_badge(&dir.join(&c.name), &c.name, 16., &theme, cx), c.name.clone(), Some(end), false));
             }
@@ -660,7 +660,7 @@ impl Shell {
             .mt(px(18.))
             .gap(px(6.))
             .when(off, |d| d.opacity(0.5))
-            .child(choice("obsidian-merge", "icons/git-merge.svg", phrase("Merge"), Meet::Merge, theme.primary, cx))
+            .child(choice("obsidian-merge", "icons/git-merge.svg", phrase("Merge"), Meet::Merge, theme.link, cx))
             .child(choice("obsidian-replace", "icons/replace.svg", phrase("Replace"), Meet::Replace, theme.danger, cx))
             .into_any_element()
     }

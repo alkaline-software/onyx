@@ -1821,7 +1821,7 @@ impl Panel {
             .border_color(theme.border)
             .bg(card)
             .text_size(px(13.))
-            .child(div().w(px(16.)).flex().flex_shrink_0().justify_center().child(Icon::default().path("icons/device-desktop.svg").with_size(px(15.)).text_color(theme.primary)))
+            .child(div().w(px(16.)).flex().flex_shrink_0().justify_center().child(Icon::default().path("icons/device-desktop.svg").with_size(px(15.)).text_color(theme.link)))
             .child(div().flex_1().min_w_0().truncate().font_weight(FontWeight::MEDIUM).child(t("This computer")));
         let any = recent.iter().any(|(_, m)| m.is_none());
         let head_moving = self.motion.amount("recent-head", any, cx);
@@ -1874,7 +1874,7 @@ impl Panel {
             .group(group.clone())
             .child(row_plate(6., (false, false)).map(|d| if on { d.bg(accent) } else { d.group_hover(group, move |s| s.bg(accent.opacity(0.5))) }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .child(div().w(px(16.)).flex().flex_shrink_0().justify_center().child(Icon::default().path(icon).with_size(px(15.)).text_color(theme.primary)))
+            .child(div().w(px(16.)).flex().flex_shrink_0().justify_center().child(Icon::default().path(icon).with_size(px(15.)).text_color(theme.link)))
             .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(if on { theme.foreground } else { theme.sidebar_foreground }).child(name))
     }
 

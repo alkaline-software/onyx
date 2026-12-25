@@ -492,6 +492,11 @@ pub struct Shell {
     /// The notes card flown out from the rail: when it was asked, and
     /// whether it is coming or going.
     rail_fly: Option<(Instant, bool)>,
+    /// Where the rail's Notes and Assets were last drawn: with a card out,
+    /// the layer that takes every press off it hears theirs.
+    rail_tabs: Rc<Cell<[Bounds<Pixels>; 2]>>,
+    /// A press under way on New Vault found its field open (`start_new_vault`).
+    vault_pressed: bool,
     /// The search over the vault: its field, what it found, and the
     /// search under way, which the next keystroke drops.
     search_open: bool,
@@ -1112,6 +1117,8 @@ impl Shell {
             side_fig: Rc::default(),
             user_name: String::new(),
             rail_fly: None,
+            rail_tabs: Rc::default(),
+            vault_pressed: false,
             search_open: false,
             search_input,
             search_scroll: ScrollHandle::new(),
@@ -3665,6 +3672,7 @@ impl Shell {
             let (accent, on) = crate::look::on_frame(&self.cfg.app.accent);
             theme.primary = Rgba::try_from(accent).map(Hsla::from).unwrap_or(theme.primary);
             theme.primary_foreground = Rgba::try_from(on).map(Hsla::from).unwrap_or(theme.primary_foreground);
+            theme.link = theme.primary;
         }
         // The frame's plates from its own ink, as Emaki's shell has them:
         // the light theme's accent is a pale gray, and under the frame's
@@ -3979,7 +3987,7 @@ impl Shell {
                 this.home_toggle(window, cx);
             }))
             .child(img("icon/icon-128.png").size(px(31.)).flex_shrink_0())
-            .child(crate::widgets::wordmark("Onyx", 23.5, theme.primary, cx));
+            .child(crate::widgets::wordmark("Onyx", 23.5, theme.link, cx));
         let header = Self::drag_region(h_flex().h(titlebar_h()).flex_shrink_0().pt(px(2.) + FRAME).pr(px(16.)).justify_end().items_center().child(brand), cx);
         let name = self.user_name.clone();
         let family = crate::fonts::wordmark_family(cx);
@@ -4338,6 +4346,19 @@ impl Shell {
                         this.rail_fly_to(view, window, cx);
                     }))
                     .child(Icon::default().path(icon).with_size(px(hand(18.))))
+                    .child({
+                        let (at, ix) = (self.rail_tabs.clone(), usize::from(view != SideView::Notes));
+                        canvas(
+                            move |b, _, _| {
+                                let mut both = at.get();
+                                both[ix] = b;
+                                at.set(both);
+                            },
+                            |_, _, _, _| (),
+                        )
+                        .absolute()
+                        .inset_0()
+                    })
             };
             let track_bg = if theme.mode.is_dark() { theme.foreground.opacity(0.035) } else { theme.foreground.opacity(0.05) };
             let pair = div()
@@ -4481,7 +4502,15 @@ impl Shell {
         let card = self.render_notes_card(&theme, cx);
         self.scrollers.lift(false);
         let scrim = open.then(|| {
-            crate::widgets::press_off(div().id("rail-fly-scrim"), cx.listener(|this, _, _, cx| this.rail_fly_close(cx))).absolute().inset_0()
+            crate::widgets::press_off(div().id("rail-fly-scrim"), cx.listener(|this, e: &MouseDownEvent, window, cx| {
+                // On the rail's other tab, the card turns to it and stays.
+                let other = if this.side_view == SideView::Notes { SideView::Assets } else { SideView::Notes };
+                if this.rail_tabs.get()[usize::from(other != SideView::Notes)].contains(&e.position) {
+                    this.rail_fly_to(other, window, cx);
+                } else {
+                    this.rail_fly_close(cx);
+                }
+            })).absolute().inset_0()
         });
         Some(
             div()
@@ -5363,7 +5392,7 @@ impl Shell {
                     .when(self.reading && !glass, |d| d.bg(theme.primary.opacity(0.16)))
                     .children(self.reading.then(|| crate::glass::wash(theme.primary.opacity(0.18), 999.)).flatten())
                     .children(crate::widgets::press_light(999.))
-                    .child(crate::glass::icon("icons/book-open.svg", 22., if self.reading { theme.primary } else { ink }))
+                    .child(crate::glass::icon("icons/book-open.svg", 22., if self.reading { theme.link } else { ink }))
                     .on_click(cx.listener(|this, _, window, cx| {
                         swallow_click(window, cx);
                         this.toggle_reading(window, cx)
@@ -6973,7 +7002,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ChooseContainer, window, cx| this.choose_container(window, cx)))
             .on_action(cx.listener(|this, _: &FromObsidian, _, cx| this.open_from_obsidian(cx)))
             .on_action(cx.listener(|this, _: &ExportPdf, window, cx| {
-                if let Some(path) = this.shown.clone() {
+                // Asked again, the sheet goes.
+                if this.export.is_some() {
+                    this.close_export(window, cx);
+                } else if let Some(path) = this.shown.clone() {
                     this.open_export(path, window, cx);
                 }
             }))

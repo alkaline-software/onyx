@@ -71,14 +71,68 @@
     "de": "Rechtsbündig",
     "es": "Alinear a la derecha"
   },
-  "Amber": {
-    "zh-Hans": "琥珀",
-    "zh-Hant": "琥珀",
-    "ja": "アンバー",
-    "ko": "앰버",
-    "fr": "Ambre",
-    "de": "Bernstein",
-    "es": "Ámbar"
+  "Periwinkle": {
+    "zh-Hans": "长春花蓝",
+    "zh-Hant": "長春花藍",
+    "ja": "ペリウィンクル",
+    "ko": "페리윙클",
+    "fr": "Pervenche",
+    "de": "Immergrün",
+    "es": "Pervinca"
+  },
+  "Orchid": {
+    "zh-Hans": "兰花紫",
+    "zh-Hant": "蘭花紫",
+    "ja": "オーキッド",
+    "ko": "오키드",
+    "fr": "Orchidée",
+    "de": "Orchidee",
+    "es": "Orquídea"
+  },
+  "Rose": {
+    "zh-Hans": "玫瑰",
+    "zh-Hant": "玫瑰",
+    "ja": "ローズ",
+    "ko": "로즈",
+    "fr": "Rose",
+    "de": "Rosé",
+    "es": "Rosa"
+  },
+  "Peach": {
+    "zh-Hans": "蜜桃",
+    "zh-Hant": "蜜桃",
+    "ja": "ピーチ",
+    "ko": "피치",
+    "fr": "Pêche",
+    "de": "Pfirsich",
+    "es": "Melocotón"
+  },
+  "Moon": {
+    "zh-Hans": "月色",
+    "zh-Hant": "月色",
+    "ja": "ムーン",
+    "ko": "문",
+    "fr": "Lune",
+    "de": "Mond",
+    "es": "Luna"
+  },
+  "Leaf": {
+    "zh-Hans": "叶绿",
+    "zh-Hant": "葉綠",
+    "ja": "リーフ",
+    "ko": "리프",
+    "fr": "Feuille",
+    "de": "Blatt",
+    "es": "Hoja"
+  },
+  "Teal": {
+    "zh-Hans": "青绿",
+    "zh-Hant": "青綠",
+    "ja": "ティール",
+    "ko": "틸",
+    "fr": "Bleu canard",
+    "de": "Petrol",
+    "es": "Verde azulado"
   },
   "As in the note": {
     "zh-Hans": "与笔记相同",
@@ -772,15 +826,6 @@
     "fr": "Italique",
     "de": "Kursiv",
     "es": "Cursiva"
-  },
-  "Jade": {
-    "zh-Hans": "翡翠",
-    "zh-Hant": "翡翠",
-    "ja": "ジェイド",
-    "ko": "제이드",
-    "fr": "Jade",
-    "de": "Jade",
-    "es": "Jade"
   },
   "Landscape": {
     "zh-Hans": "横向",
@@ -1727,15 +1772,6 @@
     "de": "Im Finder zeigen",
     "es": "Mostrar en el Finder"
   },
-  "Rose": {
-    "zh-Hans": "玫瑰",
-    "zh-Hant": "玫瑰",
-    "ja": "ローズ",
-    "ko": "로즈",
-    "fr": "Rose",
-    "de": "Rosé",
-    "es": "Rosa"
-  },
   "Sans serif": {
     "zh-Hans": "无衬线",
     "zh-Hant": "無襯線",
@@ -1942,15 +1978,6 @@
     "fr": "Tabloïd",
     "de": "Tabloid",
     "es": "Tabloide"
-  },
-  "Teal": {
-    "zh-Hans": "青绿",
-    "zh-Hant": "青綠",
-    "ja": "ティール",
-    "ko": "틸",
-    "fr": "Bleu canard",
-    "de": "Petrol",
-    "es": "Verde azulado"
   },
   "Text": {
     "zh-Hans": "正文",
@@ -2698,33 +2725,6 @@
     "fr": "Vous",
     "de": "Du",
     "es": "Tú"
-  },
-  "Sapphire": {
-    "zh-Hans": "蓝宝石",
-    "zh-Hant": "藍寶石",
-    "ja": "サファイア",
-    "ko": "사파이어",
-    "fr": "Saphir",
-    "de": "Saphir",
-    "es": "Zafiro"
-  },
-  "Amethyst": {
-    "zh-Hans": "紫水晶",
-    "zh-Hant": "紫水晶",
-    "ja": "アメジスト",
-    "ko": "자수정",
-    "fr": "Améthyste",
-    "de": "Amethyst",
-    "es": "Amatista"
-  },
-  "Carnelian": {
-    "zh-Hans": "红玉髓",
-    "zh-Hant": "紅玉髓",
-    "ja": "カーネリアン",
-    "ko": "카넬리안",
-    "fr": "Cornaline",
-    "de": "Karneol",
-    "es": "Cornalina"
   },
   "Fit Column to Contents": {
     "zh-Hans": "列宽适应内容",

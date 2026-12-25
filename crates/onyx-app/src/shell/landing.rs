@@ -501,9 +501,16 @@ impl Shell {
                             .hover(move |s| s.bg(wash))
                             .children(crate::widgets::press_light(8.))
                             .managed_tooltip(|window, cx| tip(t("New Vault…"), window, cx))
+                            // The press takes the keyboard from the field, which
+                            // puts it away: the click is then its closing.
+                            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.vault_pressed = this.new_vault))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 swallow_click(window, cx);
-                                this.start_new_vault(window, cx);
+                                if std::mem::take(&mut this.vault_pressed) {
+                                    this.cancel_new_vault(window, cx);
+                                } else {
+                                    this.start_new_vault(window, cx);
+                                }
                             }))
                     })
                     .child(Icon::default().path("icons/plus.svg").with_size(px(if plus > 30. { 18. } else { 15. })).text_color(theme.muted_foreground)),

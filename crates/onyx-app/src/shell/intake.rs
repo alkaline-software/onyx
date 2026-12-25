@@ -835,7 +835,7 @@ impl Shell {
         let o = self.intake.over.as_ref()?;
         let root = self.vault_root()?;
         let place = if o.into == root { vault_name(root) } else { file_name(&o.into) };
-        let line = |icon: &'static str, words: String| h_flex().gap(px(8.)).child(Icon::default().path(icon).with_size(px(14.)).flex_shrink_0().text_color(theme.primary)).child(div().min_w_0().truncate().child(words));
+        let line = |icon: &'static str, words: String| h_flex().gap(px(8.)).child(Icon::default().path(icon).with_size(px(14.)).flex_shrink_0().text_color(theme.link)).child(div().min_w_0().truncate().child(words));
         let to = |words: String| words.replace("{place}", &place);
         Some(
             div()

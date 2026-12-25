@@ -382,7 +382,11 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, going: bool, second: Opti
                         swallow_click(window, cx);
                         let mut s = pressed.borrow_mut();
                         s.left = None;
-                        s.open = Some((key.clone(), Instant::now()));
+                        // Open already, as the pointer coming to the line had
+                        // it: a press does not have it come in again.
+                        if s.open.as_ref().is_none_or(|(o, _)| *o != key) {
+                            s.open = Some((key.clone(), Instant::now()));
+                        }
                         cx.notify();
                     }))
                 })
@@ -448,7 +452,7 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, going: bool, second: Opti
                     .cursor_pointer()
                     .when(tool.chosen, |d| d.bg(lit))
                     .when(!tool.chosen, |d| d.hover(|s| s.bg(hover)).children(crate::widgets::press_light(hand(6.))))
-                    .child(Icon::default().path(tool.icon).with_size(px(hand(15.))).text_color(if tool.chosen { theme.primary } else { theme.muted_foreground }))
+                    .child(Icon::default().path(tool.icon).with_size(px(hand(15.))).text_color(if tool.chosen { theme.link } else { theme.muted_foreground }))
                     .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
                     .when(!going, |d| {
                         d.on_click(cx.listener(move |this, _, window, cx| {
@@ -513,7 +517,7 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, going: bool, second: Opti
                 .map(|d| if let Some(mark) = mark { d.child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.)))) } else if picture { d.child(img(icon).w(px(hand(17.))).h(px(hand(12.))).flex_shrink_0()) } else { d.child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(ink.unwrap_or(theme.muted_foreground))) })
                 .child(div().flex_1().child(label))
                 .children(place.map(|p| div().pl(px(hand(8.))).text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(p)))
-                .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(hand(14.))).text_color(theme.primary)))
+                .when(chosen, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(hand(14.))).text_color(theme.link)))
                 .when(!going, |d| {
                     d.on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
@@ -557,7 +561,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
                 .font_weight(FontWeight::MEDIUM)
                 .text_color(theme.popover_foreground)
                 .children(crate::widgets::press_light(hand(6.)))
-                .child(Icon::default().path("icons/arrow-left.svg").with_size(px(hand(15.))).text_color(theme.primary))
+                .child(Icon::default().path("icons/arrow-left.svg").with_size(px(hand(15.))).text_color(theme.link))
                 .child(label.clone())
                 .on_click(cx.listener(move |_, _, window, cx| {
                     swallow_click(window, cx);

@@ -588,7 +588,7 @@ impl Shell {
         let on = theme.primary.opacity(if theme.mode.is_dark() { 0.24 } else { 0.14 });
         let color = match (takes, lit) {
             (false, _) => theme.muted_foreground.opacity(0.4),
-            (_, true) => theme.primary,
+            (_, true) => theme.link,
             _ if glass => ink.opacity(0.86),
             _ => theme.muted_foreground,
         };

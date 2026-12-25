@@ -140,9 +140,6 @@ impl Fade {
         self.since.is_some_and(|at| at.elapsed() >= self.over)
     }
 }
-/// A click on the item this soon after the note went for another window
-/// is the one that took the keyboard from it: the note stays shut.
-const JUST_SHUT: Duration = Duration::from_millis(300);
 
 /// The note in the menu bar, for the app and the main window to reach,
 /// and the files its tabs hold, which the main window reads without
@@ -269,7 +266,7 @@ pub(crate) struct MenuNote {
     going: Option<Instant>,
     fade: Fade,
     /// When it last went for another window, for the item's click that
-    /// took the keyboard (`JUST_SHUT`).
+    /// took the keyboard (`sys::by_this_press`).
     shut: Option<Instant>,
     /// Where the arrow's tip stands from the card's left.
     arrow_x: f32,
@@ -377,7 +374,7 @@ impl MenuNote {
     pub(crate) fn toggle(&mut self, from_item: bool, cx: &mut Context<Self>) {
         if self.is_open() {
             self.close(cx);
-        } else if from_item && self.shut.is_some_and(|at| at.elapsed() < JUST_SHUT) {
+        } else if from_item && self.shut.is_some_and(|at| crate::sys::by_this_press(at.elapsed())) {
             // The click that took the keyboard from it, which shut it.
         } else {
             self.open(cx);
@@ -1822,7 +1819,7 @@ impl MenuNote {
     /// and the pin at the right edge.
     fn render_head(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let accent = theme.primary;
+        let accent = theme.link;
         let hover = theme.muted;
         let pinned = self.pinned;
         let tree = self.tree_open;
@@ -2691,7 +2688,10 @@ impl Render for MenuNote {
         });
         let body = h_flex().flex_1().min_h_0().children(tree).child(note);
         let pick: Rc<dyn Fn(&mut Self, &'static str, SharedString, &mut Window, &mut Context<Self>)> = Rc::new(|this, what, id, window, cx| this.menu_pick(what, id, window, cx));
-        let close: Rc<dyn Fn(&mut Self, &mut Context<Self>)> = Rc::new(|this, cx| this.menus.close(cx));
+        let close: Rc<dyn Fn(&mut Self, &mut Context<Self>)> = Rc::new(|this, cx| {
+            this.menus.close(cx);
+            cx.notify();
+        });
         let menu = self.menus.render(pick, close, window, cx);
         let head = self.render_head(window, cx);
         let router = cx.entity().downgrade();

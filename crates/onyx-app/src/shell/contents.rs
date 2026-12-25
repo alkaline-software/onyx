@@ -702,11 +702,11 @@ impl Draw<'_, '_> {
             })
             .map(|d| {
                 if in_hand() {
-                    return d.child(Icon::default().path("icons/arrow-left.svg").with_size(px(s.icon)).flex_shrink_0().text_color(theme.primary));
+                    return d.child(Icon::default().path("icons/arrow-left.svg").with_size(px(s.icon)).flex_shrink_0().text_color(theme.link));
                 }
                 // In the margin before the icons' column, so the folder's
                 // icon and its name stand in the columns of what is in it.
-                d.child(div().absolute().left_0().w(px(s.lead - 3.)).h_full().flex().items_center().justify_center().child(Icon::default().path("icons/chevron-left.svg").with_size(px(s.icon - 2.)).flex_shrink_0().text_color(theme.primary)))
+                d.child(div().absolute().left_0().w(px(s.lead - 3.)).h_full().flex().items_center().justify_center().child(Icon::default().path("icons/chevron-left.svg").with_size(px(s.icon - 2.)).flex_shrink_0().text_color(theme.link)))
             })
             .child(self.icon(path, &name, cx))
             .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name).into_any_element()))

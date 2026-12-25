@@ -1651,7 +1651,7 @@ impl Embed {
         let theme = cx.theme();
         let hover = theme.muted;
         let ink = if on {
-            theme.primary
+            theme.link
         } else if able {
             theme.muted_foreground
         } else {
@@ -1695,7 +1695,7 @@ impl Embed {
             .cursor_pointer()
             .hover(move |s| s.bg(hover))
             .text_size(px(if TOUCH { 13.5 } else { 12. }))
-            .text_color(if accent { theme.primary } else { theme.muted_foreground })
+            .text_color(if accent { theme.link } else { theme.muted_foreground })
             .children(crate::widgets::press_light(6.))
             .managed_tooltip(move |window, cx| tip(label, window, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

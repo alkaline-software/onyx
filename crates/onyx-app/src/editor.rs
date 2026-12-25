@@ -3143,7 +3143,7 @@ fn paint_controls(c: &Controls, ox: f32, oy: f32, page: Hsla, theme: &gpui_compo
         window.paint_quad(quad(bounds, px(4.), ground, px(0.), theme.transparent, BorderStyle::default()));
         let side = px(12.);
         let at = point(bounds.origin.x + (bounds.size.width - side) / 2., bounds.origin.y + (bounds.size.height - side) / 2.);
-        let ink = if on { theme.primary } else { theme.muted_foreground };
+        let ink = if on { theme.link } else { theme.muted_foreground };
         let _ = window.paint_svg(Bounds::new(at, size(side, side)), "icons/plus.svg".into(), None, TransformationMatrix::unit(), ink.opacity(k), cx);
     };
     let (left, top, right, bottom) = (ox + b.left, oy + b.top, ox + b.right, oy + b.bottom);

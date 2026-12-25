@@ -16,7 +16,7 @@ dir.create(out, showWarnings = FALSE)
 # The stone's middle is the picture's.
 width <- 232
 height <- 184
-ink <- list(deep = "#171431", glow = "#4A4588", teal = "#6FB9C4", pages = "#DAD8CF", paper = "#F8F7F2", line = "#474747", mark = "#E8A93A")
+ink <- list(deep = "#171431", glow = "#4A4588", moon = "#EEDEA1", pages = "#DAD8CF", paper = "#F8F7F2", line = "#474747", mark = "#E8A93A")
 
 # A layer of the drawing in one color, its ids its own.
 layer <- function(name, color, at = c(0, 0), size = c(220, 124)) {
@@ -53,7 +53,7 @@ drawing <- function(dark) {
   )
   c(
     sprintf('<svg xmlns="http://www.w3.org/2000/svg" width="%g" height="%g" viewBox="0 0 %g %g">', width, height, width, height),
-    layer("stone-glow", ink$teal), layer("stone-base", ink$deep), layer("stone-lift", ink$glow), layer("stone-rim", ink$teal), layer("stone-edge", "#ffffff"),
+    layer("stone-glow", ink$moon), layer("stone-base", ink$deep), layer("stone-lift", ink$glow), layer("stone-rim", ink$moon), layer("stone-edge", "#ffffff"),
     '<g transform="translate(60 -6) rotate(-8 50 55)">', book, "</g>",
     layer("pen-edge", ground, c(152, 0), c(64, 64)), layer("pen", pen, c(152, 0), c(64, 64)), layer("pen-slit", ink$paper, c(152, 0), c(64, 64)),
     wordmark(if (dark) "#F3F1EA" else "#1F1E1D", 38, 172),

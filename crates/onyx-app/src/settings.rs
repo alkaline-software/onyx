@@ -716,7 +716,7 @@ impl Shell {
         let accents = h_flex()
             .w(control_w())
             .justify_between()
-            .children(crate::look::ACCENTS.iter().map(|a| {
+            .children(crate::look::offered().map(|a| {
                 let key = a.key;
                 let active = key == chosen;
                 let name: SharedString = t(a.name).into();
@@ -1277,7 +1277,7 @@ impl Shell {
                             .when(ix == at, |d| d.bg(if dark { theme.foreground.opacity(0.11) } else { theme.list_hover }))
                             .when(ix != at, |d| d.hover(move |s| s.bg(over)))
                             .child(div().flex_1().min_w_0().truncate().child(families.shown(&family)))
-                            .when(on, |d| d.child(Icon::new(gpui_component::IconName::Check).with_size(px(hand(12.))).text_color(theme.primary)))
+                            .when(on, |d| d.child(Icon::new(gpui_component::IconName::Check).with_size(px(hand(12.))).text_color(theme.link)))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 swallow_click(window, cx);
                                 this.font_list_choose(Some(ix), window, cx);
@@ -1319,9 +1319,11 @@ impl Shell {
             .border_color(theme.border)
             .shadow(crate::widgets::float_shadow(&theme))
             .children(field)
-            .child(body)
-            .on_mouse_down_out(cx.listener(|this, _, window, cx| this.font_list_close(window, cx)));
-        Some(crate::widgets::fade_in("font-list-in", card).into_any_element())
+            .child(body);
+        // A press off the card puts it away and goes no further, its own
+        // tile's too: a second press on the tile closes the list.
+        let sheet = crate::widgets::press_off(div().id("font-list-sheet").absolute().inset_0(), cx.listener(|this, _, window, cx| this.font_list_close(window, cx)));
+        Some(div().absolute().inset_0().child(sheet).child(crate::widgets::fade_in("font-list-in", card)).into_any_element())
     }
 
     /// General, Text's sizes: a preset for both places at once, and each
@@ -1651,7 +1653,7 @@ impl Shell {
             .child(weave(&t("{studio} presents"), vec![("studio", studio)], h_flex().text_size(px(hand(14.))).line_height(px(hand(22.))).text_color(theme.muted_foreground).gap(px(0.))))
             .child(img("icon/icon-512.png").mt(px(18.)).size(px(hand(88.))))
             // The row's height is its own, whatever face or marks the name holds.
-            .child(div().mt(px(6.)).child(wordmark("Onyx", 42., theme.primary, cx).line_height(px(hand(48.)))))
+            .child(div().mt(px(6.)).child(wordmark("Onyx", 42., theme.link, cx).line_height(px(hand(48.)))))
             .child(div().mt(px(4.)).text_size(px(hand(12.5))).text_color(theme.muted_foreground).child(tf("Version {version}", &[("version", &update::current_version())])));
         let pills = h_flex()
             .w_full()

@@ -28,7 +28,7 @@
 const FPS = 30, LENGTH = 18;   // seconds, looped
 const W = 1920, H = 1008;
 const PAPER = '#F3F1EA', SHEET = '#F8F6F0', INK = '#1F1E1D', MUTED = '#77746B', LINE = '#8E8A80';
-const TEAL = '#277580', GRAPHITE = '#3D3A36';
+const STONE = '#393567', GRAPHITE = '#3D3A36';
 const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, serif';
 const MONO = '"JetBrains Mono", Menlo, monospace';
 const NAME = 'Optima, "Avenir Next", "Source Serif 4", serif';
@@ -211,7 +211,7 @@ function deck(x, y, s, letter) {
 function header() {
   if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, 78, 60, 84, 84);
   words('Onyx', 182, 122, `400 54px ${SERIF}`, INK);
-  words('for macOS', W - 86, 114, `400 30px ${MONO}`, TEAL, 'right');
+  words('for macOS', W - 86, 114, `400 30px ${MONO}`, STONE, 'right');
   words('Notes that read as you write', 82, 244, `600 84px ${SERIF}`, INK);
 }
 
@@ -250,16 +250,16 @@ function sidebar(t) {
   hair(bx + 6, by + 1, bx + 6, by + 15, hex(LINE, 0.9), 1.4);
   ring(x0 + 128, WIN.y + 26, 6, hex(LINE, 0.9)); hair(x0 + 132.5, WIN.y + 30.5, x0 + 137, WIN.y + 35, hex(LINE, 0.9));
   if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, x0 + SIDE - 116, WIN.y + 13, 28, 28);
-  words('Onyx', x0 + SIDE - 82, WIN.y + 37, `400 27px ${NAME}`, TEAL);
+  words('Onyx', x0 + SIDE - 82, WIN.y + 37, `400 27px ${NAME}`, STONE);
 
-  rr(SC.x, SC.y, SC.w, SC.h, 12); ctx.fillStyle = hex(TEAL, 0.04); ctx.fill(); ctx.strokeStyle = hex(TEAL, 0.55); ctx.lineWidth = 1.6; ctx.stroke();
+  rr(SC.x, SC.y, SC.w, SC.h, 12); ctx.fillStyle = hex(STONE, 0.04); ctx.fill(); ctx.strokeStyle = hex(STONE, 0.55); ctx.lineWidth = 1.6; ctx.stroke();
   const half = (SC.w - 16) / 2;
   rr(SC.x + 8, SC.y + 8, half, 36, 9); ctx.fillStyle = hex(LINE, 0.16); ctx.fill();
   pageIcon(SC.x + 8 + half / 2 - 36, SC.y + 18, 12, 15, INK);
   words('Notes', SC.x + 8 + half / 2 - 16, SC.y + 32, `600 18px ${SERIF}`, INK);
   pictureIcon(SC.x + 8 + half * 1.5 - 40, SC.y + 19, 16, 13, MUTED);
   words('Assets', SC.x + 8 + half * 1.5 - 18, SC.y + 32, `400 18px ${SERIF}`, MUTED);
-  hair(SC.x + 1, SC.y + 52, SC.x + SC.w - 1, SC.y + 52, hex(TEAL, 0.25), 1.2);
+  hair(SC.x + 1, SC.y + 52, SC.x + SC.w - 1, SC.y + 52, hex(STONE, 0.25), 1.2);
 
   deck(SC.x + 14, SC.y + 70, 22, 'N');
   words('Notes', SC.x + 48, SC.y + 89, `600 21px ${SERIF}`, INK);
@@ -284,8 +284,8 @@ function sidebar(t) {
   words('Notes', VB.x + 54, VB.y + 34, `600 21px ${SERIF}`, INK);
 
   hair(x0 + 1, WIN.y + 536, x0 + SIDE, WIN.y + 536, hex(LINE, 0.3), 1.2);
-  dot(x0 + 34, WIN.y + 578, 15, hex(TEAL, 0.25));
-  words('P', x0 + 34, WIN.y + 584, `600 16px ${SERIF}`, TEAL, 'center');
+  dot(x0 + 34, WIN.y + 578, 15, hex(STONE, 0.25));
+  words('P', x0 + 34, WIN.y + 584, `600 16px ${SERIF}`, STONE, 'center');
   words('Pingfan', x0 + 58, WIN.y + 585, `400 21px ${NAME}`, INK);
   ring(x0 + SIDE - 34, WIN.y + 578, 8, hex(LINE, 0.8)); ring(x0 + SIDE - 34, WIN.y + 578, 3, hex(LINE, 0.8), 1.3);
 }
@@ -317,8 +317,8 @@ function pill(x, y, h, names, grow, font, plateAt) {
 function strip(t) {
   const s = source(t), p = picked(t);
   rr(SOURCE_BTN.x, SOURCE_BTN.y, SOURCE_BTN.w, SOURCE_BTN.h, 7);
-  ctx.fillStyle = hex(TEAL, 0.14 * s); ctx.fill();
-  const c = SOURCE_BTN, ink = s > 0.5 ? TEAL : MUTED;
+  ctx.fillStyle = hex(STONE, 0.14 * s); ctx.fill();
+  const c = SOURCE_BTN, ink = s > 0.5 ? STONE : MUTED;
   pageIcon(c.x + 6, c.y + 5, 16, 19, ink);
   hair(c.x + 12, c.y + 13, c.x + 10, c.y + 16, ink, 1.3); hair(c.x + 10, c.y + 16, c.x + 12, c.y + 19, ink, 1.3);
   hair(c.x + 16, c.y + 13, c.x + 18, c.y + 16, ink, 1.3); hair(c.x + 18, c.y + 16, c.x + 16, c.y + 19, ink, 1.3);
@@ -351,7 +351,7 @@ function named(name, x, y, right, size) {
   hair(x, y + size * 0.5, right, y + size * 0.5, hex(LINE, 0.35), 1.2);
 }
 
-function caret(x, y, h, t) { if (Math.floor(t * 2.2) % 2 === 0 || t % 1 < 0.6) hair(x, y - h, x, y + 4, TEAL, 2.4); }
+function caret(x, y, h, t) { if (Math.floor(t * 2.2) % 2 === 0 || t % 1 < 0.6) hair(x, y - h, x, y + 4, STONE, 2.4); }
 
 // A line with a bold word, drawn as Onyx draws it: the marks muted while the
 // caret is on it, hidden once it leaves.
@@ -388,7 +388,7 @@ function plansNote(t, r) {
   }
   if (cl === 2) caret(x + 2, lineY(2), 22, t);
   const k = ticked(t), by = lineY(3);
-  rr(x, by - 20, 22, 22, 5); ctx.fillStyle = hex(TEAL, k); ctx.fill(); ctx.strokeStyle = k > 0.5 ? TEAL : hex(LINE, 0.9); ctx.lineWidth = 1.8; ctx.stroke();
+  rr(x, by - 20, 22, 22, 5); ctx.fillStyle = hex(STONE, k); ctx.fill(); ctx.strokeStyle = k > 0.5 ? STONE : hex(LINE, 0.9); ctx.lineWidth = 1.8; ctx.stroke();
   if (k > 0) { ctx.save(); ctx.globalAlpha *= k; hair(x + 5, by - 9, x + 9, by - 4, '#fff', 2.4); hair(x + 9, by - 4, x + 17, by - 14, '#fff', 2.4); ctx.restore(); }
   const tw = words('Write the docs', x + 36, by, body, k > 0.5 ? MUTED : INK);
   if (k > 0) hair(x + 36, by - 8, x + 36 + tw * k, by - 8, hex(MUTED, 0.9), 1.6);
@@ -465,9 +465,9 @@ function menuNote(t) {
   ctx.save(); rr(POP.x, POP.y, POP.w, POP.h, POP.r); ctx.clip();
   const x0 = POP.x, y0 = POP.y, mp = menuPicked(t);
   // The head.
-  rr(x0 + 12, y0 + 10, 30, 30, 8); ctx.fillStyle = hex(TEAL, 0.14); ctx.fill();
-  rr(x0 + 19, y0 + 18, 16, 14, 3); ctx.strokeStyle = TEAL; ctx.lineWidth = 1.5; ctx.stroke();
-  hair(x0 + 24.5, y0 + 19, x0 + 24.5, y0 + 31, TEAL, 1.3);
+  rr(x0 + 12, y0 + 10, 30, 30, 8); ctx.fillStyle = hex(STONE, 0.14); ctx.fill();
+  rr(x0 + 19, y0 + 18, 16, 14, 3); ctx.strokeStyle = STONE; ctx.lineWidth = 1.5; ctx.stroke();
+  hair(x0 + 24.5, y0 + 19, x0 + 24.5, y0 + 31, STONE, 1.3);
   pill(x0 + 50, y0 + 9, 32, ['Plans', 'Ideas'], mp, `400 17px ${SERIF}`, mp);
   rr(x0 + POP.w - 82, y0 + 18, 18, 14, 3); ctx.strokeStyle = MUTED; ctx.lineWidth = 1.5; ctx.stroke();
   hair(x0 + POP.w - 82, y0 + 22, x0 + POP.w - 64, y0 + 22, MUTED, 1.3);
@@ -503,7 +503,7 @@ function menuNote(t) {
     words('This week', nx, y0 + 164, `600 25px ${SERIF}`, INK);
     boldLine('Ship the **picture**', nx, y0 + 208, 20, false);
     const by = y0 + 252;
-    rr(nx, by - 15, 17, 17, 4); ctx.fillStyle = TEAL; ctx.fill();
+    rr(nx, by - 15, 17, 17, 4); ctx.fillStyle = STONE; ctx.fill();
     hair(nx + 4, by - 7, nx + 7, by - 3.5, '#fff', 2); hair(nx + 7, by - 3.5, nx + 13, by - 11, '#fff', 2);
     const tw = words('Write the docs', nx + 27, by, `400 20px ${SERIF}`, MUTED);
     hair(nx + 27, by - 6, nx + 27 + tw, by - 6, hex(MUTED, 0.9), 1.4);
@@ -548,7 +548,7 @@ function list(t) {
     const alpha = lit ? 1 : begun ? 0.36 + 0.42 * reset : 0.36;
     const y = 404 + i * 108;
     ctx.save(); ctx.globalAlpha = alpha;
-    words(row.word, X, y, `400 30px ${MONO}`, lit ? TEAL : INK);
+    words(row.word, X, y, `400 30px ${MONO}`, lit ? STONE : INK);
     words(row.says, X, y + 46, `italic 400 30px ${SERIF}`, lit ? INK : MUTED);
     ctx.restore();
   });
