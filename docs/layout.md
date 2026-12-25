@@ -77,6 +77,7 @@ crates/onyx-app/           the window
   src/assets.rs              the icons and pictures built in
   src/file_icons.rs          Catppuccin's file icons for the tree
   src/i18n.rs                the window's words in eight languages
+  src/licenses.rs            the notices of what the app is made with (assets/licenses.txt), opened from About
   src/sys.rs                 per-system calls; sys/: the menu bar item, the hot key, the shortcut's recorder (Mado's), iCloud Drive as the Finder shows it, the edit menu and loupe on an iPhone and an iPad, and the folder chosen there for a container (container_touch.rs)
   src/csd.rs                 the window's own buttons where the system draws none
   src/ui_state.rs            what the window remembers: bounds, sidebar, vault, tabs, note, source, widths, recent vaults, the menu bar note
@@ -84,6 +85,6 @@ crates/onyx-app/           the window
   macos/ windows/ linux/     what each system's package needs
   ios/                       an iPhone's and an iPad's bundle: Info.plist, the entitlements, the privacy manifest, the asset catalog (the icon, the launch color); store/: the App Store page's words in each language and the sample vault its pictures are taken on
 vendor/                    the toolkit, gpui's backend for an iPhone and an iPad (gpui_ios), its renderer (gpui_apple) and the blocks crate, each with an UPSTREAM.md
-scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the icon, the opening screen of an iPhone and an iPad (launch-mark.R), the garden over the vault's page and the stones in an empty sidebar (garden.R), From Obsidian's folders and arrow (convert-art.R), the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), a device's idle cost from Instruments (activity.R), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
-docs/                      how each part works and its traps; ios.md, everything of an iPhone's and an iPad's; release.md; probing.md
+scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the notices of all that is linked in (licenses.R, the usual texts in licenses/), the icon, the opening screen of an iPhone and an iPad (launch-mark.R), the garden over the vault's page and the stones in an empty sidebar (garden.R), From Obsidian's folders and arrow (convert-art.R), the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), a device's idle cost from Instruments (activity.R), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
+docs/                      how each part works and its traps; ios.md, everything of an iPhone's and an iPad's; attribution.md, the code and ideas taken from others; release.md; probing.md
 ```

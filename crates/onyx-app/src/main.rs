@@ -24,6 +24,7 @@ mod i18n;
 mod insert;
 mod langs;
 mod layout;
+mod licenses;
 mod lines;
 mod look;
 mod markdown;

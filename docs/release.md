@@ -45,6 +45,8 @@ Left to Cargo, a member's new version unlocks the members' own dependencies, and
 
 `## vX.Y.Z` at the top of `CHANGELOG.md`, for the person installing the app: a numbered list, a topic in bold and one sentence, small fixes under **Fixes**, ten items at most. `scripts/release-notes.sh X.Y.Z` prints what the release page will show.
 
+When a dependency, a face or a set of icons came or went since the last release, `Rscript scripts/licenses.R` writes the notices again (`crates/onyx-app/assets/licenses.txt`); step 3 stops where they are behind.
+
 ### 3. Check it before the tag
 
 Commit the bump and the changelog, then:

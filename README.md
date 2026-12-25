@@ -25,4 +25,8 @@ Download a release from the [releases page](https://github.com/alkaline-software
 cargo build -p onyx-app && scripts/dev-app.sh
 ```
 
-MIT licensed.
+MIT licensed. What it is made with is in [the notices](crates/onyx-app/assets/licenses.txt), which the app shows too (Settings, About, Licenses).
+
+## Good to know
+
+We do our best to keep your files safe and correct. Keep a copy of anything important; you use Onyx at your own risk.

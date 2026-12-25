@@ -1700,6 +1700,24 @@
     "de": "Wiederholen",
     "es": "Rehacer"
   },
+  "Licenses": {
+    "zh-Hans": "许可声明",
+    "zh-Hant": "授權聲明",
+    "ja": "ライセンス",
+    "ko": "라이선스",
+    "fr": "Licences",
+    "de": "Lizenzen",
+    "es": "Licencias"
+  },
+  "We do our best to keep your files safe and correct. Keep a copy of anything important; you use Onyx at your own risk.": {
+    "zh-Hans": "我们会尽力让 Onyx 运行正确、保证文件无损。重要的文件请留一份备份，使用风险由用户自行承担。",
+    "zh-Hant": "我們會盡力讓 Onyx 運作正確、確保檔案無損。重要的檔案請留一份備份，使用風險由使用者自行承擔。",
+    "ja": "ファイルを安全かつ正確に扱えるよう最善を尽くしています。大切なファイルは控えを残し、ご自身の責任でご利用ください。",
+    "ko": "파일을 안전하고 정확하게 다루도록 최선을 다하고 있습니다. 중요한 파일은 사본을 남겨 두시고, 사용에 따른 책임은 사용자에게 있습니다.",
+    "fr": "Nous faisons de notre mieux pour que vos fichiers restent intacts et exacts. Gardez une copie de ce qui compte ; vous utilisez Onyx à vos propres risques.",
+    "de": "Wir tun unser Bestes, damit deine Dateien sicher und korrekt bleiben. Bewahre von Wichtigem eine Kopie auf; die Nutzung von Onyx erfolgt auf eigene Gefahr.",
+    "es": "Hacemos todo lo posible para que tus archivos estén seguros y correctos. Guarda una copia de lo importante; el uso de Onyx corre por tu cuenta y riesgo."
+  },
   "Release Notes": {
     "zh-Hans": "更新说明",
     "zh-Hant": "更新說明",

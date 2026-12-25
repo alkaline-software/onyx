@@ -48,6 +48,9 @@ if [[ "$(uname)" == Darwin ]]; then
   fi
 fi
 
+# Everything linked in is named with its license in what the app shows.
+Rscript scripts/licenses.R --check || fail "the notices are not up to date (Rscript scripts/licenses.R)"
+
 # --locked is how CI builds: a lock that was not refreshed fails here.
 cargo check --locked -p onyx-app -p onyx-core 2>&1 | tail -1
 [[ -z "$(git status --porcelain)" ]] || fail "uncommitted changes; the tag would not hold them"

@@ -98,6 +98,8 @@ impl Shell {
 
     pub(crate) fn open_export(&mut self, _: PathBuf, _: &mut Window, _: &mut Context<Self>) {}
 
+    pub(crate) fn close_export(&mut self, _: &mut Window, _: &mut Context<Self>) {}
+
     pub(crate) fn print_note(&mut self, _: PathBuf, _: &mut Window, _: &mut Context<Self>) {}
 
     pub(crate) fn pick_export(&mut self, _: &'static str, _: &str, _: &mut Window, _: &mut Context<Self>) {}

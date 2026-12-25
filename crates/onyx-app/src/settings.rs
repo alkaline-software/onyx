@@ -1655,13 +1655,16 @@ impl Shell {
             // The row's height is its own, whatever face or marks the name holds.
             .child(div().mt(px(6.)).child(wordmark("Onyx", 42., theme.link, cx).line_height(px(hand(48.)))))
             .child(div().mt(px(4.)).text_size(px(hand(12.5))).text_color(theme.muted_foreground).child(tf("Version {version}", &[("version", &update::current_version())])));
+        // Under one another where a phone is too narrow for the three.
         let pills = h_flex()
             .w_full()
+            .flex_wrap()
             .justify_center()
             .pt(px(4.))
             .gap(px(8.))
             .child(small_pill("about-source", "icons/github.svg", "GitHub", Press::Quiet, false, &theme).h(px(hand(28.))).on_click(|_, _, _| crate::sys::open(&update::repo_page())))
-            .child(small_pill("about-notes", "icons/file-text.svg", t("Release Notes"), Press::Quiet, false, &theme).h(px(hand(28.))).on_click(|_, _, _| crate::sys::open(&update::release_page(update::current_version()))));
+            .child(small_pill("about-notes", "icons/file-text.svg", t("Release Notes"), Press::Quiet, false, &theme).h(px(hand(28.))).on_click(|_, _, _| crate::sys::open(&update::release_page(update::current_version()))))
+            .child(small_pill("about-licenses", "icons/book-open.svg", t("Licenses"), Press::Quiet, false, &theme).h(px(hand(28.))).on_click(|_, _, _| crate::licenses::show()));
         let button = self.update_button(cx);
         let note = self.update_note(&theme, cx);
         let check = self.motion.switch(
@@ -1678,6 +1681,20 @@ impl Shell {
         if !update::from_store() {
             rows.push(div().w_full().pt(px(12.)).child(group(None, None, vec![line_noted(t("Updates").into(), note, button, &theme), line(t("Check automatically").into(), None, check, &theme)], &theme)).into_any_element());
         }
+        // The words of care, the README's too.
+        let said = |words: &'static str| div().max_w(px(540.)).text_center().child(words);
+        rows.push(
+            v_flex()
+                .w_full()
+                .items_center()
+                .pt(px(2.))
+                .gap(px(5.))
+                .text_size(px(hand(11.5)))
+                .line_height(px(hand(16.)))
+                .text_color(theme.muted_foreground)
+                .child(said(t("We do our best to keep your files safe and correct. Keep a copy of anything important; you use Onyx at your own risk.")))
+                .into_any_element(),
+        );
         rows
     }
 
