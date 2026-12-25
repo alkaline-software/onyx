@@ -478,8 +478,7 @@ pub struct NotificationList {
     stacks: Vec<(Anchor, AnchorStack)>,
     focus_handle: FocusHandle,
     _subscriptions: HashMap<NotificationId, Subscription>,
-    /// Whether the clock that moves the notifications runs. (Studio
-    /// addition.)
+    /// The clock that moves the notifications along is running. (Studio addition.)
     ticking: bool,
 }
 
@@ -494,29 +493,22 @@ impl NotificationList {
         }
     }
 
-    /// The clock that moves the notifications in, on and out, every 50 ms
-    /// while there is one, and not at all while there is none. (Studio
-    /// change: upstream started it with the list and never stopped it, so
-    /// every window woke 20 times a second with nothing to show.)
+    /// (Studio addition.) The clock that moves the notifications along runs only while there is one, from a push until the last is gone. Upstream started it with the list and ticked every 50 ms for the window's life, waking the main thread twenty times a second in a window that showed no notification.
     fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.ticking {
             return;
         }
         self.ticking = true;
         let view = cx.entity().downgrade();
-        cx.spawn_in(window, async move |_, cx| {
-            loop {
-                cx.background_executor()
-                    .timer(Duration::from_millis(50))
-                    .await;
-                let more = view.update_in(cx, |view, window, cx| {
-                    view.advance(window, cx);
-                    view.ticking = !view.notifications.is_empty();
-                    view.ticking
-                });
-                if !more.unwrap_or(false) {
-                    break;
-                }
+        cx.spawn_in(window, async move |_, cx| loop {
+            cx.background_executor().timer(Duration::from_millis(50)).await;
+            let more = view.update_in(cx, |view, window, cx| {
+                view.advance(window, cx);
+                view.ticking = !view.notifications.is_empty();
+                view.ticking
+            });
+            if !matches!(more, Ok(true)) {
+                break;
             }
         })
         .detach();

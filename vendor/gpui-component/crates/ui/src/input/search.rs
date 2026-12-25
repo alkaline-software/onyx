@@ -1,13 +1,12 @@
 use ropey::Rope;
-use rust_i18n::t;
-use std::ops::Range;
 use std::time::Instant;
 
+use rust_i18n::t;
 use gpui::{
     Animation, AnimationExt as _, App, AppContext as _, Context, ElementId, Empty, Entity,
     FocusHandle, Focusable, InteractiveElement as _, IntoElement, KeyBinding, ParentElement as _,
     Pixels, Render, SharedString, StatefulInteractiveElement as _, Styled, Subscription,
-    WeakEntity, Window, actions, div, prelude::FluentBuilder as _, px,
+    WeakEntity, Window, actions, div, percentage, prelude::FluentBuilder as _, px,
 };
 
 use crate::{
@@ -88,72 +87,138 @@ fn prev_scroll_direction(
     }
 }
 
-/// One row of the panel, and a button in it, the window's find bar's
-/// (Onyx's `Shell::render_find_bar`): a finger's on an iPad.
-const ROW_H: f32 = if cfg!(target_os = "ios") { 42. } else { 34. };
-const TOOL: f32 = if cfg!(target_os = "ios") { 34. } else { 22. };
-/// The glass before the field, and the gap between what is in a row.
-const GLASS: f32 = 14.;
-const GAP: f32 = if cfg!(target_os = "ios") { 4. } else { 8. };
-/// The card's room over it, under it and at its sides.
-const TOP: f32 = 4.;
-const FOOT: f32 = 8.;
-const SIDE: f32 = 24.;
-/// And at its sides in an editor narrower than this.
-const CLOSE: f32 = 340.;
-const SIDE_CLOSE: f32 = 10.;
-/// Narrower than this, the toggles and the count go to a row of their
-/// own under the field, which keeps the room for the words.
-const ONE_ROW_W: f32 = 430.;
-const META_H: f32 = TOOL + 6.;
+/// One row of the panel, and a button in it.
+const ROW_H: f32 = 28.;
+const TOOL: f32 = 22.;
+/// Narrower than this, the toggles, the count and the steps go to a
+/// row of their own under the field, which keeps the room for the words.
+const ONE_ROW_W: f32 = 380.;
 
-/// What the panel says in the application's own words: the field's, that
-/// nothing is found, and which match of how many it stands on.
-pub enum FindWords {
-    Field,
-    None,
-    Place(usize, usize),
+/// Studio: what a find panel finds in. The toolkit's own editor is one
+/// (`EditorTarget`); a view of the application's that keeps its text
+/// another way is another (the rendered editor of a markdown file),
+/// so the two have one find, drawn and keyed the same.
+pub trait FindTarget: Clone + 'static {
+    /// Finds `query` as `options` read it, from where the find began.
+    fn find(&self, query: &str, options: SearchOptions, cx: &mut App);
+    /// The matches as they stand now.
+    fn found(&self, cx: &App) -> FindState;
+    /// Whether a match can be written over.
+    fn replaceable(&self, cx: &App) -> bool;
+    /// The next match, or the one before, round the ends.
+    fn step(&self, forward: bool, cx: &mut App);
+    /// The match the find is on written over, and the find on the next.
+    fn replace_current(&self, with: &str, window: &mut Window, cx: &mut App);
+    /// Every match written over, one step of undo.
+    fn replace_all(&self, with: &str, window: &mut Window, cx: &mut App);
+    /// The panel closed: the match it was on is selected.
+    fn close(&self, cx: &mut App);
+    /// The replace row opened or closed.
+    fn set_replace_mode(&self, _on: bool, _cx: &mut App) {}
+    /// Where the keyboard goes when the panel closes.
+    fn focus_handle(&self, cx: &App) -> Option<FocusHandle>;
+    /// Drawn again: the panel has gone.
+    fn refresh(&self, cx: &mut App);
 }
 
-type Say = fn(FindWords) -> SharedString;
-
-static SAY: std::sync::OnceLock<Say> = std::sync::OnceLock::new();
-
-/// Says how the panel's words are said, as the application's own find
-/// bar says them.
-pub fn set_find_words(say: Say) {
-    let _ = SAY.set(say);
+/// Studio: how many matches there are, the one the find is on, and whether
+/// the query is a regular expression that does not parse.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FindState {
+    pub count: usize,
+    pub current: usize,
+    pub invalid: bool,
 }
 
-fn say(words: FindWords) -> SharedString {
-    if let Some(say) = SAY.get() {
-        return say(words);
+/// The toolkit's own editor as a find's target.
+pub(super) struct EditorTarget<M: crate::input::overlay::OverlayMode>(WeakEntity<InputBaseState<M>>);
+
+impl<M: crate::input::overlay::OverlayMode> Clone for EditorTarget<M> {
+    fn clone(&self) -> Self {
+        Self(self.0.clone())
     }
-    match words {
-        FindWords::Field => t!("Input.Find").to_string().into(),
-        FindWords::None => "no matches".into(),
-        FindWords::Place(at, of) => format!("{at} of {of}").into(),
+}
+
+impl<M: crate::input::overlay::OverlayMode> EditorTarget<M> {
+    pub(super) fn new(editor: &Entity<InputBaseState<M>>) -> Self {
+        Self(editor.downgrade())
     }
 }
 
-/// Studio: drawn as the window's find bar is drawn, a card with a glass,
-/// the field, the match's place, the steps and the close, and before them
-/// the case, whole word and regular expression toggles and the one that
-/// opens the replace row, which is the same row again under a hairline.
-/// It comes and goes in motion, and so does the replace row. Upstream had
-/// a bar of the toolkit's buttons.
-pub(super) struct SearchPanel<M: crate::input::overlay::OverlayMode> {
-    editor: WeakEntity<InputBaseState<M>>,
+impl<M: crate::input::overlay::OverlayMode> FindTarget for EditorTarget<M> {
+    fn find(&self, query: &str, options: SearchOptions, cx: &mut App) {
+        let query = query.to_string();
+        let _ = self.0.update(cx, |state, cx| state.set_search_options(query, options, cx));
+    }
+
+    fn found(&self, cx: &App) -> FindState {
+        self.0
+            .read_with(cx, |state, _| {
+                let matcher = &state.search_session().matcher;
+                FindState { count: matcher.len(), current: matcher.current_match_index(), invalid: matcher.is_invalid() }
+            })
+            .unwrap_or_default()
+    }
+
+    fn replaceable(&self, cx: &App) -> bool {
+        self.0.read_with(cx, |state, _| state.is_replaceable()).unwrap_or(false)
+    }
+
+    fn step(&self, forward: bool, cx: &mut App) {
+        let _ = self.0.update(cx, |state, cx| {
+            _ = if forward { state.next_search_match(cx) } else { state.previous_search_match(cx) };
+        });
+    }
+
+    fn replace_current(&self, with: &str, window: &mut Window, cx: &mut App) {
+        let _ = self.0.update(cx, |state, cx| {
+            _ = state.replace_current_search_match(with, window, cx);
+        });
+    }
+
+    fn replace_all(&self, with: &str, window: &mut Window, cx: &mut App) {
+        let _ = self.0.update(cx, |state, cx| {
+            _ = state.replace_all_search_matches(with, window, cx);
+        });
+    }
+
+    fn close(&self, cx: &mut App) {
+        let _ = self.0.update(cx, |state, cx| state.close_search(cx));
+    }
+
+    fn set_replace_mode(&self, on: bool, cx: &mut App) {
+        let _ = self.0.update(cx, |state, cx| state.set_search_replace_mode(on, cx));
+    }
+
+    fn focus_handle(&self, cx: &App) -> Option<FocusHandle> {
+        self.0.upgrade().map(|state| state.read(cx).focus_handle(cx))
+    }
+
+    fn refresh(&self, cx: &mut App) {
+        let _ = self.0.update(cx, |_, cx| cx.notify());
+    }
+}
+
+/// Studio: drawn as the window's find bar is drawn, a card with the
+/// field, the match's place and the steps, after VS Code's: a chevron
+/// that opens the replace row, and the case, whole word and regular
+/// expression toggles in the field. It comes and goes in motion, and so
+/// does the replace row. Upstream had a bar of the toolkit's buttons.
+/// It finds in any `FindTarget`.
+pub struct SearchPanel<T: FindTarget> {
+    target: T,
     search_input: Entity<InputState>,
     replace_input: Entity<InputState>,
+    /// Whether it is open, its replace row, its options, and its opens
+    /// and close: the toolkit's editor's own record of its find
+    /// (`sync_session`), or the panel's own for a target that keeps none
+    /// (`open`). Its matcher is not read: the target says what it found.
     session: gpui_base::input::SearchSession,
+    input_width: Pixels,
     /// The card's own size as last drawn: its width for the layout of
     /// its rows, its height for the motion that opens and closes it.
     width: Pixels,
     height: Pixels,
-    /// The editor's width as last drawn, the card's and the room at its
-    /// sides.
-    room: Pixels,
     /// The replace row's last turn: on or off, when, and a serial for
     /// its motion.
     replace_turn: Option<(bool, Instant, u64)>,
@@ -161,18 +226,18 @@ pub(super) struct SearchPanel<M: crate::input::overlay::OverlayMode> {
     _subscriptions: Vec<Subscription>,
 }
 
-impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
+impl<T: FindTarget> SearchPanel<T> {
     pub(super) fn sync_session(&mut self, session: &gpui_base::input::SearchSession) {
         self.session = session.clone();
     }
 
-    pub(crate) fn new(
-        editor: Entity<InputBaseState<M>>,
+    pub fn new(
+        target: T,
         window: &mut Window,
         cx: &mut App,
     ) -> Entity<Self> {
-        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(say(FindWords::Field)));
-        let replace_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Input.Replace").to_string()));
+        let search_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Find.find")));
+        let replace_input = cx.new(|cx| InputState::new(window, cx).placeholder(t!("Find.replace")));
 
         cx.new(|cx| {
             let _subscriptions =
@@ -181,7 +246,7 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
                         // Handle search input changes
                         match ev {
                             InputEvent::Change => {
-                                this.update_search_query(None, cx);
+                                this.update_search_query(cx);
                             }
                             _ => {}
                         }
@@ -189,32 +254,72 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
                 ];
 
             Self {
-                editor: editor.downgrade(),
+                target,
                 search_input,
                 replace_input,
                 session: gpui_base::input::SearchSession::default(),
+                input_width: Pixels::ZERO,
                 width: Pixels::ZERO,
                 height: Pixels::ZERO,
-                room: Pixels::ZERO,
                 replace_turn: None,
                 _subscriptions,
             }
         })
     }
 
+    /// Studio: opened for a target that keeps no record of its find, the
+    /// caret in its field (the replace field with `replace_mode`) and
+    /// `query`, when there is one, put in it. Asked again while open, it
+    /// keeps its replace row and only takes the caret back.
+    pub fn open(&mut self, query: Option<String>, replace_mode: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let was_open = self.session.open;
+        if !was_open {
+            self.session.opened += 1;
+            self.replace_turn = None;
+        }
+        self.session.open = true;
+        self.session.closed_at = None;
+        let replace_mode = (replace_mode || (was_open && self.session.replace_mode)) && self.target.replaceable(cx);
+        if was_open && replace_mode != self.session.replace_mode {
+            let serial = self.replace_turn.map(|(_, _, n)| n + 1).unwrap_or(1);
+            self.replace_turn = Some((replace_mode, Instant::now(), serial));
+        }
+        self.show_with_focus(&Rope::from(query.unwrap_or_default()), replace_mode, true, window, cx);
+    }
+
+    /// Studio: open, or still drawn while it closes.
+    pub fn shown(&self) -> bool {
+        self.session.open || self.session.closing()
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.session.open
+    }
+
+    /// Studio: open with its replace row.
+    pub fn is_replacing(&self) -> bool {
+        self.session.open && self.session.replace_mode
+    }
+
     pub(super) fn show_with_focus(
         &mut self,
         selected_text: &Rope,
         replace_mode: bool,
-        visible_range_offset: Option<Range<usize>>,
         focus: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // Studio: in the language in use now, which may have changed since.
+        for (input, words) in [(&self.search_input, t!("Find.find")), (&self.replace_input, t!("Find.replace"))] {
+            input.update(cx, |s, cx| s.set_placeholder(words, window, cx));
+        }
         self.session.open = true;
         self.session.replace_mode = replace_mode;
         if focus {
-            let field = if replace_mode { &self.replace_input } else { &self.search_input };
+            // Studio: with nothing to find yet the words typed are what to
+            // find, and not what to put in its place.
+            let sought = selected_text.len() > 0 || !self.search_input.read(cx).value().is_empty();
+            let field = if replace_mode && sought { &self.replace_input } else { &self.search_input };
             field.read(cx).focus_handle(cx).focus(window, cx);
         }
 
@@ -227,32 +332,16 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
 
         // The `set_value` does not emit `InputEvent::Change`, so update the query
         // here to match the value of the search input.
-        self.update_search_query(visible_range_offset, cx);
+        self.update_search_query(cx);
     }
 
-    /// Update the matcher by the value of the search input.
-    ///
-    /// The `visible_range_offset` is to select the nearest match of the visible range,
-    /// it is passed in, because the editor may be borrowed by the caller.
-    fn update_search_query(
-        &mut self,
-        visible_range_offset: Option<Range<usize>>,
-        cx: &mut Context<Self>,
-    ) {
+    /// The target finds the search input's words with the panel's
+    /// options. Where the find began is the target's to keep (the
+    /// toolkit's editor's `anchor_offset`).
+    fn update_search_query(&mut self, cx: &mut Context<Self>) {
         let query = self.search_input.read(cx).value();
         let options = self.session.options();
-        let editor = self.editor.clone();
-        let _ = editor.update(cx, |state, cx| {
-            state.set_search_options(query.clone(), options, cx);
-        });
-        if let Ok(session) = editor.read_with(cx, |state, _| state.search_session().clone()) {
-            self.session = session;
-        }
-        if let Some(visible_range_offset) = visible_range_offset {
-            self.session
-                .matcher
-                .update_cursor_by_offset(visible_range_offset.start);
-        }
+        self.target.find(&query, options, cx);
         cx.notify();
     }
 
@@ -260,7 +349,7 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
         self.session.case_insensitive = options.case_insensitive;
         self.session.whole_word = options.whole_word;
         self.session.regex = options.regex;
-        self.update_search_query(None, cx);
+        self.update_search_query(cx);
     }
 
     fn toggle_case(&mut self, cx: &mut Context<Self>) {
@@ -282,16 +371,14 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
     }
 
     fn replaceable(&self, cx: &App) -> bool {
-        self.editor
-            .read_with(cx, |editor, _| editor.is_replaceable())
-            .unwrap_or(false)
+        self.target.replaceable(cx)
     }
 
-    pub(super) fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.hide_with_focus(true, window, cx);
     }
 
-    pub(super) fn hide_with_focus(
+    pub fn hide_with_focus(
         &mut self,
         focus_editor: bool,
         window: &mut Window,
@@ -299,21 +386,21 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
     ) {
         let was_open = self.session.open;
         self.session.open = false;
-        let _ = self.editor.update(cx, |state, cx| state.close_search(cx));
-        if let Ok(session) = self.editor.read_with(cx, |state, _| state.search_session().clone()) {
-            self.session = session;
+        if was_open {
+            self.session.closed_at = Some(Instant::now());
         }
+        self.target.close(cx);
         if focus_editor {
-            if let Some(editor) = self.editor.upgrade() {
-                editor.read(cx).focus_handle(cx).focus(window, cx);
+            if let Some(focus) = self.target.focus_handle(cx) {
+                focus.focus(window, cx);
             }
         }
         if was_open {
             // Drawn while it goes: the editor once more when it has.
-            let editor = self.editor.clone();
+            let target = self.target.clone();
             cx.spawn(async move |_, cx| {
                 cx.background_executor().timer(SEARCH_ANIM + std::time::Duration::from_millis(20)).await;
-                let _ = editor.update(cx, |_, cx| cx.notify());
+                let _ = cx.update(|cx| target.refresh(cx));
             })
             .detach();
         }
@@ -389,9 +476,7 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
         let replace_mode = self.session.replace_mode;
         let serial = self.replace_turn.map(|(_, _, n)| n + 1).unwrap_or(1);
         self.replace_turn = Some((replace_mode, Instant::now(), serial));
-        let _ = self.editor.update(cx, |state, cx| {
-            state.set_search_replace_mode(replace_mode, cx);
-        });
+        self.target.set_replace_mode(replace_mode, cx);
         let focus_handle = if self.session.replace_mode {
             self.replace_input.read(cx).focus_handle(cx)
         } else {
@@ -410,15 +495,13 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
     }
 
     fn prev(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.editor.update(cx, |state, cx| {
-            _ = state.previous_search_match(cx);
-        });
+        self.target.step(false, cx);
+        cx.notify();
     }
 
     fn next(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        let _ = self.editor.update(cx, |state, cx| {
-            _ = state.next_search_match(cx);
-        });
+        self.target.step(true, cx);
+        cx.notify();
     }
 
     fn replace_next(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -429,9 +512,8 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
         }
 
         let replacement = self.replace_input.read(cx).value();
-        let _ = self.editor.update(cx, |state, cx| {
-            _ = state.replace_current_search_match(&replacement, window, cx);
-        });
+        self.target.replace_current(&replacement, window, cx);
+        cx.notify();
     }
 
     fn replace_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -442,9 +524,8 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
         }
 
         let replacement = self.replace_input.read(cx).value();
-        let _ = self.editor.update(cx, |state, cx| {
-            _ = state.replace_all_search_matches(&replacement, window, cx);
-        });
+        self.target.replace_all(&replacement, window, cx);
+        cx.notify();
     }
 
     /// A small button of the panel: an icon, its label on hover, lit in
@@ -453,15 +534,17 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
         &self,
         id: &'static str,
         icon: Icon,
-        tip: SharedString,
+        tip: impl Into<SharedString>,
         on: bool,
         enabled: bool,
         size: f32,
         cx: &mut Context<Self>,
         act: impl Fn(&mut Self, &mut Window, &mut Context<Self>) + 'static,
     ) -> gpui::AnyElement {
+        let tip: SharedString = tip.into();
         let theme = cx.theme();
-        let lit = theme.primary;
+        // Studio: the accent as it is written in, which reads on the page.
+        let lit = theme.link;
         let ink = if !enabled {
             theme.muted_foreground.opacity(0.45)
         } else if on {
@@ -490,19 +573,13 @@ impl<M: crate::input::overlay::OverlayMode> SearchPanel<M> {
     }
 }
 
-/// A button's label: its words in the window's language, then its keys.
-/// (Studio addition.)
-fn tip(words: impl std::fmt::Display, keys: &str) -> SharedString {
-    format!("{words} ({keys})").into()
-}
-
-impl<M: crate::input::overlay::OverlayMode> Focusable for SearchPanel<M> {
+impl<T: FindTarget> Focusable for SearchPanel<T> {
     fn focus_handle(&self, cx: &App) -> FocusHandle {
         self.search_input.read(cx).focus_handle(cx)
     }
 }
 
-impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
+impl<T: FindTarget> Render for SearchPanel<T> {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let open = self.session.open;
         if !open && !self.session.closing() {
@@ -515,8 +592,8 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
         }
 
         let theme = cx.theme().clone();
-        let matcher = &self.session.matcher;
-        let has_matches = !matcher.is_empty();
+        let found = self.target.found(cx);
+        let has_matches = found.count > 0;
         let allow_replace = self.replaceable(cx);
         if !allow_replace {
             self.session.replace_mode = false;
@@ -525,63 +602,119 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
         let options = self.session.options();
         let empty = self.search_input.read(cx).value().is_empty();
         let narrow = self.width > Pixels::ZERO && self.width < px(ONE_ROW_W);
-        let (n, at) = (matcher.len(), matcher.current_match_index() + 1);
+        let (n, at) = (found.count, found.current + 1);
         let (count, bad): (SharedString, bool) = if empty {
             ("".into(), false)
-        } else if matcher.is_invalid() {
-            ("invalid".into(), true)
+        } else if found.invalid {
+            (t!("Find.invalid").into(), true)
         } else if n == 0 {
-            (say(FindWords::None), true)
+            (t!("Find.none").into(), true)
         } else {
-            (say(FindWords::Place(at, n)), false)
+            (t!("Find.count", at = at, n = n).into(), false)
         };
 
         // The replace row: drawn while it is on, and while it goes.
-        let (row_on, row_at, _) =
+        let (row_on, row_at, row_serial) =
             self.replace_turn.unwrap_or((replace_mode, Instant::now() - SEARCH_ANIM, 0));
         let row_shown = allow_replace && (replace_mode || (!row_on && row_at.elapsed() < SEARCH_ANIM));
         let turned_at_open = self.replace_turn.is_none();
 
-        // Before each field, in one column: the glass, and the replace
-        // row's mark.
-        let mark = |icon: Icon| icon.with_size(px(GLASS)).flex_shrink_0().text_color(theme.muted_foreground);
-        let plain = |input: &Entity<InputState>| div().flex_1().min_w_0().text_size(px(if cfg!(target_os = "ios") { 16. } else { 13. })).child(Input::new(input).appearance(false).bordered(false));
-        let turn = allow_replace.then(|| self.tool("search-replace-toggle", Icon::new(IconName::Replace), tip(t!("Input.Replace"), "⌥⌘F"), replace_mode, true, TOOL, cx, |this, window, cx| this.toggle_replace_mode(window, cx)));
-        let mut toggles = Some(
-            h_flex()
+        let chevron = allow_replace.then(|| {
+            let (from, to) = if replace_mode { (0., 0.25) } else { (0.25, 0.) };
+            let icon = Icon::new(IconName::ChevronRight);
+            let still = turned_at_open;
+            div()
+                .id("search-replace-toggle")
+                .size(px(TOOL))
                 .flex_shrink_0()
-                .gap(px(2.))
-                .child(self.tool("search-case", Icon::new(IconName::CaseSensitive), tip(t!("Input.Match Case"), "⌥⌘C"), !options.case_insensitive, true, TOOL, cx, |this, _, cx| this.toggle_case(cx)))
-                .child(self.tool("search-word", Icon::default().path("icons/whole-word.svg"), tip(t!("Input.Whole Word"), "⌥⌘W"), options.whole_word, true, TOOL, cx, |this, _, cx| this.toggle_word(cx)))
-                .child(self.tool("search-regex", Icon::default().path("icons/regex.svg"), tip(t!("Input.Regular Expression"), "⌥⌘R"), options.regex, true, TOOL, cx, |this, _, cx| this.toggle_regex(cx)))
-                .children(turn),
-        );
-        let count = (!count.is_empty()).then(|| div().flex_shrink_0().text_size(px(11.5)).text_color(if bad { theme.danger } else { theme.muted_foreground }).child(count));
-        let prev = self.tool("search-prev", Icon::new(IconName::ChevronUp), tip(t!("Input.Previous"), "⇧↩"), false, true, TOOL, cx, |this, window, cx| this.prev(window, cx));
-        let next = self.tool("search-next", Icon::new(IconName::ChevronDown), tip(t!("Input.Next"), "↩"), false, true, TOOL, cx, |this, window, cx| this.next(window, cx));
-        let close = self.tool("search-close", Icon::new(IconName::Close), tip(t!("Input.Close"), "esc"), false, true, TOOL, cx, |this, window, cx| this.hide(window, cx));
-        // The row every find bar has; in a narrow pane what this one has
-        // more goes under it.
-        let mut find_row = h_flex().h(px(ROW_H)).gap(px(GAP)).items_center().child(mark(Icon::new(IconName::Search))).child(plain(&self.search_input));
+                .rounded(px(5.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .hover(|s| s.bg(theme.foreground.opacity(0.07)))
+                .on_click(cx.listener(|this, _, window, cx| this.toggle_replace_mode(window, cx)))
+                .managed_tooltip(|window, cx| crate::tooltip::label(t!("Find.replace_row"), window, cx))
+                .child(
+                    icon.with_size(px(14.))
+                        .text_color(theme.muted_foreground)
+                        .with_animation(
+                            ElementId::Name(format!("search-chevron-{row_serial}").into()),
+                            Animation::new(SEARCH_ANIM).with_easing(ease_out_cubic),
+                            move |icon, t| icon.rotate(percentage(if still { to } else { from + (to - from) * t })),
+                        ),
+                )
+        });
+
+        let mut toggles = Some(h_flex()
+            .gap(px(1.))
+            .child(self.tool("search-case", Icon::new(IconName::CaseSensitive), t!("Find.case"), !options.case_insensitive, true, 20., cx, |this, _, cx| this.toggle_case(cx)))
+            .child(self.tool("search-word", Icon::default().path("icons/whole-word.svg"), t!("Find.word"), options.whole_word, true, 20., cx, |this, _, cx| this.toggle_word(cx)))
+            .child(self.tool("search-regex", Icon::default().path("icons/regex.svg"), t!("Find.regex"), options.regex, true, 20., cx, |this, _, cx| this.toggle_regex(cx))));
+
+        let field = div()
+            .flex_1()
+            .min_w(px(64.))
+            .child({
+                let input = Input::new(&self.search_input).focus_bordered(false).small().w_full().shadow_none();
+                match toggles.take_if(|_| !narrow) {
+                    Some(toggles) => input.suffix(toggles),
+                    None => input,
+                }
+            })
+            .on_prepaint({
+                let view = cx.entity();
+                move |bounds, _, cx| view.update(cx, |r, _| r.input_width = bounds.size.width)
+            });
+        let count = (!count.is_empty()).then(|| {
+            div()
+                .flex_shrink_0()
+                .px(px(2.))
+                .text_size(px(11.5))
+                .text_color(if bad { theme.danger } else { theme.muted_foreground })
+                .child(count)
+        });
+        let prev = self.tool("search-prev", Icon::new(IconName::ChevronUp), t!("Find.previous"), false, has_matches, TOOL, cx, |this, window, cx| this.prev(window, cx));
+        let next = self.tool("search-next", Icon::new(IconName::ChevronDown), t!("Find.next"), false, has_matches, TOOL, cx, |this, window, cx| this.next(window, cx));
+        let close = self.tool("search-close", Icon::new(IconName::Close), t!("Find.close"), false, true, TOOL, cx, |this, window, cx| this.hide(window, cx));
+        let mut find_row = h_flex().h(px(ROW_H)).gap(px(4.)).items_center().children(chevron).child(field);
+        // Narrow, the field has the row with the close button, and what
+        // stands beside it in a wide panel goes under it.
         let mut meta_row = None;
         if narrow {
-            meta_row = Some(h_flex().h(px(META_H)).pb(px(META_H - TOOL)).items_center().pl(px(GLASS + GAP - 4.)).child(toggles.take().unwrap_or_else(h_flex)).child(div().flex_1()).children(count));
+            find_row = find_row.child(close);
+            meta_row = Some(
+                h_flex()
+                    .pt(px(4.))
+                    .h(px(ROW_H + 4.))
+                    .gap(px(4.))
+                    .items_center()
+                    .when(allow_replace, |d| d.child(div().w(px(TOOL)).flex_shrink_0()))
+                    .children(toggles.take())
+                    .child(div().flex_1())
+                    .children(count)
+                    .child(prev)
+                    .child(next),
+            );
         } else {
-            find_row = find_row.children(toggles.take()).children(count);
+            find_row = find_row.children(count).child(prev).child(next).child(close);
         }
-        let find_row = find_row.child(prev).child(next).child(close);
 
         let replace_row = row_shown.then(|| {
             let row = h_flex()
-                .h(px(ROW_H))
-                .gap(px(GAP))
+                .pt(px(4.))
+                .h(px(ROW_H + 4.))
+                .gap(px(4.))
                 .items_center()
-                .border_t_1()
-                .border_color(theme.border)
-                .child(mark(Icon::new(IconName::Replace)))
-                .child(plain(&self.replace_input))
-                .child(self.tool("search-replace-one", Icon::new(IconName::Replace), tip(t!("Input.Replace"), "↩"), false, has_matches, TOOL, cx, |this, window, cx| this.replace_next(window, cx)))
-                .child(self.tool("search-replace-all", Icon::default().path("icons/replace-all.svg"), tip(t!("Input.Replace All"), "⌘↩"), false, has_matches, TOOL, cx, |this, window, cx| this.replace_all(window, cx)));
+                .child(div().w(px(TOOL)).flex_shrink_0())
+                .child({
+                    // As wide as the find field, so the two line up; narrow,
+                    // the field takes what the buttons leave.
+                    let input = Input::new(&self.replace_input).focus_bordered(false).small().shadow_none();
+                    if narrow { div().flex_1().min_w(px(64.)).child(input.w_full()) } else { div().child(input.w(self.input_width)) }
+                })
+                .child(self.tool("search-replace-one", Icon::new(IconName::Replace), t!("Find.replace_one"), false, has_matches, TOOL, cx, |this, window, cx| this.replace_next(window, cx)))
+                .child(self.tool("search-replace-all", Icon::default().path("icons/replace-all.svg"), t!("Find.replace_all"), false, has_matches, TOOL, cx, |this, window, cx| this.replace_all(window, cx)));
             // (Studio addition.) Off the turn's clock on a box with no id:
             // one keyed on the turn gave the field in it a new id as the
             // row began to go, and its state was lost.
@@ -592,7 +725,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
             } else {
                 let t = ease_out_cubic(run.min(1.));
                 let k = if row_on { t } else { 1. - t };
-                wrap.max_h(px(ROW_H * k)).opacity(k)
+                wrap.max_h(px((ROW_H + 4.) * k)).opacity(k)
             }
         });
 
@@ -613,8 +746,9 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
             .on_action(cx.listener(|this, _: &ToggleWholeWord, _, cx| this.toggle_word(cx)))
             .on_action(cx.listener(|this, _: &ToggleRegex, _, cx| this.toggle_regex(cx)))
             .font_family(theme.font_family.clone())
-            .px(px(10.))
-            .rounded(px(if cfg!(target_os = "ios") { 12.5 } else { 10. }))
+            .px(px(6.))
+            .py(px(5.))
+            .rounded(px(10.))
             .border_1()
             .border_color(theme.border)
             .bg(theme.popover)
@@ -639,17 +773,15 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
         // moving with it. The motion is over the card's height as
         // measured, and its room around it: a height guessed over the
         // card's left the close standing still before it moved.
-        let rows = 1. + if replace_mode { 1. } else { 0. };
-        let guess = 2. + ROW_H * rows + if narrow { META_H } else { 0. };
-        let most = TOP + FOOT + if self.height > Pixels::ZERO { f32::from(self.height) } else { guess };
+        let rows = 1. + if narrow { 1. } else { 0. } + if replace_mode { 1. } else { 0. };
+        let guess = 5. * 2. + 2. + ROW_H * rows + 4. * (rows - 1.);
+        let most = 6. + 4. + if self.height > Pixels::ZERO { f32::from(self.height) } else { guess };
         // (Studio addition.) One id from the panel's opening to the end of
         // its close: keyed on the way it went, its id changed as it began
         // to close, every element in it had a new one, and the chevron's
         // turn played again as it went. The close is drawn off its own
         // clock (`closed_at`).
         let opened = self.session.opened;
-        let side = if self.room > Pixels::ZERO && self.room < px(CLOSE) { SIDE_CLOSE } else { SIDE };
-        let view = cx.entity();
         let going = (!open).then(|| self.session.closed_at.map_or(1., |at| ease_out_cubic((at.elapsed().as_secs_f32() / SEARCH_ANIM.as_secs_f32()).min(1.))));
         // The room around the card is inside what is cut: on the box
         // that closes, padding is the least it shrinks to, and the close
@@ -658,15 +790,7 @@ impl<M: crate::input::overlay::OverlayMode> Render for SearchPanel<M> {
             .w_full()
             .flex_shrink_0()
             .overflow_hidden()
-            .on_prepaint(move |bounds, _, cx| {
-                view.update(cx, |r, cx| {
-                    if r.room != bounds.size.width {
-                        r.room = bounds.size.width;
-                        cx.notify();
-                    }
-                })
-            })
-            .child(div().w_full().flex_shrink_0().px(px(side)).pt(px(TOP)).pb(px(FOOT)).child(card))
+            .child(div().w_full().flex_shrink_0().px(px(8.)).pt(px(6.)).pb(px(4.)).child(card))
             .with_animation(
                 ElementId::Name(format!("search-panel-{opened}").into()),
                 Animation::new(SEARCH_ANIM).with_easing(ease_out_cubic),

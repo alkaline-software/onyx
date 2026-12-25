@@ -17,7 +17,7 @@ use std::{ops::Range, rc::Rc};
 
 use crate::{
     Scrollbar,
-    input::{RopeExt as _, blink_cursor::CURSOR_WIDTH, display_map::LineLayout},
+    input::{RopeExt as _, blink_cursor::{CARET, CURSOR_WIDTH}, display_map::LineLayout},
 };
 
 use super::{
@@ -72,6 +72,8 @@ pub(super) const RULER_WIDTH: Pixels = px(12.);
 const FOLD_FADE: f32 = 0.15;
 const FOLD_ICON_HITBOX_WIDTH: Pixels = px(14.);
 const MAX_HIGHLIGHT_LINE_LENGTH: usize = 10_000;
+/// How many rows a line wraps to before those out of sight are left unshaped (`rows_near`). (Studio addition.)
+const MANY_ROWS: usize = 400;
 const FOLD_CHEVRON_RIGHT_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m9 18 6-6-6-6"/></svg>"#;
 const FOLD_CHEVRON_DOWN_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>"#;
 
@@ -246,7 +248,9 @@ impl<M: InputModeKind> Element for EditorScrollbar<M> {
             scroll_handle.set_offset(snapshot.cursor_scroll_offset);
         }
 
-        let mut scrollbar = if !snapshot.soft_wrap {
+        // A field that grows with its words has no bar along its foot: it
+        // stood over the one line there is. (Studio change.)
+        let mut scrollbar = if !snapshot.soft_wrap && code_editor {
             Scrollbar::new(&scroll_handle)
         } else {
             Scrollbar::vertical(&scroll_handle)
@@ -472,7 +476,7 @@ impl<M: InputModeKind> TextElement<M> {
         last_layout: &LastLayout,
         bounds: &mut Bounds<Pixels>,
         scroll_size: Size<Pixels>,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut App,
     ) -> (Option<Bounds<Pixels>>, Point<Pixels>, Option<usize>) {
         let state = self.state.read(cx);
@@ -615,7 +619,11 @@ impl<M: InputModeKind> TextElement<M> {
             }
 
             // cursor bounds
-            let cursor_height = 0.85 * line_height;
+            // As tall as the letters it stands among, by their size, whatever
+            // room there is between the lines. Upstream's went by the line.
+            // (Studio change.)
+            let letters = window.text_style().font_size.to_pixels(window.rem_size());
+            let cursor_height = (letters * CARET).min(line_height);
 
             // Match the caret to the deferred scroll target (applied below) that
             // the text paints at; otherwise the caret follows the cursor-scroll
@@ -662,7 +670,7 @@ impl<M: InputModeKind> TextElement<M> {
         range: Range<usize>,
         last_layout: &LastLayout,
         bounds: &Bounds<Pixels>,
-    ) -> Option<Path<Pixels>> {
+    ) -> Option<Path> {
         if range.is_empty() {
             return None;
         }
@@ -808,7 +816,7 @@ impl<M: InputModeKind> TextElement<M> {
         last_layout: &LastLayout,
         bounds: &Bounds<Pixels>,
         cx: &mut App,
-    ) -> Vec<(Path<Pixels>, bool)> {
+    ) -> Vec<(Path, bool)> {
         let state = self.state.read(cx);
         if !state.search_session.open {
             return vec![];
@@ -831,7 +839,7 @@ impl<M: InputModeKind> TextElement<M> {
         last_layout: &LastLayout,
         bounds: &Bounds<Pixels>,
         cx: &mut App,
-    ) -> Option<Path<Pixels>> {
+    ) -> Option<Path> {
         let state = self.state.read(cx);
         let Some(symbol_range) = state.extras.hover_symbol_range() else {
             return None;
@@ -846,7 +854,7 @@ impl<M: InputModeKind> TextElement<M> {
         last_layout: &LastLayout,
         bounds: &Bounds<Pixels>,
         _cx: &mut App,
-    ) -> Vec<(Path<Pixels>, Hsla)> {
+    ) -> Vec<(Path, Hsla)> {
         let mut paths = vec![];
         for (range, color) in document_colors.iter() {
             if let Some(path) = Self::layout_match_range(range.clone(), last_layout, bounds) {
@@ -863,7 +871,7 @@ impl<M: InputModeKind> TextElement<M> {
         bounds: &mut Bounds<Pixels>,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<Path<Pixels>> {
+    ) -> Option<Path> {
         let state = self.state.read(cx);
         if !state.focus_handle.is_focused(window) {
             return None;
@@ -967,6 +975,18 @@ impl<M: InputModeKind> TextElement<M> {
         }
 
         (visible_range, visible_buffer_lines, visible_top)
+    }
+
+    /// The rows shaped of a line that has very many: those in sight, those round the caret and round the selection's ends, each with a pane's height either way, which is as far as a key takes the caret. (Studio addition.)
+    fn rows_near(state: &InputBaseState<M>, line_height: Pixels, height: Pixels) -> Vec<Range<usize>> {
+        let page = (height / line_height).ceil() as usize + 2;
+        let top = state.deferred_scroll_offset.unwrap_or_else(|| state.scroll_handle.offset()).y;
+        let first = ((-top).max(px(0.)) / line_height).floor() as usize;
+        let at = |offset: usize| {
+            let point = state.text.offset_to_point(offset.min(state.text.len()));
+            state.display_map.buffer_pos_to_display_pos(crate::input::BufferPoint::new(point.row, point.column)).row
+        };
+        [first, first + page, at(state.selected_range.start), at(state.selected_range.end)].map(|row| row.saturating_sub(page)..row + page).into()
     }
 
     /// Return (line_number_width, line_number_len)
@@ -1361,6 +1381,7 @@ impl<M: InputModeKind> TextElement<M> {
         runs: &[TextRun],
         bg_segments: &[(Range<usize>, Hsla)],
         whitespace_indicators: Option<WhitespaceIndicators>,
+        near: &[Range<usize>],
         window: &mut Window,
     ) -> Vec<LineLayout> {
         let is_single_line = state.is_single_line();
@@ -1417,7 +1438,7 @@ impl<M: InputModeKind> TextElement<M> {
         let mut run_offset = 0;
 
         for (vi, &buffer_line) in last_layout.visible_buffer_lines.iter().enumerate() {
-            let line_text: String = display_text.slice_line(buffer_line).into();
+            let line_text = display_text.slice_line(buffer_line);
             let line_item = state
                 .display_map
                 .line(buffer_line)
@@ -1427,7 +1448,20 @@ impl<M: InputModeKind> TextElement<M> {
 
             let mut wrapped_lines: SmallVec<[ShapedLine; 1]> = SmallVec::with_capacity(1);
 
-            for range in &line_item.wrapped_lines {
+            // A line wrapped over many rows is shaped where it is looked at, and its other rows are their places alone: a file of one line of two megabytes had thirteen thousand shaped at every frame. (Studio addition.)
+            let top = (line_item.wrapped_lines.len() > MANY_ROWS)
+                .then(|| state.display_map.buffer_line_to_display_row_range(buffer_line))
+                .flatten()
+                .map(|rows| rows.start);
+
+            for (ix, range) in line_item.wrapped_lines.iter().enumerate() {
+                if let Some(top) = top
+                    && ix > 0
+                    && !near.iter().any(|rows| rows.contains(&(top + ix)))
+                {
+                    wrapped_lines.push(ShapedLine::unshaped(range.len(), last_layout.wrap_width.unwrap_or_default()));
+                    continue;
+                }
                 let line_runs = runs_for_range(runs, run_offset, &range);
                 let line_runs = if bg_segments.is_empty() {
                     line_runs
@@ -1439,7 +1473,7 @@ impl<M: InputModeKind> TextElement<M> {
                     )
                 };
 
-                let sub_line: SharedString = line_text[range.clone()].to_string().into();
+                let sub_line: SharedString = line_text.slice(range.clone()).to_string().into();
                 let line_runs = split(&sub_line, line_runs);
                 let shaped_line = window
                     .text_system()
@@ -1451,6 +1485,7 @@ impl<M: InputModeKind> TextElement<M> {
             // Use the first visual line's indentation width for continuation lines.
             let wrap_indent = if line_item.indent > 0 && wrapped_lines.len() > 1 {
                 let indent_byte_len = line_text
+                    .to_string()
                     .char_indices()
                     .nth(line_item.indent as usize)
                     .map(|(ix, _)| ix)
@@ -1626,12 +1661,12 @@ pub(super) struct PrepaintState {
     cursor_scroll_offset: Point<Pixels>,
     /// row index (zero based), no wrap, same line as the cursor.
     current_row: Option<usize>,
-    selection_path: Option<Path<Pixels>>,
-    hover_highlight_path: Option<Path<Pixels>>,
-    search_match_paths: Vec<(Path<Pixels>, bool)>,
-    document_color_paths: Vec<(Path<Pixels>, Hsla)>,
+    selection_path: Option<Path>,
+    hover_highlight_path: Option<Path>,
+    search_match_paths: Vec<(Path, bool)>,
+    document_color_paths: Vec<(Path, Hsla)>,
     hover_definition_hitbox: Option<Hitbox>,
-    indent_guides_path: Option<Path<Pixels>>,
+    indent_guides_path: Option<Path>,
     bounds: Bounds<Pixels>,
     /// Fold icon layout data
     fold_icon_layout: FoldIconLayout,
@@ -1926,6 +1961,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
             &runs,
             &document_colors,
             whitespace_indicators,
+            &Self::rows_near(state, line_height, bounds.size.height),
             window,
         );
 
@@ -2379,7 +2415,14 @@ impl<M: InputModeKind> Element for TextElement<M> {
         // Paint blinking cursor
         if focused && show_cursor && !moving {
             if let Some(cursor_bounds) = prepaint.cursor_bounds_with_scroll() {
-                window.paint_quad(fill(cursor_bounds, editor_style.caret));
+                // Painted with nearly nothing while it is out, so a turn of the
+                // blink puts one quad in the place of another. (Studio addition.)
+                let (blink, ink) = (self.state.read(cx).blink_cursor.clone(), editor_style.caret);
+                blink.update(cx, |blink, _| blink.painted_in(window.window_handle()));
+                window.paint_live(cx, move |window, cx| {
+                    let lit = blink.read(cx).visible();
+                    window.paint_quad(fill(cursor_bounds, if lit { ink } else { ink.opacity(1. / 1024.) }));
+                });
             }
         }
 
@@ -2418,8 +2461,11 @@ impl<M: InputModeKind> Element for TextElement<M> {
                     return;
                 }
                 let state = self.state.clone();
+                // Under a card or a menu the margin hears nothing: heard
+                // there, a second press on a mark opened its card anew.
+                let margin = prepaint.fold_icon_layout.line_number_hitbox.clone();
                 window.on_mouse_event(move |ev: &gpui::MouseDownEvent, phase, window, cx| {
-                    if phase == gpui::DispatchPhase::Capture && ev.button == MouseButton::Left && hit.contains(&ev.position) {
+                    if phase == gpui::DispatchPhase::Capture && ev.button == MouseButton::Left && hit.contains(&ev.position) && margin.is_hovered(window) {
                         if let Some(click) = state.read(cx).gutter_click.clone() {
                             cx.stop_propagation();
                             click(id, ev.position, window, cx);
@@ -2493,10 +2539,14 @@ impl<M: InputModeKind> Element for TextElement<M> {
                         let below = mark.lines.start > last_line && buffer_line == last_line;
                         if mark.lines.start == buffer_line || below {
                             let y = if below { p.y + height } else { p.y };
-                            let mut wedge = gpui::Path::new(point(mark_x, y - px(4.)));
+                            let mut wedge = gpui::PathBuilder::fill();
+                            wedge.move_to(point(mark_x, y - px(4.)));
                             wedge.line_to(point(mark_x + px(5.), y));
                             wedge.line_to(point(mark_x, y + px(4.)));
-                            window.paint_path(wedge, mark.color);
+                            wedge.close();
+                            if let Ok(wedge) = wedge.build() {
+                                window.paint_path(wedge, mark.color);
+                            }
                             mark_click(Bounds::new(point(mark_x - px(4.), y - px(6.)), size(px(12.), px(12.))), mark.id, window);
                         }
                     } else if mark.lines.contains(&buffer_line) {
@@ -2505,7 +2555,7 @@ impl<M: InputModeKind> Element for TextElement<M> {
                     }
                 }
                 for line in lines {
-                    if !hidden {
+                    if !hidden && !line.text.is_empty() {
                         _ = line.paint(p, line_height, TextAlign::Left, None, window, cx);
                     }
                     offset_y += line_height;
@@ -2539,6 +2589,10 @@ impl<M: InputModeKind> Element for TextElement<M> {
             cx.notify();
         });
 
+        // The numbers' margin is no place to write. (Studio addition.)
+        if prepaint.last_layout.line_number_width > px(0.) {
+            window.set_cursor_style(gpui::CursorStyle::Arrow, &prepaint.fold_icon_layout.line_number_hitbox);
+        }
         if let Some(hitbox) = prepaint.hover_definition_hitbox.as_ref() {
             window.set_cursor_style(gpui::CursorStyle::PointingHand, &hitbox);
         }
@@ -2814,9 +2868,10 @@ mod tests {
 
         assert_eq!(
             layout.bounds,
-            Bounds::new(point(px(47.), px(18.)), size(px(266.), px(87.)))
+            // The numbers' margin is this copy's 2, where upstream's is 10.
+            Bounds::new(point(px(55.), px(18.)), size(px(258.), px(87.)))
         );
-        assert_eq!(layout.scroll_size, size(px(976.), px(200.)));
+        assert_eq!(layout.scroll_size, size(px(968.), px(200.)));
 
         let layout_without_gutter =
             EditorScrollbarLayout::new(input_bounds, px(0.), size(px(500.), px(120.)), paddings);

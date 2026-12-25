@@ -6,7 +6,6 @@ use gpui::{
 };
 
 use super::{Input, TextareaState};
-use crate::native_menu::NativeMenu;
 use crate::{RoleOverride, StyledExt as _};
 
 /// A styled ordinary multi-line text field.
@@ -26,9 +25,9 @@ pub struct Textarea {
     /// An optional context menu builder to allow a custom context menu.
     ///
     /// If set, this overrides the built-in context menu.
-    context_menu_builder: Option<Rc<dyn Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu>>,
     /// (Studio addition.)
     secondary_click: Option<Rc<dyn Fn(gpui::Point<gpui::Pixels>, &mut Window, &mut App)>>,
+    size: Option<crate::Size>,
     /// (Studio addition.)
     flush: bool,
 }
@@ -36,6 +35,8 @@ pub struct Textarea {
 impl Textarea {
     pub fn new(state: &Entity<TextareaState>) -> Self {
         Self {
+            size: None,
+            flush: false,
             state: state.clone(),
             style: StyleRefinement::default(),
             height: None,
@@ -46,9 +47,7 @@ impl Textarea {
             tab_index: 0,
             role: RoleOverride::default(),
             aria_label: None,
-            context_menu_builder: None,
             secondary_click: None,
-            flush: false,
         }
     }
 
@@ -97,17 +96,6 @@ impl Textarea {
         self
     }
 
-    /// Replace the built-in context menu shown on right-click.
-    ///
-    /// The closure receives an empty menu and returns the one to show, so it
-    /// decides entirely what appears — the default items are not added.
-    pub fn context_menu(
-        mut self,
-        f: impl Fn(NativeMenu, &mut Window, &mut App) -> NativeMenu + 'static,
-    ) -> Self {
-        self.context_menu_builder = Some(Rc::new(f));
-        self
-    }
 }
 
 impl Textarea {
@@ -127,6 +115,13 @@ impl Textarea {
     }
 }
 
+impl crate::Sizable for Textarea {
+    fn with_size(mut self, size: impl Into<crate::Size>) -> Self {
+        self.size = Some(size.into());
+        self
+    }
+}
+
 impl Styled for Textarea {
     fn style(&mut self) -> &mut StyleRefinement {
         &mut self.style
@@ -136,6 +131,7 @@ impl Styled for Textarea {
 impl RenderOnce for Textarea {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         Input::from_state(self.state.clone())
+            .when_some(self.size, |this, size| crate::Sizable::with_size(this, size))
             .appearance(self.appearance)
             .bordered(self.bordered)
             .flush(self.flush)
@@ -145,9 +141,6 @@ impl RenderOnce for Textarea {
             .role(self.role)
             .when_some(self.height, |this, height| this.h(height))
             .when_some(self.aria_label, |this, label| this.aria_label(label))
-            .when_some(self.context_menu_builder, |this, build| {
-                this.context_menu(move |menu, window, cx| build(menu, window, cx))
-            })
             .when_some(self.secondary_click, |this, own| {
                 this.on_secondary_click(move |at, window, cx| own(at, window, cx))
             })

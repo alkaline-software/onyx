@@ -14,7 +14,9 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 
 /// The width of the scrollbar (THUMB_ACTIVE_INSET * 2 + THUMB_ACTIVE_WIDTH)
-const WIDTH: Pixels = px(4. * 2. + 8.);
+/// Public, so what is drawn over a scrolled pane can leave the bar's strip
+/// to it. (Studio addition.)
+pub const WIDTH: Pixels = px(4. * 2. + 8.);
 const MIN_THUMB_SIZE: Pixels = px(48.);
 
 const THUMB_WIDTH: Pixels = px(6.);
@@ -473,6 +475,9 @@ pub struct Scrollbar {
     /// A click in the bar's strip jumps there whether or not the bar is
     /// showing (`click_when_hidden`). (Studio addition.)
     click_when_hidden: bool,
+    /// Set to whether the bar is drawn, at each paint (`shown`). (Studio
+    /// addition.)
+    shown: Option<Rc<Cell<bool>>>,
 }
 
 impl Scrollbar {
@@ -489,6 +494,7 @@ impl Scrollbar {
             scroll_handle: Rc::new(scroll_handle.clone()),
             max_fps: 120,
             click_when_hidden: false,
+            shown: None,
             scroll_size: None,
             viewport_bounds: None,
             use_layout_bounds: false,
@@ -585,6 +591,15 @@ impl Scrollbar {
     /// the click is theirs. (Studio addition.)
     pub fn click_when_hidden(mut self, on: bool) -> Self {
         self.click_when_hidden = on;
+        self
+    }
+
+    /// Say in `flag` whether the bar is drawn, at each paint: showing
+    /// after a scroll, held on the pointer, or dragged; off once it has
+    /// faded. The view is drawn again when it changes, so what keeps
+    /// clear of a bar that shows can follow it. (Studio addition.)
+    pub fn shown(mut self, flag: Rc<Cell<bool>>) -> Self {
+        self.shown = Some(flag);
         self
     }
 
@@ -1146,10 +1161,18 @@ impl Element for Scrollbar {
             scrollbar_state.set(scrollbar_state.get().with_last_scroll(self.scroll_handle.offset(), time));
             // The next frame starts the bar's wait to fade. Asked for in
             // paint, a view's notify marks no frame due: the last frame of
-            // a scroll left the bar shown until something else drew, which
-            // on a Mac is the caret's blink and on an iPhone may be nothing.
+            // a scroll left the bar shown until something else drew.
             // (Studio change.)
             window.request_animation_frame();
+        }
+        // Whether it is drawn, said once the scroll just made is counted.
+        // (Studio addition.)
+        if let Some(flag) = &self.shown {
+            let drawn = scrollbar_state.get().is_scrollbar_visible() || mode.is_always() || (is_hover_to_show && scrollbar_state.get().hovered_axis.is_some());
+            if flag.get() != drawn {
+                flag.set(drawn);
+                cx.notify(view_id);
+            }
         }
 
         window.with_content_mask(
@@ -1175,7 +1198,7 @@ impl Element for Scrollbar {
                     window.set_cursor_style(CursorStyle::default(), &state.bar_hitbox);
                     let state_bar_hitbox = state.bar_hitbox.clone();
 
-                    window.paint_layer(hitbox_bounds, |cx| {
+                    window.paint_layer(|cx| {
                         cx.paint_quad(fill(state.bounds, state.bg));
 
                         cx.paint_quad(PaintQuad {

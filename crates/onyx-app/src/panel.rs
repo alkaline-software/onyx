@@ -262,7 +262,7 @@ fn open(ask: Ask, tx: oneshot::Sender<Vec<PathBuf>>, cx: &mut App) {
         TitlebarOptions { title: Some(title), appears_transparent: false, traffic_light_position: None }
     };
     let mut made = None;
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar),
@@ -2057,7 +2057,7 @@ impl Panel {
             .gap(px(5.))
             .items_center()
             .rounded(px(7.))
-            .bg(ground)
+            .bg(gpui_component::input::ground(&theme))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .child(Icon::default().path("icons/search.svg").with_size(px(13.)).text_color(theme.muted_foreground))
             .child(div().flex_1().min_w_0().child(Input::new(&self.search).appearance(false).bordered(false).px_0()));
@@ -2573,7 +2573,6 @@ impl Panel {
         let middle = match &self.name {
             Some(name) => {
                 let focus = name.read(cx).focus_handle(cx);
-                let edge = theme.foreground.opacity(if theme.mode.is_dark() { 0.16 } else { 0.14 });
                 let dark = theme.mode.is_dark();
                 let typed = name.read(cx).value().to_string();
                 h_flex()
@@ -2587,9 +2586,7 @@ impl Panel {
                     .px(px(8.))
                     .gap(px(6.))
                     .rounded(px(7.))
-                    .border_1()
-                    .border_color(edge)
-                    .focus(|s| s.border_color(theme.primary))
+                    .bg(gpui_component::input::ground(&theme))
                     .child(crate::file_icons::picture(&typed, false, false, dark, ICON_W).size(px(ICON_W)).flex_shrink_0())
                     .child(div().flex_1().min_w_0().child(Input::new(name).appearance(false).bordered(false).px_0().text_size(px(13.))))
                     .children(said.map(|s| div().absolute().left_0().bottom(px(FOOT_H - 8.)).max_w_full().px(px(10.)).py(px(5.)).rounded(px(7.)).bg(theme.popover).border_1().border_color(theme.border).shadow(float_shadow(&theme)).child(s)))

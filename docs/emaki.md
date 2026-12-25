@@ -11,7 +11,7 @@ The person's Emaki beside the note, for asking an agent about the vault. About `
 - **What Emaki says that Onyx does not know is passed over** (`EmakiPanel::heard`), and a word Onyx says is never taken to be needed by Emaki. Either may be years older than the other.
 - **A key that has to do with the window, the vault or the note is in `WINDOWS`.** Every other is the panel's while the keyboard is in it, before any binding here hears it (`EmakiPanel::key`). A new key of the window's that is left out does nothing from the panel.
 - **A key that types goes by the system's input method first** (`types`, the `EntityInputHandler`). Sent on as a key, Chinese and Japanese could not be written there.
-- `vendor/gpui_apple` draws the frames: upstream's renderer takes a video's surface alone.
+- `vendor/gpui`'s renderer draws the frames: upstream's renderer takes a video's surface alone.
 
 ## What it does
 

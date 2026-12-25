@@ -61,7 +61,7 @@ impl<M: InputModeKind> InputBaseState<M> {
         // On a character's first byte, whatever the caller worked out: an
         // offset inside one panicked at the next slice of the text. (Studio
         // addition.)
-        let offset = self.text.clip_offset(offset.min(self.text.len()), Bias::Left);
+        let offset = self.text.clip_caret(offset.min(self.text.len()), Bias::Left);
         self.cursor_line_end_affinity = false;
         self.selected_range = (offset..offset).into();
         self.scroll_to(offset, direction, cx);

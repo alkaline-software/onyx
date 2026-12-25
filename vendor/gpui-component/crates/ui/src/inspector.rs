@@ -48,9 +48,11 @@ pub(crate) fn init(cx: &mut App) {
         });
     });
 
+    // (Studio addition.) gpui from zed 0eda7703 asks for a factory, called
+    // once a window, that makes the window's renderer.
     cx.register_inspector_element(|window, cx| {
         let el = cx.new(|cx| DivInspector::new(window, cx));
-        move |id, state: &DivInspectorState, window: &mut Window, cx: &mut App| {
+        move |id, state: &DivInspectorState, window, cx| {
             el.update(cx, |this, cx| {
                 this.update_inspected_element(id, state.clone(), window, cx);
                 this.render(window, cx).into_any_element()

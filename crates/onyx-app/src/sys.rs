@@ -1854,7 +1854,7 @@ pub fn status_bar(light: bool) {
     {
         static INK: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(2);
         if INK.swap(light as u8, std::sync::atomic::Ordering::Relaxed) != light as u8 {
-            gpui_ios::ios::set_status_bar_style(if light { gpui_ios::StatusBarContentStyle::Light } else { gpui_ios::StatusBarContentStyle::Dark });
+            gpui_platform_ios::ios::set_status_bar_style(if light { gpui_platform_ios::StatusBarContentStyle::Light } else { gpui_platform_ios::StatusBarContentStyle::Dark });
         }
     }
     #[cfg(not(target_os = "ios"))]

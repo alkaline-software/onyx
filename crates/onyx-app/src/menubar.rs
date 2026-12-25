@@ -417,7 +417,7 @@ impl MenuNote {
         cx.spawn(async move |this, cx| {
             let view = me.clone();
             let opened = cx.update(|cx| {
-                cx.open_window(
+                cx.open_window_sync(
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: None,
@@ -2550,7 +2550,7 @@ impl Focusable for MenuNote {
 /// bends out into the edge, and the tip is round. Filled, it closes under
 /// the edge so the ground covers the card's edge there; drawn, it is the
 /// two sides alone.
-fn arrow_path(tip: Point<Pixels>, foot: Pixels, mut p: PathBuilder, filled: bool) -> Option<gpui::Path<Pixels>> {
+fn arrow_path(tip: Point<Pixels>, foot: Pixels, mut p: PathBuilder, filled: bool) -> Option<gpui::Path> {
     let at = |dx: f32, y: Pixels| point(tip.x + px(dx), y);
     let up = |dy: f32| tip.y + px(dy);
     let half = ARROW_W / 2.;

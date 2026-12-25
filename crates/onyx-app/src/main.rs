@@ -236,7 +236,7 @@ pub(crate) fn open_main_window(cx: &mut App) -> anyhow::Result<WindowHandle<Root
     } else {
         TitlebarOptions { title: Some("Onyx".into()), appears_transparent: false, traffic_light_position: None }
     };
-    cx.open_window(
+    cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar),
@@ -466,12 +466,6 @@ fn main() {
     app.run(move |cx: &mut App| {
         gpui_component::init(cx);
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
-        // The source's find bar speaks as the note's does.
-        gpui_component::input::set_find_words(|words| match words {
-            gpui_component::input::FindWords::Field => i18n::t("Find in this note").into(),
-            gpui_component::input::FindWords::None => i18n::t("no matches").into(),
-            gpui_component::input::FindWords::Place(n, total) => i18n::tf("{n} of {total}", &[("n", &n), ("total", &total)]).into(),
-        });
         sys::install_dock_icon();
         sys::warm_icloud();
         // An iPhone's and an iPad's container is the first thing drawn.

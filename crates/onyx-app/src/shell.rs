@@ -5652,10 +5652,10 @@ impl Shell {
             let (this, editor, input) = (this.clone(), editor.clone(), input.clone());
             // Called from inside the editor's own update: what it does
             // waits for that to end.
-            window.defer(cx, move |window, cx| {
-                // With nothing selected, the word under the pointer is,
-                // as a right click in Emaki's editor selects it.
-                let selection = input.update(cx, |s, cx| s.select_word_at(at, window, cx));
+            window.defer(cx, move |_, cx| {
+                // With nothing selected the word under the pointer is by
+                // now: the editor's own right click.
+                let selection = !input.read(cx).selected_range().is_empty();
                 let (focus, offset, text) = {
                     let s = input.read(cx);
                     (gpui::Focusable::focus_handle(s, cx), s.offset_at(at), s.value().to_string())

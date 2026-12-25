@@ -13,7 +13,7 @@ use std::ops::Range;
 use std::rc::Rc;
 
 use gpui::{div, px, App, AppContext as _, Context, InteractiveElement as _, ParentElement as _, Styled as _, Entity, FocusHandle, Focusable, HighlightStyle, IntoElement, Pixels, Point, Render, Subscription, UnderlineStyle, WeakEntity, Window};
-use gpui_component::input::{AutoPairs, EditorState, InputEvent, TabSize, TextDecoration, TextDecorationCollection};
+use gpui_component::input::{AutoPairs, EditorState, InputEvent, TabSize, TextDecoration, TextDecorationCollection, NextLine};
 use gpui_component::ActiveTheme as _;
 use onyx_core::check::Kind;
 
@@ -53,7 +53,7 @@ impl SourcePane {
         let step = if tabs { "\t".to_string() } else { " ".repeat(columns) };
         let state = cx.new(|cx| {
             let mut state = EditorState::new(window, cx).language("markdown").line_number(true).soft_wrap(true).tab_size(TabSize { tab_size: columns, hard_tabs: tabs });
-            state.set_next_line_indent(move |before, _| Some(next_indent(before, &step)));
+            state.set_next_line_indent(move |line| Some(NextLine { indent: next_indent(line.before, &step), close: None }));
             state.set_auto_pairs(AutoPairs { closing: pairs("{}[]()<>"), surround: pairs("()[]``__**{}''\"\"<>~~$$") });
             state.set_value(text, window, cx);
             state

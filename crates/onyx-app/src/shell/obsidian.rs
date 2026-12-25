@@ -164,7 +164,7 @@ fn open(shell: WeakEntity<Shell>, cx: &mut App) {
     } else {
         TitlebarOptions { title: Some(title), appears_transparent: false, traffic_light_position: None }
     };
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(None, WINDOW, cx))),
             titlebar: Some(titlebar),

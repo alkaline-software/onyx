@@ -180,7 +180,7 @@ pub fn open(shell: WeakEntity<Shell>, cx: &mut App) {
         TitlebarOptions { title: Some(t("Settings").into()), appears_transparent: false, traffic_light_position: None }
     };
     let weak = shell.clone();
-    let opened = cx.open_window(
+    let opened = cx.open_window_sync(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar),
@@ -767,15 +767,15 @@ impl Shell {
         ]
     }
 
-    /// The person's name, in a field the controls' width: on the page's
-    /// own ground with an edge, so it reads as a place to type; the edge
-    /// darker under the pointer, and the accent's with a soft ring of it
-    /// while the field has the keyboard.
+    /// The person's name, in a field the controls' width: a soft ground
+    /// with no line round it, for the card it is on has one, a little more
+    /// of it under the pointer, and the accent's ring while the field has
+    /// the keyboard.
     fn name_field(&self, cx: &mut Context<Self>) -> AnyElement {
         let Some(input) = self.name_input.clone() else { return div().w(control_w()).h(control_h()).into_any_element() };
         let theme = cx.theme().clone();
-        let edge = theme.foreground.opacity(if theme.mode.is_dark() { 0.16 } else { 0.14 });
-        let hover = theme.foreground.opacity(0.28);
+        let ground = gpui_component::input::ground(&theme);
+        let hover = theme.foreground.opacity(ground.a + 0.035);
         let ring = theme.primary;
         let focus = input.read(cx).focus_handle(cx);
         div()
@@ -788,11 +788,11 @@ impl Shell {
             .items_center()
             .rounded(px(8.))
             .border_1()
-            .border_color(edge)
-            .bg(theme.background)
+            .border_color(gpui::transparent_black())
+            .bg(ground)
             .cursor_text()
             .text_size(px(hand(12.5)))
-            .hover(move |s| s.border_color(hover))
+            .hover(move |s| s.bg(hover))
             .focus(move |s| s.border_color(ring).shadow(vec![BoxShadow { color: ring.opacity(0.22), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(3.), inset: false }]))
             .child(Input::new(&input).appearance(false).bordered(false).px_0().text_size(px(hand(14.))).on_secondary_click(Self::input_menu(&input, crate::shell::SETTINGS_EDIT, cx)))
             .into_any_element()

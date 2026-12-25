@@ -1756,7 +1756,7 @@ impl Embed {
             let field = self.page_field(window, cx);
             let count = self.sizes().len();
             right = right
-                .child(div().w(px(40.)).h(px(22.)).px(px(3.)).flex().items_center().rounded(px(5.)).bg(theme.background).border_1().border_color(theme.input).text_size(px(12.)).child(Input::new(&field).appearance(false).bordered(false).px(px(0.))))
+                .child(div().w(px(40.)).h(px(22.)).px(px(3.)).flex().items_center().rounded(px(5.)).bg(gpui_component::input::ground(&theme)).text_size(px(12.)).child(Input::new(&field).appearance(false).bordered(false).px(px(0.))))
                 .child(div().pl(px(5.)).pr(px(2.)).text_size(px(12.)).text_color(theme.muted_foreground).child(format!("/ {count}")));
             if place || size || zoom {
                 right = right.child(rule());
@@ -1833,7 +1833,7 @@ impl Embed {
                     .items_center()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_action(cx.listener(|me, _: &Leave, window, cx| me.finish_rename(false, window, cx)))
-                    .child(div().flex_1().min_w_0().h(px(22.)).px(px(4.)).flex().items_center().rounded(px(5.)).bg(theme.background).border_1().border_color(theme.ring).text_size(px(12.5)).child(Input::new(&field).appearance(false).bordered(false).px(px(0.))))
+                    .child(div().flex_1().min_w_0().h(px(22.)).px(px(4.)).flex().items_center().rounded(px(5.)).bg(gpui_component::input::ground(&theme)).text_size(px(12.5)).child(Input::new(&field).appearance(false).bordered(false).px(px(0.))))
                     .child(div().flex_shrink_0().pl(px(3.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(ext))
                     .into_any_element()
             }

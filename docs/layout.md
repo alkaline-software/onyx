@@ -84,7 +84,7 @@ crates/onyx-app/           the window
   assets/ themes/ locales/   icons (tabler/: Tabler's whole outline set as one file), fonts, the app icon; the palette; the words
   macos/ windows/ linux/     what each system's package needs
   ios/                       an iPhone's and an iPad's bundle: Info.plist, the entitlements, the privacy manifest, the asset catalog (the icon, the launch color); store/: the App Store page's words in each language and the sample vault its pictures are taken on
-vendor/                    the toolkit, gpui's backend for an iPhone and an iPad (gpui_ios), its renderer (gpui_apple) and the blocks crate, each with an UPSTREAM.md
+vendor/                    the toolkit, gpui with its backends for a Mac, an iPhone and an iPad, and the blocks crate, each with an UPSTREAM.md
 scripts/                   the dev build, a simulator's and a device's (ios-app.sh, on ios-bundle.sh's bundle), a press's and a corner's checks (press-diff.R, corners.R), the notices of all that is linked in (licenses.R, the usual texts in licenses/), the icon, the opening screen of an iPhone and an iPad (launch-mark.R), the garden over the vault's page and the stones in an empty sidebar (garden.R), From Obsidian's folders and arrow (convert-art.R), the README's picture (make-readme-gif.sh, readme/), Tabler's icons (tabler.py), a finger through UIKit in a simulator (touch.R, touch/), a device's idle cost from Instruments (activity.R), the release, the App Store's page (store-shots.R, store-ios.R), the fonts fetched when asked (font-packs.R)
 docs/                      how each part works and its traps; ios.md, everything of an iPhone's and an iPad's; attribution.md, the code and ideas taken from others; release.md; probing.md
 ```

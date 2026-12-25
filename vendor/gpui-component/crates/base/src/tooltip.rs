@@ -1,7 +1,7 @@
 use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
-    AnyElement, AnyView, App, Bounds, Context, Div, ElementId, InteractiveElement, IntoElement,
+    AnyElement, AnyView, App, Bounds, Context, Div, ElementId, HitboxId, InteractiveElement, IntoElement,
     ParentElement, Pixels, Render, RenderOnce, Role, Stateful, StatefulInteractiveElement, Styled,
     Task, Window, canvas, deferred, div, prelude::FluentBuilder as _, px,
 };
@@ -11,6 +11,24 @@ use crate::{Placement, Positioner};
 const WINDOW_MARGIN: Pixels = px(4.);
 const GRACE_PERIOD: Duration = Duration::from_millis(300);
 const SHOW_DELAY: Duration = Duration::from_millis(500);
+/// How long a tooltip takes to fade out where it stood. (Studio addition:
+/// upstream's went from one frame to the next.)
+pub const LEAVE_DURATION: Duration = Duration::from_millis(120);
+
+thread_local! {
+    static ROOM: std::cell::RefCell<std::collections::HashMap<gpui::WindowId, Pixels>> = Default::default();
+}
+
+/// Keeps every tooltip of `window` this far in from its edges. (Studio
+/// addition: a window drawn as a card inside clear room for its shadow
+/// had tooltips stand out past the card, in that room.)
+pub fn keep_tooltips_in(window: &Window, margin: Pixels) {
+    ROOM.with(|r| r.borrow_mut().insert(window.window_handle().window_id(), margin));
+}
+
+fn margin_of(window: &Window) -> Pixels {
+    ROOM.with(|r| r.borrow().get(&window.window_handle().window_id()).copied()).unwrap_or(WINDOW_MARGIN)
+}
 
 type TooltipBuilder = Rc<dyn Fn(&mut Window, &mut App) -> AnyView>;
 type TooltipRenderer = Rc<dyn Fn(AnyView, TooltipTransition, &mut Window, &mut App) -> AnyElement>;
@@ -87,11 +105,18 @@ pub enum TooltipTransition {
         previous: Bounds<Pixels>,
         current: Bounds<Pixels>,
     },
+    /// Going: drawn where it stood until `LEAVE_DURATION` is up, taking
+    /// no pointer. (Studio addition.)
+    Leave {
+        epoch: usize,
+    },
 }
 
 /// Per-window tooltip provider and overlay.
 pub struct TooltipOverlay {
     content: Option<TooltipRequest>,
+    /// The tooltip going, and its fade's epoch. (Studio addition.)
+    leaving: Option<(TooltipRequest, usize)>,
     previous_bounds: Option<Bounds<Pixels>>,
     epoch: usize,
     had_recent_tooltip: bool,
@@ -105,12 +130,20 @@ pub struct TooltipOverlay {
     /// without the pointer leaving it, a sheet closed by a key or a
     /// show landing after its trigger had gone, stayed for good.)
     claimed: Rc<Cell<bool>>,
+    /// The hitbox of the trigger that claimed last (Studio addition): a
+    /// view the window replays from its cache lays nothing out and so
+    /// claims nothing, but its hitboxes are replayed with their ids, so
+    /// the pointer on this one says the trigger is still there.
+    held: Rc<Cell<Option<HitboxId>>>,
+    /// Where the trigger whose show is waiting stands (Studio addition).
+    pending: Option<Bounds<Pixels>>,
 }
 
 impl TooltipOverlay {
     pub fn new() -> Self {
         Self {
             content: None,
+            leaving: None,
             previous_bounds: None,
             epoch: 0,
             had_recent_tooltip: false,
@@ -120,6 +153,8 @@ impl TooltipOverlay {
             hide_task: None,
             renderer: Rc::new(|view, _, _, _| div().child(view).into_any_element()),
             claimed: Rc::new(Cell::new(false)),
+            held: Rc::new(Cell::new(None)),
+            pending: None,
         }
     }
 
@@ -134,6 +169,25 @@ impl TooltipOverlay {
     fn next_epoch(&mut self) -> usize {
         self.epoch += 1;
         self.epoch
+    }
+
+    /// The tooltip showing put away, fading where it stood. (Studio
+    /// addition.)
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        let Some(content) = self.content.take() else { return };
+        self.animation_epoch += 1;
+        let epoch = self.animation_epoch;
+        self.leaving = Some((content, epoch));
+        cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(LEAVE_DURATION + Duration::from_millis(20)).await;
+            let _ = this.update(cx, |this, cx| {
+                if this.leaving.as_ref().is_some_and(|(_, e)| *e == epoch) {
+                    this.leaving = None;
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub fn request_show(
@@ -155,11 +209,13 @@ impl TooltipOverlay {
         }
 
         let epoch = self.next_epoch();
+        self.pending = Some(content.trigger_bounds);
         self.show_task = Some(cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(SHOW_DELAY).await;
             let _ = this.update_in(cx, |this, _, cx| {
                 if this.epoch == epoch {
                     this.content = Some(content);
+                    this.leaving = None;
                     this.previous_bounds = None;
                     this.is_switching = false;
                     this.animation_epoch += 1;
@@ -167,6 +223,19 @@ impl TooltipOverlay {
                 }
             });
         }));
+    }
+
+    /// `request_hide`, from the trigger at `from` as the pointer leaves
+    /// it (Studio addition): nothing, when another trigger's tooltip shows
+    /// or waits. The pointer carried in one move from a trigger in one
+    /// view onto one in another is heard entering the second before it
+    /// is heard leaving the first, and the leaving hid the new tooltip.
+    pub fn request_hide_from(&mut self, from: Bounds<Pixels>, window: &mut Window, cx: &mut Context<Self>) {
+        let showing = self.content.as_ref().map(|content| content.trigger_bounds);
+        if showing.is_some_and(|b| b != from) || (showing.is_none() && self.pending.is_some_and(|b| b != from)) {
+            return;
+        }
+        self.request_hide(window, cx);
     }
 
     pub fn request_hide(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -180,7 +249,7 @@ impl TooltipOverlay {
             cx.background_executor().timer(GRACE_PERIOD).await;
             let _ = this.update_in(cx, |this, _, cx| {
                 if this.epoch == epoch {
-                    this.content = None;
+                    this.let_go(cx);
                     this.previous_bounds = None;
                     this.had_recent_tooltip = false;
                     cx.notify();
@@ -195,13 +264,20 @@ impl TooltipOverlay {
         self.claimed.set(true);
     }
 
+    /// `claim`, by a trigger with a hitbox of its own, which keeps the
+    /// tooltip in the frames its view is replayed from the cache.
+    pub fn claim_by(&self, hitbox: HitboxId) {
+        self.claimed.set(true);
+        self.held.set(Some(hitbox));
+    }
+
     pub fn hide(&mut self, cx: &mut Context<Self>) {
         let changed = self.content.is_some()
             || self.previous_bounds.is_some()
             || self.had_recent_tooltip
             || self.show_task.is_some()
             || self.hide_task.is_some();
-        self.content = None;
+        self.let_go(cx);
         self.previous_bounds = None;
         self.had_recent_tooltip = false;
         self.is_switching = false;
@@ -222,7 +298,19 @@ impl Default for TooltipOverlay {
 impl Render for TooltipOverlay {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(content) = self.content.as_ref() else {
-            return div().into_any_element();
+            // One going is drawn where it stood until its fade is done.
+            let Some((leaving, epoch)) = self.leaving.as_ref() else {
+                return div().into_any_element();
+            };
+            let view = (leaving.build)(window, cx);
+            let rendered = (self.renderer)(view, TooltipTransition::Leave { epoch: *epoch }, window, cx);
+            return deferred(
+                TooltipPositioner::new(leaving.trigger_bounds).margin(margin_of(window))
+                    .when_some(leaving.preferred_placement, |this, placement| this.placement(placement))
+                    .child(rendered),
+            )
+            .with_priority(2)
+            .into_any_element();
         };
         let view = (content.build)(window, cx);
         let transition = match (self.is_switching, self.previous_bounds) {
@@ -239,12 +327,15 @@ impl Render for TooltipOverlay {
         // Deferred, this is prepainted after every trigger in the window:
         // with none under the pointer drawn this frame, and no hide
         // already on its way, the tooltip has lost its trigger and goes.
+        // A trigger in a view replayed from the window's cache is not
+        // laid out and claims nothing; the pointer on the hitbox that
+        // claimed last, which the replay keeps, says it is still there.
         self.claimed.set(false);
-        let claimed = self.claimed.clone();
+        let (claimed, held) = (self.claimed.clone(), self.held.clone());
         let this = cx.entity().downgrade();
         let orphan = canvas(
-            move |_, _, cx| {
-                if !claimed.get() {
+            move |_, window, cx| {
+                if !claimed.get() && !held.get().is_some_and(|id| id.is_hovered(window)) {
                     let this = this.clone();
                     cx.defer(move |cx| {
                         let _ = this.update(cx, |o, cx| {
@@ -260,7 +351,7 @@ impl Render for TooltipOverlay {
         .absolute()
         .size_0();
         deferred(
-            TooltipPositioner::new(content.trigger_bounds)
+            TooltipPositioner::new(content.trigger_bounds).margin(margin_of(window))
                 .when_some(content.preferred_placement, |this, placement| {
                     this.placement(placement)
                 })
@@ -284,6 +375,12 @@ impl TooltipPositioner {
 
     pub fn placement(mut self, placement: Placement) -> Self {
         self.0 = self.0.placement(placement);
+        self
+    }
+
+    /// (Studio addition.)
+    pub fn margin(mut self, margin: Pixels) -> Self {
+        self.0 = self.0.margin(margin);
         self
     }
 }

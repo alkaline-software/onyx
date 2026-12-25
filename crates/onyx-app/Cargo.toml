@@ -21,11 +21,9 @@ onyx-core = { path = "../onyx-core" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# The zed revision is pinned in Cargo.lock (cargo update -p gpui --precise <rev>).
-# gpui-component depends on the unpinned zed source, so a `rev` here would
-# make a second copy of gpui that it does not build against.
-gpui = { git = "https://github.com/zed-industries/zed" }
-gpui_platform = { git = "https://github.com/zed-industries/zed", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
+# gpui's official release, with what we changed in vendor/gpui patched in by the root's [patch.crates-io] (vendor/gpui/UPSTREAM.md).
+gpui = "0.3.0"
+gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c", features = ["tree-sitter-languages"] }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 # R's grammar and queries, which the toolkit does not carry (`look::install_languages`).
@@ -90,7 +88,7 @@ foreign-types = "0.5"
 # to set, and the rest is asked of UIKit and Foundation, at the versions
 # gpui already builds.
 [target.'cfg(target_os = "ios")'.dependencies]
-gpui_ios = { git = "https://github.com/zed-industries/zed" }
+gpui_platform_ios = "0.3.0"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSFileManager", "NSDictionary", "NSData", "NSArray", "NSMetadata", "NSMetadataAttributes", "NSNotification", "NSPredicate", "NSDate", "NSRange"] }
 objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIResponder", "UIView", "UIWindow", "UIColor", "UIDevice", "UIVisualEffect", "UIVisualEffectView", "UIBlurEffect", "UIGlassEffect", "UIImage", "UIImageView", "UIInterface", "UICornerConfiguration", "UICornerRadius", "UIEditMenuInteraction", "UIInteraction", "UIMenu", "UIMenuElement", "UIAction", "UITextLoupeSession", "UITextChecker", "UIScreen", "UITraitCollection", "block2", "objc2-core-foundation", "objc2-quartz-core"] }
