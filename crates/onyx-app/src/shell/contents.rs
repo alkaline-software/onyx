@@ -40,7 +40,7 @@ use super::library::{shelf_icon, shelf_title, vault_name, Folds, Listed, PICTURE
 use super::{ROW_BREATH, TREE_ROW_H};
 use crate::i18n::t;
 use crate::scroll::Scrollers;
-use crate::widgets::{hand, in_hand, swallow_click, FOLD_ANIM};
+use crate::widgets::{hand, hover_layer, in_hand, mix, swallow_click, FOLD_ANIM, Glide, Lights as _};
 
 /// The frame's corners.
 const ROUND: f32 = 18.;
@@ -81,7 +81,7 @@ pub(crate) struct Page {
     /// Whether the assets' tab is the one open, where the two are tabs, and
     /// when it was changed.
     assets: Cell<bool>,
-    sided: Cell<Option<Instant>>,
+    sided: Cell<Option<Glide>>,
     /// The categories of the assets open.
     folds: Folds,
     /// Where each page stands, so the way back is to where it was left.
@@ -113,7 +113,9 @@ impl Page {
     /// The notes' tab or the assets'.
     fn side(&self, assets: bool) {
         if self.assets.replace(assets) != assets {
-            self.sided.set(Some(Instant::now()));
+            let mut at = self.sided.get().unwrap_or(Glide::rest(if assets { 0. } else { 1. }, FOLD_ANIM));
+            at.head(if assets { 1. } else { 0. });
+            self.sided.set(Some(at));
         }
     }
 
@@ -284,13 +286,13 @@ pub(crate) fn render<V: 'static>(mut c: Contents, scrollers: &Scrollers, cx: &mu
         return blank(c.width, c.height, c.ground, Some((c.empty)()), &theme);
     }
     let at = standing(c.tree, c.page.folder());
-    let turn = c.page.turned.get().map(|t| t.elapsed().as_secs_f32() / TURN.as_secs_f32()).filter(|t| *t < 1.);
+    let turn = c.page.turned.get().map(|at| crate::widgets::run(at, TURN)).and_then(|(t, moving)| moving.then_some(t));
     if turn.is_none() {
         c.page.turned.set(None);
     }
     let was = turn.and_then(|t| {
         let was = standing(c.tree, c.page.was.borrow().clone());
-        (was != at).then_some((was, ease_out_quint()(t)))
+        (was != at).then_some((was, t))
     });
     let naming = c.naming.take();
     let assets_folder = vault::assets(&c.tree.path);
@@ -497,7 +499,7 @@ impl Draw<'_, '_> {
             .gap(px(if lined { hand(8.) } else { 6. }))
             .rounded(px(ROW_ROUND))
             .cursor_pointer()
-            .hover(move |s| s.bg(wash))
+            .lights(format!("home-type-{of:?}"), wash)
             .children(crate::widgets::press_light(ROW_ROUND))
             .on_click(cx.listener(move |_, _, window, cx| {
                 swallow_click(window, cx);
@@ -565,7 +567,8 @@ impl Draw<'_, '_> {
                     .min_h_0()
                     .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretch_of(scroll)).overflow_y_scroll().track_scroll(scroll).child(body.h(px(y + self.s.pad))))
                     .child(super::edge_fade(scroll, self.ground, true, px(0.)))
-                    .child(super::edge_fade(scroll, self.ground, false, px(ROUND - 1.)))
+                    // Square: the frame's own corners are drawn over it.
+                    .child(super::edge_fade(scroll, self.ground, false, px(0.)))
                     .when(y + self.s.pad > view + 0.5, |d| d.child(div().absolute().left_0().right_0().top(px(if bare { BAR_END } else { 2. })).bottom(px(BAR_END)).child(bar)))
                     // In the middle of the part, its head's room over it evened
                     // out under it.
@@ -583,7 +586,8 @@ impl Draw<'_, '_> {
         let icon = self.icon(f.path, &f.name, cx);
         let (lit, edge) = self.lit();
         let (menu, asked, page, to) = (c.menu.clone(), f.path.to_path_buf(), c.page.clone(), f.path.to_path_buf());
-        let held = c.pressed == Some(f.path);
+        let light = format!("home-card-{}", f.path.display());
+        let by = if empty { 0. } else { crate::widgets::lit(&light) }.max(crate::widgets::chosen(&light, c.pressed == Some(f.path)));
         h_flex()
             .id(ElementId::Name(format!("home-card-{}", f.path.display()).into()))
             .size_full()
@@ -591,10 +595,10 @@ impl Draw<'_, '_> {
             .gap(px(s.name))
             .rounded(px(CARD_ROUND))
             .border_1()
-            .border_color(if held { edge } else { theme.border })
-            .bg(if held { lit } else { self.card })
+            .border_color(mix(theme.border, edge, by))
+            .bg(mix(self.card, lit, by))
             .when(!empty, |d| {
-                d.cursor_pointer().hover(move |s| s.bg(lit).border_color(edge)).children(crate::widgets::press_light(CARD_ROUND - 1.)).on_click(cx.listener(move |_, _, window, cx| {
+                d.cursor_pointer().child(hover_layer(light)).children(crate::widgets::press_light(CARD_ROUND - 1.)).on_click(cx.listener(move |_, _, window, cx| {
                     swallow_click(window, cx);
                     page.go(Some(to.clone()));
                     cx.notify();
@@ -627,8 +631,7 @@ impl Draw<'_, '_> {
                 Some(h_flex().flex_shrink_0().mx(px(s.pad)).mt(px(self.head_air().0)).mb(px(self.head_air().1)).h(px(s.head)).px(px(s.lead)).gap(px(if in_hand() { hand(12.) } else { s.name })).child(div().when(!in_hand(), |d| d.w(px(s.icon))).flex_shrink_0().flex().justify_center().child(icon)).child(name.flex_1()).children(holds).into_any_element())
             }
             Head::Tabs => {
-                let t = c.page.sided.get().map_or(1., |at| ease_out_quint()((at.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()).min(1.)));
-                let line = if assets { 0.5 * t } else { 0.5 * (1. - t) };
+                let line = 0.5 * c.page.sided.get().map_or(if assets { 1. } else { 0. }, |at| at.now());
                 let tab = |of: bool, cx: &mut Context<V>| {
                     let on = of == assets;
                     let (icon, name, holds) = part(of, if on { theme.foreground } else { theme.muted_foreground });
@@ -663,7 +666,7 @@ impl Draw<'_, '_> {
                         .child(tab(false, cx))
                         .child(tab(true, cx))
                         .child(div().absolute().bottom_0().left(relative(line)).w(relative(0.5)).h(px(2.)).rounded(px(1.)).bg(theme.primary))
-                        .when(t < 1., |d| d.child(crate::widgets::next_frame()))
+                        .when(c.page.sided.get().is_some_and(|at| !at.done()), |d| d.child(crate::widgets::next_frame()))
                         .into_any_element(),
                 )
             }
@@ -689,7 +692,7 @@ impl Draw<'_, '_> {
             .gap(px(s.name))
             .rounded(px(CARD_ROUND))
             .cursor_pointer()
-            .hover(move |s| s.bg(wash))
+            .lights(format!("home-back-{}", path.display()), wash)
             .children(crate::widgets::press_light(CARD_ROUND))
             .on_click(cx.listener(move |_, _, window, cx| {
                 swallow_click(window, cx);
@@ -727,7 +730,7 @@ impl Draw<'_, '_> {
         } else if asset {
             let name = vault_name(path);
             let size = if lined { s.icon } else { 16. };
-            let icon = crate::file_icons::of_file(&name, theme.mode.is_dark(), size).size(px(size)).flex_shrink_0();
+            let icon = crate::file_icons::of_file(&name, theme.mode.is_dark(), size).flex_shrink_0();
             (name, div().flex_shrink_0().child(icon))
         } else {
             let icon = Icon::default().path("icons/file-text.svg").with_size(px(s.icon - 2.)).flex_shrink_0().text_color(theme.muted_foreground.opacity(0.8));
@@ -745,8 +748,7 @@ impl Draw<'_, '_> {
             .gap(px(if asset && !lined && !picture { 6. } else if asset { hand(8.) } else if lined { hand(12.) } else { s.name }))
             .rounded(px(ROW_ROUND))
             .cursor_pointer()
-            .when(lit, |d| d.bg(wash))
-            .when(!lit, |d| d.hover(move |s| s.bg(wash)))
+            .lights_or(format!("home-row-{}", path.display()), lit, wash, wash)
             .children(crate::widgets::press_light(ROW_ROUND))
             .on_click(move |_, window, cx| {
                 swallow_click(window, cx);
@@ -762,8 +764,7 @@ impl Draw<'_, '_> {
             .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_size(px(s.text)).text_color(theme.foreground.opacity(if asset { 0.88 } else { 0.82 })).child(name).into_any_element()))
             // On its way from iCloud, as the tree's row says it.
             .when(c.waiting == Some(path), |d| {
-                let breath = crate::ambient::pulse(0.35, 0.9, crate::ambient::phase(Duration::from_millis(1400)));
-                d.child(Icon::default().path("icons/cloud.svg").with_size(px(hand(14.))).flex_shrink_0().text_color(theme.foreground.opacity(breath)))
+                d.child(super::library::coming(hand(14.), theme.foreground))
             })
             .when(!asset, |d| d.child(self.end(c.page.day(path))))
             .into_any_element()

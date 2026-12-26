@@ -397,7 +397,10 @@ impl Shell {
         for (ix, p) in going {
             self.gone_tabs.retain(|(g, _, _)| *g != p);
             self.gone_tabs.push((p.clone(), was.as_ref() == Some(&p), ix));
-            self.close_tab(&p, window, cx);
+            if let Some(ix) = self.tabs.iter().position(|t| t.path == p) {
+                self.save_tab(ix, cx);
+            }
+            self.close_tab_as_it_is(&p, window, cx);
         }
         // No more than the journal's own length is worth keeping.
         let extra = self.gone_tabs.len().saturating_sub(100);
@@ -616,11 +619,11 @@ impl Shell {
         }
         // Each open note's changes, from its editor, while the files are
         // still where they were.
-        let open: Vec<(usize, PathBuf)> = self.tabs.iter().enumerate().filter(|(_, t)| t.asset.is_none()).map(|(i, t)| (i, t.path.clone())).collect();
+        let open: Vec<(usize, PathBuf)> = self.tabs.iter().enumerate().filter(|(_, t)| t.note.is_note()).map(|(i, t)| (i, t.path.clone())).collect();
         let edits: Vec<(usize, Vec<(std::ops::Range<usize>, String)>)> = open
             .iter()
             .map(|(i, note)| {
-                let text = self.tabs[*i].editor.read(cx).text();
+                let text = self.tabs[*i].note.text(cx);
                 (*i, vault::relink_moves(&root, note, &vault::moved_path(note, &planned), &text, &planned))
             })
             .filter(|(_, e)| !e.is_empty())
@@ -628,7 +631,7 @@ impl Shell {
         let open_paths: Vec<PathBuf> = open.into_iter().map(|(_, p)| p).collect();
         let moves = vault::move_into(&root, &items, &into, &open_paths).map_err(|e| e.to_string())?;
         for (i, e) in edits {
-            self.tabs[i].editor.update(cx, |ed, cx| ed.apply_edits(e, cx));
+            self.tabs[i].note.edit(e, cx);
         }
         // The folder moved into opens, so what moved is in sight.
         if let Some(v) = self.vault.as_mut() {
@@ -642,8 +645,8 @@ impl Shell {
     }
 
     /// Everything that knows an entry by its path follows it to where it
-    /// went, a rename or a move: an open note's tab (its editor made to
-    /// listen by the new path, its pictures looked for from there), the
+    /// went, a rename or a move: an open note's tab (its pictures looked
+    /// for from there), the
     /// note shown, the tabs closed, the folders folded, the rows chosen.
     pub(crate) fn follow_moves(&mut self, moves: &[(PathBuf, PathBuf)], window: &mut Window, cx: &mut Context<Self>) {
         crate::folder_look::moved(moves, cx);
@@ -655,7 +658,6 @@ impl Shell {
         let root = self.vault_root().map(Path::to_path_buf);
         for ix in 0..self.tabs.len() {
             let Some(to) = moved(&self.tabs[ix].path) else { continue };
-            let sub = Self::listen(&self.tabs[ix].editor.clone(), to.clone(), cx);
             if self.shown.as_ref() == Some(&self.tabs[ix].path) {
                 self.shown = Some(to.clone());
             }
@@ -665,13 +667,8 @@ impl Shell {
                     f.set_value(name, window, cx);
                 }
             });
-            let (place, root) = (to.clone(), root.clone());
-            self.tabs[ix].editor.update(cx, |e, cx| e.set_place(place, root, cx));
-            if let Some(asset) = &self.tabs[ix].asset {
-                asset.moved_to(to.clone(), cx);
-            }
+            self.tabs[ix].note.moved(to.clone(), root.clone(), cx);
             self.tabs[ix].path = to;
-            self.tabs[ix]._sub = sub;
         }
         if let Some(to) = self.last_shown.as_deref().and_then(moved) {
             self.last_shown = Some(to);

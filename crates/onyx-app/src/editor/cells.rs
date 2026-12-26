@@ -720,7 +720,7 @@ impl Editor {
 /// How long the rows or columns of a move take to slide to where the
 /// dragged one would leave them, and the dragged one to settle at its
 /// place once let go.
-const MOVE_ANIM: f32 = 0.16;
+const MOVE_ANIM: std::time::Duration = std::time::Duration::from_millis(160);
 
 /// A row's or a column's move as it shows: the slot each stands in,
 /// sliding from where it last stood when the landing changed.
@@ -760,8 +760,7 @@ pub(super) struct MovePaint {
 
 /// Eased toward its end: quick at first, slow as it lands.
 fn eased(since: Instant) -> f32 {
-    let t = (since.elapsed().as_secs_f32() / MOVE_ANIM).min(1.);
-    1. - (1. - t).powi(3)
+    crate::widgets::ease_out_cubic(crate::widgets::passed(since, MOVE_ANIM))
 }
 
 impl Editor {

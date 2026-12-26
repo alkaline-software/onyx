@@ -69,16 +69,27 @@ pub struct UiState {
     pub source_share: Option<f32>,
     /// Emaki's panel's width; whether it shows is not kept.
     pub emaki_w: Option<f32>,
-    /// The folder the last PDF went to, where the next asking opens.
-    /// One since moved or gone is passed over for the note's own.
+    /// The folder the last PDF went to, handed to the export sheet once
+    /// (`files`).
+    #[cfg(not(target_os = "ios"))]
+    #[serde(skip_serializing)]
     pub export_folder: Option<PathBuf>,
-    /// The file panel's (`panel.rs`): the folders pinned in it as the
-    /// person made them, none while they are as they began; those it was
-    /// last used in, the latest first; and its columns as dragged, Name's
-    /// width (none fits it to the names), Size's and Date Modified's.
-    pub panel_pinned: Option<Vec<PathBuf>>,
+    /// The file browser as it was left: its view, its columns, its places
+    /// (`browser.rs`); and the folders it was last used in, the latest
+    /// first.
+    #[cfg(not(target_os = "ios"))]
+    pub browser: Option<file_browser::Kept>,
+    /// How the studio's panes were left: the export sheet's choices, a long
+    /// line's wrap.
+    #[cfg(not(target_os = "ios"))]
+    pub files: file_view::Kept,
     pub panel_recent: Vec<PathBuf>,
-    pub panel_cols: Option<(Option<f32>, f32, f32)>,
+    /// The panel's before that browser: the folders pinned in it and its
+    /// columns, handed over once.
+    #[serde(skip_serializing)]
+    panel_pinned: Option<Vec<PathBuf>>,
+    #[serde(skip_serializing)]
+    panel_cols: Option<(Option<f32>, f32, f32)>,
     /// The menu bar note's tabs (`menubar.rs`) and the one showing, the
     /// vault its tree showed last, and whether the tree stands beside the
     /// note.
@@ -148,9 +159,18 @@ impl UiState {
     }
 
     fn read() -> Self {
-        let mut read: Self = paths::read_json(&file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let mut read: Self = paths::read_as(&file());
         read.rehome();
         read
+    }
+
+    /// The file browser as it was left, or as the panel before it was.
+    #[cfg(not(target_os = "ios"))]
+    pub fn browser(&self) -> file_browser::Kept {
+        self.browser.clone().unwrap_or_else(|| {
+            let pinned = self.panel_pinned.iter().map(|p| (String::new(), p.iter().map(|p| p.to_string_lossy().to_string()).collect())).collect();
+            file_browser::Kept { view: None, columns: self.panel_cols, places: pinned }
+        })
     }
 
     /// The paths kept, as they are in this launch: an iPhone moves the

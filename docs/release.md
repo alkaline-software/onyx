@@ -131,13 +131,7 @@ Every time, without being asked, once step 7 printed its line and the installed 
 
 ## The fonts fetched when asked
 
-The faces Settings, Font fetches are packs on the repository's release tagged `fonts`, a prerelease, so the update check's `releases/latest` never answers it. A face added, changed or moved out of the carried ones:
-
-```
-Rscript scripts/font-packs.R --publish     # dist/fonts/<key>.zip, onyx-core's packs.rs, the release's zips replaced
-```
-
-`packs.rs` holds each zip's size and SHA-256, and an app takes only the zips it was built with: the zips published are the ones the packs.rs in the commit was written with, and a zip already published is never replaced by other bytes, or every copy out there refuses it. The script makes the same bytes again from the same files; a face changed after a release goes out under a new key.
+The faces Settings, Font fetches are the studio's packs, on a release of the standards' repository: how one is added or changed is in their `docs/fonts.md`, Packs. `onyx-core/src/packs.rs` is written there (`scripts/font-packs.R --rust`) and holds each pack's size and SHA-256; an app takes only the packs it was built with. The packs on this repository's own `fonts` release are fetched by the versions up to v1.1.0 and stay there.
 
 ## Redoing a release under the same tag
 

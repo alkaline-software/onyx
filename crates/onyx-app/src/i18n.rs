@@ -30,7 +30,7 @@ pub const LANGS: &[(&str, &str, &str)] = &[
 ];
 
 /// What the window's language may be set to, after the system's: each
-/// language by its code, its flag (`assets/icons/flags`) and its
+/// language by its code, its flag (the studio's icons') and its
 /// letters. Traditional Chinese wears Hong Kong's.
 pub const CHOICES: &[(&str, &str, &str)] = &[
     ("en", "icons/flags/us.svg", "EN"),
@@ -99,6 +99,9 @@ pub fn set(choice: &str) {
     let lang = if choice == "system" || std::env::var_os("ONYX_LANG").is_some() { system_lang() } else { pick([choice]) };
     let toolkit = LANGS.iter().find(|(c, _, _)| *c == lang).map_or("en", |(_, t, _)| *t);
     gpui_component::set_locale(toolkit);
+    // The studio's panes with it, which have a table of their own.
+    #[cfg(not(target_os = "ios"))]
+    file_view::i18n::set(lang);
     if let Ok(mut words) = WORDS.write() {
         *words = Some((lang, words_for(lang)));
     }
@@ -124,7 +127,20 @@ fn words_for(lang: &str) -> HashMap<&'static str, &'static str> {
 /// A phrase in the language in use: a literal in the code, or a phrase
 /// the core hands the window (each such list is named in the test).
 pub fn t(en: &str) -> &str {
-    WORDS.read().ok().and_then(|w| w.as_ref().and_then(|(_, words)| words.get(en).copied())).unwrap_or(en)
+    WORDS.read().ok().and_then(|w| w.as_ref().and_then(|(_, words)| words.get(en).copied())).unwrap_or_else(|| shared(en))
+}
+
+/// A phrase this table lacks, from the panes'.
+#[cfg(not(target_os = "ios"))]
+fn shared(en: &str) -> &str {
+    file_view::i18n::t(en)
+}
+
+/// An iPhone and an iPad have no panes, and leave out the choices those
+/// phrases are of (`menu::NOT_HERE`).
+#[cfg(target_os = "ios")]
+fn shared(en: &str) -> &str {
+    en
 }
 
 /// A phrase with its blanks filled: `{name}` in it, in either language,
@@ -132,7 +148,7 @@ pub fn t(en: &str) -> &str {
 pub fn tf(en: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
     let mut s = t(en).to_string();
     for (name, value) in values {
-        s = s.replace(&format!("{{{name}}}"), &value.to_string());
+        s = s.replace(&format!("{{{name}}}"), &crate::sys::why(value.to_string()));
     }
     s
 }
@@ -142,12 +158,6 @@ pub fn tf(en: &str, values: &[(&str, &dyn std::fmt::Display)]) -> String {
 pub fn day(at: std::time::SystemTime) -> String {
     let at: chrono::DateTime<chrono::Local> = at.into();
     day_of(at.date_naive(), chrono::Local::now().date_naive(), lang())
-}
-
-/// `day` by its date alone, for a column of dates.
-pub fn date(at: std::time::SystemTime) -> String {
-    let at: chrono::DateTime<chrono::Local> = at.into();
-    date_of(at.date_naive(), chrono::Local::now().date_naive(), lang())
 }
 
 fn day_of(day: chrono::NaiveDate, today: chrono::NaiveDate, lang: &str) -> String {
@@ -241,7 +251,7 @@ mod tests {
     #[test]
     fn every_flag_is_carried() {
         for (code, flag, _) in CHOICES {
-            assert!(crate::assets::Own::get(flag).is_some(), "{code}'s flag {flag} is not in assets/");
+            assert!(icons::load(flag).is_some(), "{code}'s flag {flag} is not among the icons");
         }
     }
 
@@ -359,10 +369,16 @@ mod tests {
     #[test]
     fn every_phrase_asked_for_is_in_the_table() {
         let table = table();
-        let sources = [include_str!("main.rs"), include_str!("shell.rs"), include_str!("export.rs"), include_str!("settings.rs"), include_str!("widgets.rs"), include_str!("menu.rs"), include_str!("look.rs"), include_str!("sys.rs"), include_str!("editor.rs"), include_str!("fonts.rs"), include_str!("tabs.rs"), include_str!("shell/library.rs"), include_str!("shell/tree.rs"), include_str!("shell/contents.rs"), include_str!("shell/places.rs"), include_str!("shell/landing.rs"), include_str!("embed.rs"), include_str!("menubar.rs"), include_str!("note_menu.rs"), include_str!("folder_look.rs"), include_str!("insert.rs"), include_str!("shell/editing.rs"), include_str!("shell/intake.rs"), include_str!("shell/obsidian.rs"), include_str!("panel.rs"), include_str!("emaki.rs"), include_str!("export_touch.rs")];
         let mut asked: Vec<String> = Vec::new();
-        for src in sources {
-            asked_in(src, &mut asked);
+        let mut folders = vec![std::path::PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/src"))];
+        while let Some(dir) = folders.pop() {
+            for path in std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()) {
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") && !path.ends_with("i18n.rs") {
+                    asked_in(&std::fs::read_to_string(&path).unwrap(), &mut asked);
+                }
+            }
         }
         // Why a file is not shown, which the core hands the preview.
         asked.extend(onyx_core::preview::REASONS.iter().map(|r| r.to_string()));
@@ -371,7 +387,10 @@ mod tests {
         // Why keys pressed are not a shortcut, which the core hands Settings,
         // Menu Bar.
         asked.extend(onyx_core::shortcut::Invalid::ALL.iter().map(|i| i.said().to_string()));
-        let missing: Vec<&String> = asked.iter().filter(|p| !p.is_empty() && !table.contains_key(p.as_str())).collect();
+        // The panes' table has these, and an iPhone leaves out what they say.
+        const SHARED: [&str; 3] = ["Open with Default App", "Reveal in Finder", "Show in folder"];
+        assert!(SHARED.iter().all(|p| file_view::i18n::has(p) && !table.contains_key(p)));
+        let missing: Vec<&String> = asked.iter().filter(|p| !p.is_empty() && !SHARED.contains(&p.as_str()) && !table.contains_key(p.as_str())).collect();
         assert!(missing.is_empty(), "not in locales/words.json: {missing:#?}");
         let unused: Vec<&&str> = table.keys().filter(|k| !asked.iter().any(|a| a == *k)).collect();
         assert!(unused.is_empty(), "in locales/words.json but never asked for: {unused:#?}");

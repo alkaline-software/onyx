@@ -122,8 +122,8 @@ impl Editor {
         if std::mem::take(&mut self.menu_wanted) {
             let choices = self.menu_choices(cx);
             if let (Some(at), false) = (self.menu_rect(), choices.is_empty()) {
-                if super::tracing() {
-                    super::stamp(&format!("edit menu at {at:?} for {:?}", self.sel));
+                if crate::trace::on() {
+                    crate::trace::stamp(&format!("edit menu at {at:?} for {:?}", self.sel));
                 }
                 crate::sys::edit_menu(window, at, choices);
                 self.menu_for = Some(self.sel);
@@ -147,8 +147,8 @@ impl Editor {
         if !cfg!(target_os = "ios") {
             return;
         }
-        if super::tracing() {
-            super::stamp(&format!("tapped {taps} {:?} -> {:?} focused {was_focused}", before, self.sel));
+        if crate::trace::on() {
+            crate::trace::stamp(&format!("tapped {taps} {:?} -> {:?} focused {was_focused}", before, self.sel));
         }
         if taps > 1 {
             self.menu_wanted = true;

@@ -4,7 +4,6 @@
 
 use crate::i18n::phrase;
 
-pub mod cloud;
 #[cfg(target_os = "ios")]
 mod container_touch;
 #[cfg(target_os = "macos")]
@@ -18,6 +17,7 @@ mod text_touch;
 
 /// A choice of the edit menu a finger's selection brings (`edit_menu`),
 /// or a marked word's: what could stand there, and what settles it.
+#[cfg(any(target_os = "ios", test))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum EditChoice {
     Cut,
@@ -32,6 +32,7 @@ pub enum EditChoice {
     Insert,
 }
 
+#[cfg(any(target_os = "ios", test))]
 impl EditChoice {
     #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
     pub fn word(&self) -> String {
@@ -57,7 +58,7 @@ impl EditChoice {
 pub fn edit_menu(window: &gpui::Window, at: gpui::Bounds<gpui::Pixels>, choices: Vec<EditChoice>) {
     text_touch::show(window, at, choices);
 }
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), test))]
 pub fn edit_menu(_: &gpui::Window, _: gpui::Bounds<gpui::Pixels>, _: Vec<EditChoice>) {}
 
 /// The edit menu, while it shows, stands over `at` now (a scroll moved
@@ -66,7 +67,7 @@ pub fn edit_menu(_: &gpui::Window, _: gpui::Bounds<gpui::Pixels>, _: Vec<EditCho
 pub fn edit_menu_follow(at: gpui::Bounds<gpui::Pixels>) {
     text_touch::follow(at);
 }
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), test))]
 pub fn edit_menu_follow(_: gpui::Bounds<gpui::Pixels>) {}
 
 /// The edit menu put away.
@@ -74,7 +75,7 @@ pub fn edit_menu_follow(_: gpui::Bounds<gpui::Pixels>) {}
 pub fn edit_menu_hide() {
     text_touch::hide();
 }
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), test))]
 pub fn edit_menu_hide() {}
 
 /// Whether the edit menu shows.
@@ -82,7 +83,7 @@ pub fn edit_menu_hide() {}
 pub fn edit_menu_shown() -> bool {
     text_touch::shown()
 }
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), test))]
 pub fn edit_menu_shown() -> bool {
     false
 }
@@ -92,18 +93,13 @@ pub fn edit_menu_shown() -> bool {
 pub fn listen_edit_menu() -> Option<futures::channel::mpsc::UnboundedReceiver<EditChoice>> {
     Some(text_touch::listen())
 }
-#[cfg(not(target_os = "ios"))]
-pub fn listen_edit_menu() -> Option<futures::channel::mpsc::UnboundedReceiver<EditChoice>> {
-    None
-}
-
 /// The system's loupe over a finger moving the caret or an end of the
 /// selection: at the finger, over the caret's place, or put away (`None`).
 #[cfg(target_os = "ios")]
 pub fn loupe(window: &gpui::Window, at: Option<(gpui::Point<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)>) {
     text_touch::loupe(window, at);
 }
-#[cfg(not(target_os = "ios"))]
+#[cfg(all(not(target_os = "ios"), test))]
 pub fn loupe(_: &gpui::Window, _: Option<(gpui::Point<gpui::Pixels>, gpui::Bounds<gpui::Pixels>)>) {}
 
 /// Open a file or a link with the app the system gives it. On an iPhone
@@ -115,6 +111,30 @@ pub fn loupe(_: &gpui::Window, _: Option<(gpui::Point<gpui::Pixels>, gpui::Bound
 pub fn open(target: &str) {
     let _ = opener::open(target);
 }
+
+/// The same, where an app takes it; else the words that say none does,
+/// since the system says nothing.
+pub fn open_or_say(target: &str) -> Result<(), String> {
+    if !opens(target) {
+        let what = std::path::Path::new(target).file_name().filter(|_| target.starts_with('/')).map_or(target.into(), |n| n.to_string_lossy());
+        return Err(crate::i18n::tf("No app on this computer opens {what}", &[("what", &what)]));
+    }
+    open(target);
+    Ok(())
+}
+
+/// Whether an app takes a link or a file.
+#[cfg(target_os = "macos")]
+fn opens(target: &str) -> bool {
+    use objc2_foundation::{NSString, NSURL};
+    let url = if target.starts_with('/') { Some(NSURL::fileURLWithPath(&NSString::from_str(target))) } else { NSURL::URLWithString(&NSString::from_str(target)) };
+    url.is_some_and(|url| objc2_app_kit::NSWorkspace::sharedWorkspace().URLForApplicationToOpenURL(&url).is_some())
+}
+#[cfg(not(target_os = "macos"))]
+fn opens(_: &str) -> bool {
+    true
+}
+
 #[cfg(target_os = "ios")]
 pub fn open(target: &str) {
     use objc2::MainThreadMarker;
@@ -1007,7 +1027,7 @@ mod panes {
                     let held = pane.pressed_at.map_or(1., |t| t.elapsed().as_secs_f64());
                     pane.pressed_at = p.pressed.then(std::time::Instant::now);
                     let delay = if p.pressed { 0. } else { (SWELL - held).max(0.) };
-                    if crate::editor::tracing() {
+                    if crate::trace::on() {
                         eprintln!("trace glass pressed {} {}", p.key, p.pressed);
                     }
                     let grow = if p.pressed { 1. + (3. / f64::from(f32::from(p.at.size.width).max(1.))).min(0.06) } else { 1. };
@@ -1213,7 +1233,8 @@ fn shared_name_file() -> Option<std::path::PathBuf> {
 /// is not there already: at launch and when the name is changed. Off the
 /// window's thread; nothing elsewhere.
 pub fn share_name(name: String) {
-    if !cfg!(target_os = "macos") || name.trim().is_empty() {
+    // A copy with a home of its own (a test, a probe) says nothing of its own there.
+    if !cfg!(target_os = "macos") || name.trim().is_empty() || onyx_core::paths::from_env("ONYX_HOME").is_some() {
         return;
     }
     std::thread::Builder::new()
@@ -1372,7 +1393,7 @@ mod follow {
                 // Every file the container holds: each one older here than
                 // in iCloud is asked for.
                 let Some(query) = note.object().and_then(|o| o.downcast::<NSMetadataQuery>().ok()) else { return };
-                if crate::editor::tracing() {
+                if crate::trace::on() {
                     eprintln!("trace icloud gathered {}", query.resultCount());
                 }
                 query.disableUpdates();
@@ -1390,7 +1411,7 @@ mod follow {
                 // SAFETY: the key is Foundation's own, its value an array of the query's items.
                 let Some(changed) = (unsafe { info.objectForKey(NSMetadataQueryUpdateChangedItemsKey) }) else { return };
                 let Ok(changed) = changed.downcast::<NSArray>() else { return };
-                if crate::editor::tracing() {
+                if crate::trace::on() {
                     eprintln!("trace icloud changed {}", changed.count());
                 }
                 for item in changed.iter() {
@@ -1418,7 +1439,7 @@ mod follow {
         if current {
             // Come: the window looks the vault over for it.
             if AWAITED.with(|a| a.borrow_mut().remove(&path)) {
-                if crate::editor::tracing() {
+                if crate::trace::on() {
                     eprintln!("trace icloud landed {}", path.rsplit('/').next().unwrap_or_default());
                 }
                 super::LANDED.with(|l| {
@@ -1432,7 +1453,7 @@ mod follow {
         AWAITED.with(|a| a.borrow_mut().insert(path.clone()));
         // Being brought already (the query's own running asks for it), or asked for now.
         if !coming {
-            if crate::editor::tracing() {
+            if crate::trace::on() {
                 eprintln!("trace icloud newer {}", path.rsplit('/').next().unwrap_or_default());
             }
             super::bring(std::path::Path::new(&path));
@@ -1481,7 +1502,7 @@ pub fn bring_vault(root: &std::path::Path) {
         let root = root.to_path_buf();
         let walk = std::thread::Builder::new().name("bring".into()).spawn(move || {
             let away: Vec<_> = onyx_core::vault::every_file(&root).into_iter().filter(|f| !onyx_core::vault::at_hand(f)).collect();
-            if crate::editor::tracing() {
+            if crate::trace::on() {
                 eprintln!("trace bring {} files not at hand", away.len());
             }
             away.iter().for_each(|f| bring(f));
@@ -2110,7 +2131,7 @@ pub fn set_own_language(_code: Option<&str>) {}
 /// UIKit's is the main thread's alone, and is given only the blocks it has
 /// not seen (`editor/writing.rs`). What a word would be is asked when its menu opens
 /// (`spelling_fixes`).
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", test))]
 pub fn spelling(text: &str, language: &str) -> impl std::future::Future<Output = Vec<onyx_core::check::Issue>> + use<> {
     use objc2::runtime::AnyObject;
     use objc2_app_kit::{NSSpellChecker, NSTextCheckingOrthographyKey};
@@ -2209,14 +2230,14 @@ fn checker_language(language: &str, mtm: objc2::MainThreadMarker) -> Option<objc
     known.iter().find(|l| fits(&l.to_string()))
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(all(not(any(target_os = "macos", target_os = "ios")), test))]
 pub fn spelling(_text: &str, _language: &str) -> impl std::future::Future<Output = Vec<onyx_core::check::Issue>> + use<> {
     std::future::ready(Vec::new())
 }
 
 /// What the system's checker would put in place of `word`, in
 /// `language`: the five it likes best. One word, as its menu opens.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", test))]
 pub fn spelling_fixes(word: &str, language: &str) -> Vec<String> {
     use objc2_app_kit::NSSpellChecker;
     use objc2_foundation::{NSRange, NSString};
@@ -2236,7 +2257,7 @@ pub fn spelling_fixes(word: &str, language: &str) -> Vec<String> {
     checker.guessesForWordRange_inString_language(range, &NSString::from_str(word), &language).map(|guesses| guesses.iter().take(5).map(|g| g.to_string()).collect()).unwrap_or_default()
 }
 
-#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[cfg(all(not(any(target_os = "macos", target_os = "ios")), test))]
 pub fn spelling_fixes(_word: &str, _language: &str) -> Vec<String> {
     Vec::new()
 }
@@ -2246,7 +2267,7 @@ pub fn spelling_fixes(_word: &str, _language: &str) -> Vec<String> {
 /// picture's own bytes, which another app takes as the picture. False
 /// when its kind has no type the clipboard knows, or it could not be
 /// read; the text alone is copied then.
-#[cfg(target_os = "macos")]
+#[cfg(all(target_os = "macos", test))]
 pub fn copy_with_picture(text: &str, picture: &std::path::Path) -> bool {
     use objc2::msg_send;
     use objc2::rc::Retained;
@@ -2277,81 +2298,11 @@ pub fn copy_with_picture(text: &str, picture: &std::path::Path) -> bool {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(all(not(target_os = "macos"), any(target_os = "ios", test)))]
 pub fn copy_with_picture(_text: &str, _picture: &std::path::Path) -> bool {
     false
 }
 
-/// A PDF put through the system's printing, with its panel over the
-/// window: the person's printers, pages and copies, and Save as PDF. The
-/// paper starts as the page's. False when it could not be done.
-#[cfg(target_os = "macos")]
-pub fn print_pdf(window: &gpui::Window, bytes: &[u8], title: &str, page: (f32, f32)) -> bool {
-    use objc2::rc::{Allocated, Retained};
-    use objc2::runtime::{AnyClass, AnyObject};
-    use objc2::msg_send;
-    use objc2_app_kit::{NSPrintInfo, NSPrintOperation, NSPrintPanelOptions};
-    use objc2_foundation::{NSData, NSSize, NSString};
-
-    #[link(name = "PDFKit", kind = "framework")]
-    unsafe extern "C" {}
-    /// PDFKit's `kPDFPrintPageScaleToFit`.
-    const SCALE_TO_FIT: isize = 1;
-
-    let Some(class) = AnyClass::get(c"PDFDocument") else { return false };
-    let data = NSData::with_bytes(bytes);
-    // SAFETY: `PDFDocument`'s documented initializer, handed the bytes it
-    // reads; it answers nil for what it cannot read.
-    let document: Option<Retained<AnyObject>> = unsafe {
-        let made: Allocated<AnyObject> = msg_send![class, alloc];
-        msg_send![made, initWithData: &*data]
-    };
-    let Some(document) = document else { return false };
-    let info = NSPrintInfo::sharedPrintInfo();
-    // SAFETY: a copy of the shared info, so the person's other printing
-    // keeps its own paper.
-    let info: Retained<NSPrintInfo> = unsafe { msg_send![&*info, copy] };
-    info.setPaperSize(NSSize::new(page.0 as f64, page.1 as f64));
-    info.setTopMargin(0.);
-    info.setBottomMargin(0.);
-    info.setLeftMargin(0.);
-    info.setRightMargin(0.);
-    info.setHorizontallyCentered(true);
-    info.setVerticallyCentered(true);
-    // SAFETY: PDFKit's documented call, with its documented arguments.
-    let operation: Option<Retained<NSPrintOperation>> = unsafe { msg_send![&*document, printOperationForPrintInfo: &*info, scalingMode: SCALE_TO_FIT, autoRotate: true] };
-    let Some(operation) = operation else { return false };
-    operation.setJobTitle(Some(&NSString::from_str(title)));
-    operation.setShowsPrintPanel(true);
-    operation.setShowsProgressPanel(true);
-    let panel = operation.printPanel();
-    panel.setOptions(NSPrintPanelOptions::ShowsCopies | NSPrintPanelOptions::ShowsPageRange | NSPrintPanelOptions::ShowsPaperSize | NSPrintPanelOptions::ShowsOrientation | NSPrintPanelOptions::ShowsScaling | NSPrintPanelOptions::ShowsPreview);
-    match ns_view(window).and_then(|v| v.window()) {
-        // SAFETY: no delegate and no selector: the sheet runs and closes
-        // by itself, and AppKit holds the operation while it does.
-        Some(native) => unsafe { operation.runOperationModalForWindow_delegate_didRunSelector_contextInfo(&native, None, None, std::ptr::null_mut()) },
-        None => {
-            operation.runOperation();
-        }
-    }
-    true
-}
-
-/// Elsewhere the PDF opens in the system's viewer, which prints it.
-#[cfg(not(target_os = "macos"))]
-#[cfg_attr(target_os = "ios", allow(dead_code))]
-pub fn print_pdf(_window: &gpui::Window, bytes: &[u8], title: &str, _page: (f32, f32)) -> bool {
-    let file = std::env::temp_dir().join(format!("{}.pdf", title.replace(['/', '\\'], "-")));
-    if onyx_core::paths::write_atomic(&file, bytes).is_err() {
-        return false;
-    }
-    open(&file.to_string_lossy());
-    true
-}
-
-/// The keyboard back to the window's own view, from a system view set
-/// in it (the preview's player) that a click gave it to and that is now
-/// gone or out of sight; else no key binding of the window's is heard.
 /// Whether a panel of the system's stands on the window as a sheet, the
 /// printing panel's among them: the window under it neither scrolls nor
 /// follows the pointer while it does.
@@ -2365,14 +2316,10 @@ pub fn sheet_over(_window: &gpui::Window) -> bool {
     false
 }
 
-#[cfg(target_os = "macos")]
-pub fn keys_to_window(window: &gpui::Window) {
-    let Some(view) = ns_view(window) else { return };
-    let Some(native) = view.window() else { return };
-    native.makeFirstResponder(Some(view));
-}
-
-#[cfg(not(target_os = "macos"))]
+/// The keyboard back to the window's own view, from a system view set
+/// in it (the preview's player) that a click gave it to and that is now
+/// gone or out of sight; else no key binding of the window's is heard.
+#[cfg(target_os = "ios")]
 pub fn keys_to_window(_window: &gpui::Window) {}
 
 #[cfg(target_os = "macos")]
@@ -2382,6 +2329,89 @@ fn ns_view(window: &gpui::Window) -> Option<&objc2_app_kit::NSView> {
     let RawWindowHandle::AppKit(handle) = handle.as_raw() else { return None };
     unsafe { (handle.ns_view.as_ptr() as *const objc2_app_kit::NSView).as_ref() }
 }
+
+/// The menu of that name is the one the system lists the open windows in.
+/// gpui names it by the English word alone.
+#[cfg(target_os = "macos")]
+pub fn name_window_menu(name: &str) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app.mainMenu().and_then(|m| m.itemWithTitle(&objc2_foundation::NSString::from_str(name))).and_then(|i| i.submenu());
+    if let Some(menu) = menu {
+        app.setWindowsMenu(Some(&menu));
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn name_window_menu(_: &str) {}
+
+/// The menu of that name is the system's Help menu, which has a search of every
+/// menu at its head.
+#[cfg(target_os = "macos")]
+pub fn name_help_menu(name: &str) {
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let app = NSApplication::sharedApplication(mtm);
+    let menu = app.mainMenu().and_then(|m| m.itemWithTitle(&objc2_foundation::NSString::from_str(name))).and_then(|i| i.submenu());
+    if let Some(menu) = menu {
+        app.setHelpMenu(Some(&menu));
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn name_help_menu(_: &str) {}
+
+/// The window hears of the pointer only where the window is what the
+/// pointer is over. AppKit sends every move to the active window, wherever
+/// the pointer is, and what opens from another app's menu bar icon (a
+/// calendar, a list) does not take that from it: with the pointer on such
+/// a panel, what lay under it in the window lit up and showed its label.
+/// The window server is asked which window is in front at that point, of
+/// any app. When it is not this one the window is told once that the
+/// pointer is far outside it, and nothing more until it is back. A move
+/// with a button down is another event, and a drag goes on.
+#[cfg(target_os = "macos")]
+pub fn hover_only_in_sight() {
+    use objc2::rc::Retained;
+    use objc2_app_kit::{NSEvent, NSEventMask, NSEventType, NSWindow};
+    use objc2_foundation::NSPoint;
+    use std::ptr::NonNull;
+    thread_local! {
+        /// The window last told so, by its number.
+        static TOLD: std::cell::Cell<isize> = const { std::cell::Cell::new(0) };
+    }
+    let seen = block2::RcBlock::new(|event: NonNull<NSEvent>| -> *mut NSEvent {
+        let as_it_is = event.as_ptr();
+        let Some(mtm) = objc2::MainThreadMarker::new() else { return as_it_is };
+        let event = unsafe { event.as_ref() };
+        let Some(window) = event.window(mtm) else { return as_it_is };
+        let (ours, at) = (window.windowNumber(), window.convertPointToScreen(event.locationInWindow()));
+        if NSWindow::windowNumberAtPoint_belowWindowWithWindowNumber(at, 0, mtm) == ours {
+            TOLD.set(0);
+            return as_it_is;
+        }
+        if TOLD.replace(ours) == ours {
+            return std::ptr::null_mut();
+        }
+        let out = NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            NSEventType::MouseMoved,
+            NSPoint::new(-10000., -10000.),
+            event.modifierFlags(),
+            event.timestamp(),
+            ours,
+            None,
+            0,
+            0,
+            0.,
+        );
+        out.map_or(as_it_is, Retained::autorelease_return)
+    });
+    // Kept for as long as the app runs.
+    std::mem::forget(unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(NSEventMask::MouseMoved, &seen) });
+}
+#[cfg(not(target_os = "macos"))]
+pub fn hover_only_in_sight() {}
 
 /// A picture of the app's own window, written to `path` as a PNG, for
 /// looking at a state from a script (`ONYX_SHOT`). A process may capture
@@ -2460,6 +2490,14 @@ pub fn shoot_window(window: &gpui::Window, path: &std::path::Path) -> Result<(),
 #[cfg(not(target_os = "macos"))]
 pub fn shoot_window(_window: &gpui::Window, _path: &std::path::Path) -> Result<(), String> {
     Err("a picture of the window is only taken on macOS".into())
+}
+
+/// The app in front of the others with the keyboard. A copy a script drives
+/// leaves both where they are.
+pub fn to_front(cx: &gpui::App) {
+    if std::env::var_os("ONYX_GO").is_none() {
+        cx.activate(true);
+    }
 }
 
 /// The window kept over every other app's, for a probe.
@@ -2886,9 +2924,41 @@ pub fn by_this_press(ago: std::time::Duration) -> bool {
     ago <= since + Duration::from_millis(20)
 }
 
+/// What went wrong, in the person's language where it is one of the few that
+/// happen to everyone; any other as the system says it. A failure is handed
+/// on as words from where it happened, which end in the system's number.
+pub fn why(words: String) -> String {
+    let number = |words: &str| words.strip_suffix(')')?.rsplit_once(" (os error ")?.1.parse::<i32>().ok();
+    let Some(number) = number(&words) else { return words };
+    use std::io::ErrorKind::*;
+    match std::io::Error::from_raw_os_error(number).kind() {
+        PermissionDenied => crate::i18n::t("No permission"),
+        StorageFull | QuotaExceeded => crate::i18n::t("The disk is full"),
+        NotFound => crate::i18n::t("Not found"),
+        ReadOnlyFilesystem => crate::i18n::t("The disk is read-only"),
+        _ => return words,
+    }
+    .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{in_files, kept_in};
+
+    /// A failure of the system's is said in the window's words where it is
+    /// a common one, and as it came where it is not.
+    #[test]
+    fn a_common_failure_is_said_in_words_of_our_own() {
+        let words = |kind: std::io::ErrorKind| {
+            (1..200).map(std::io::Error::from_raw_os_error).find(|e| e.kind() == kind).map(|e| super::why(e.to_string()))
+        };
+        assert_eq!(words(std::io::ErrorKind::PermissionDenied).as_deref(), Some(crate::i18n::t("No permission")));
+        assert_eq!(words(std::io::ErrorKind::NotFound).as_deref(), Some(crate::i18n::t("Not found")));
+        assert_eq!(words(std::io::ErrorKind::StorageFull).as_deref(), Some(crate::i18n::t("The disk is full")));
+        let other = std::io::Error::from_raw_os_error(9999).to_string();
+        assert_eq!(super::why(other.clone()), other);
+        assert_eq!(super::why("A note (draft)".into()), "A note (draft)");
+    }
 
     #[test]
     fn a_folder_chosen_in_files_reads_as_files_has_it() {

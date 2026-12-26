@@ -20,6 +20,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use cursors::Cursor;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{input, ActiveTheme as _};
@@ -38,7 +39,8 @@ mod writing;
 pub use cards::{Layout, LayoutAt};
 pub use cells::{CellAt, Scope, TableFacts};
 pub use picture::{Seen, Viewing};
-pub use writing::{Aids, MenuIssue, Words};
+pub use writing::{MenuIssue, Words};
+pub(crate) use crate::note::{AssetDrag, Here, List, Look};
 pub(crate) use writing::Capitals;
 
 actions!(
@@ -157,30 +159,6 @@ pub struct FrameMenu {
     pub selection: bool,
 }
 
-/// A file of the vault's assets on its way from the sidebar: dropped on
-/// the page, the note links to it there.
-#[derive(Clone)]
-pub struct AssetDrag(pub PathBuf, pub SharedString);
-
-impl Render for AssetDrag {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let theme = cx.theme();
-        div()
-            .px(px(10.))
-            .h(px(28.))
-            .flex()
-            .items_center()
-            .rounded(px(8.))
-            .bg(theme.popover)
-            .border_1()
-            .border_color(theme.border)
-            .shadow_md()
-            .text_size(px(12.5))
-            .text_color(theme.foreground)
-            .child(self.1.clone())
-    }
-}
-
 /// A picture's corners on the canvas, as round as Craft's, and a frame's.
 /// A line's own color with nothing of it showing, the fill under a line
 /// drawn alone: gpui blends a border into its fill in plain color as it
@@ -218,6 +196,8 @@ pub enum EditorEvent {
     /// A right click: where, and what it was on. The window makes the
     /// menu, as it does every menu.
     Menu(Point<Pixels>, MenuAt),
+    /// The menu of a file shown in a tab, from its bar.
+    FileMenu(Point<Pixels>),
     /// A picture opened in the viewer, over the window.
     View(picture::Viewing),
     /// The find's places changed with nothing typed: a PDF's words read.
@@ -265,62 +245,8 @@ fn link_href(href: &str) -> String {
     }
 }
 
-/// The faces and size a note is set in, from the settings.
-#[derive(Clone, PartialEq)]
-pub struct Look {
-    pub text_family: SharedString,
-    pub mono_family: SharedString,
-    /// Code's face among words, where it is not `mono_family`: a smaller,
-    /// lighter cut of it (`fonts::cut_mono`), so code stands no larger or
-    /// heavier than the words around it.
-    pub inline_family: Option<SharedString>,
-    pub text_px: f32,
-    /// Code's size: a block, a span, a table, a note as written.
-    pub mono_px: f32,
-    /// The faces behind each, for the characters it lacks (`fonts::cjk_fallbacks`).
-    pub text_fallbacks: Option<FontFallbacks>,
-    pub mono_fallbacks: Option<FontFallbacks>,
-    /// The face Chinese, Japanese and Korean are set in, wherever they
-    /// stand, and the faces behind it (`fonts::split_cjk`).
-    pub cjk_family: SharedString,
-    pub cjk_fallbacks: Option<FontFallbacks>,
-}
-
-impl Default for Look {
-    fn default() -> Self {
-        Self { text_family: "Source Serif 4".into(), mono_family: "JetBrains Mono".into(), inline_family: None, text_px: 16., mono_px: 14., text_fallbacks: None, mono_fallbacks: None, cjk_family: "Noto Serif SC".into(), cjk_fallbacks: None }
-    }
-}
-
-impl Look {
-    /// The face a note's words are set in, with the faces behind it: for
-    /// words outside a note that are set as its words are (a page's
-    /// greeting), so their Chinese is in the note's CJK face and not the
-    /// system's.
-    pub fn words(&self) -> Font {
-        Font { family: self.text_family.clone(), features: FontFeatures::default(), fallbacks: self.text_fallbacks.clone(), weight: FontWeight::NORMAL, style: FontStyle::Normal }
-    }
-
-    /// Words set as a note's are, in `ink`: the English face, and each
-    /// stretch of Chinese, Japanese or Korean in the CJK face chosen
-    /// (`fonts::split_cjk`), as the editor cuts a line. Named only as a
-    /// fallback behind the English face, the CJK face was never found:
-    /// the system looks a fallback up among its own faces, not the app's,
-    /// so a page's greeting took the system's Chinese whatever was chosen,
-    /// and on an iPad Hiragino's, with 仓库 from yet another face.
-    pub fn styled(&self, text: impl Into<SharedString>, ink: Hsla) -> StyledText {
-        self.styled_at(text, ink, FontWeight::NORMAL)
-    }
-
-    /// `styled` at a weight: a locked note's name, bold.
-    pub fn styled_at(&self, text: impl Into<SharedString>, ink: Hsla, weight: FontWeight) -> StyledText {
-        let text: SharedString = text.into();
-        let run = TextRun { len: text.len(), font: Font { weight, ..self.words() }, color: ink, background_color: None, underline: None, strikethrough: None };
-        let runs = crate::fonts::split_cjk(&text, vec![run], &self.cjk_family, &self.cjk_fallbacks);
-        StyledText::new(text).with_runs(runs)
-    }
-}
-
+/// A table's handles and a picture's bar coming in under the pointer.
+const HANDLES_IN: Duration = Duration::from_millis(120);
 /// A table's corners, as a code plate's.
 const TABLE_R: f32 = 8.;
 const BLINK: Duration = Duration::from_millis(530);
@@ -328,27 +254,6 @@ const BLINK: Duration = Duration::from_millis(530);
 /// of the page's edge fade, which counts as out of sight (`FADE_H` in
 /// the shell). The two change together.
 const SCROLL_MARGIN: f32 = 28.;
-
-/// `ONYX_TRACE=1` prints what each layout and paint costs, for a probe.
-pub(crate) fn tracing() -> bool {
-    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *ON.get_or_init(|| std::env::var_os("ONYX_TRACE").is_some())
-}
-
-fn trace(what: &str, since: Instant) {
-    if tracing() {
-        eprintln!("trace {what} {:.2}ms", since.elapsed().as_secs_f64() * 1000.);
-    }
-}
-
-/// A stamp on the app's own clock, for the gap between an event and the paint after it.
-pub(crate) fn stamp(what: &str) {
-    if tracing() {
-        static EPOCH: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
-        let t = EPOCH.get_or_init(Instant::now).elapsed().as_secs_f64() * 1000.;
-        eprintln!("stamp {t:.1} {what}");
-    }
-}
 
 /// What the system's keyboard asks of the editor between two frames, for
 /// a probe: how many asks, and how long they took together. On an iPhone
@@ -359,7 +264,7 @@ static ASKS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0)
 static ASK_NS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn asked() -> Asked {
-    Asked(tracing().then(Instant::now))
+    Asked(crate::trace::on().then(Instant::now))
 }
 
 impl Drop for Asked {
@@ -373,7 +278,7 @@ impl Drop for Asked {
 
 /// The asks since the last telling, said once a frame while there are any.
 pub(crate) fn tell_asks() {
-    if tracing() {
+    if crate::trace::on() {
         let (n, ns) = (ASKS.swap(0, std::sync::atomic::Ordering::Relaxed), ASK_NS.swap(0, std::sync::atomic::Ordering::Relaxed));
         if n > 0 {
             eprintln!("trace asks n={n} {:.2}ms", ns as f64 / 1e6);
@@ -444,7 +349,7 @@ pub struct Editor {
     /// (`set_sides`).
     sides: f32,
     /// The pointer's shape over the page, and where it last was.
-    pointer: CursorStyle,
+    pointer: Cursor,
     pointer_at: (f32, f32),
     read_only: bool,
     /// The phrase the find bar looks for, every place it is in the note,
@@ -490,26 +395,6 @@ pub struct Editor {
     cards: HashMap<(String, usize), Entity<crate::card::Card>>,
     /// A large card's bar, by its card.
     card_bars: HashMap<(String, usize), Entity<crate::embed::Embed>>,
-}
-
-/// What the words at the caret have (`Editor::here`): a heading's size,
-/// the marks around them, their line's kind, whether there is a change to
-/// take back or do again, and whether a piece is selected, which takes
-/// none of it.
-#[derive(Clone, Copy, Default, PartialEq, Debug)]
-pub(crate) struct Here {
-    pub heading: usize,
-    pub bold: bool,
-    pub italic: bool,
-    pub underline: bool,
-    pub strike: bool,
-    pub code: bool,
-    pub link: bool,
-    pub list: Option<ListKind>,
-    pub quote: bool,
-    pub undo: bool,
-    pub redo: bool,
-    pub piece: bool,
 }
 
 /// The kinds of list a line is made an item of (`Editor::toggle_list`).
@@ -660,7 +545,7 @@ impl Editor {
             origin: Point::default(),
             foot: None,
             sides: 0.,
-            pointer: CursorStyle::IBeam,
+            pointer: Cursor::Text,
             pointer_at: (0., 0.),
             read_only: false,
             find_query: String::new(),
@@ -1020,7 +905,7 @@ impl Editor {
     /// back up. Under a picture, a file, a card or a table the note ends
     /// in, a line of its own to write on is opened first.
     fn press_below(&mut self, shift: bool, window: &mut Window, cx: &mut Context<Self>) {
-        stamp("press below");
+        crate::trace::stamp("press below");
         if !self.focus.is_focused(window) {
             window.focus(&self.focus, cx);
         }
@@ -1177,7 +1062,7 @@ impl Editor {
     /// After every change: the text read again, numbered lists put
     /// right, the caret shown, the view around told.
     fn after_edit(&mut self, cx: &mut Context<Self>) {
-        stamp("after_edit");
+        crate::trace::stamp("after_edit");
         // A word an input method was composing is not where it was once the
         // text changed under it: kept, its place was read past a line's end
         // at the next key, and the app quit (Emaki).
@@ -1185,14 +1070,14 @@ impl Editor {
         let started = Instant::now();
         self.reanalyze();
         self.renumber();
-        trace("after_edit(analyze+renumber)", started);
+        crate::trace::cost("after_edit(analyze+renumber)", started);
         if !self.find_query.is_empty() {
             self.refind();
         }
         let started = Instant::now();
         let old = self.text_changed(cx);
         self.give_capital(&old, cx);
-        trace("after_edit(writing)", started);
+        crate::trace::cost("after_edit(writing)", started);
         // A line a change made a picture's (one just typed) is one piece
         // from then on, selected whole: its words never show.
         self.hold_objects();
@@ -1272,13 +1157,6 @@ impl Editor {
 
     fn caret_shown(&self) -> bool {
         self.revealing() && self.active && ((self.blink_at.elapsed().as_millis() / BLINK.as_millis()) % 2 == 0)
-    }
-
-    /// Its window went (the menu bar note's, which is made again at each
-    /// opening): nothing draws it to say so, and its caret would blink on
-    /// for no one.
-    pub(crate) fn window_gone(&mut self) {
-        self.active = false;
     }
 
     // -- edits --------------------------------------------------------------
@@ -1628,25 +1506,6 @@ impl Editor {
         self.reanalyze();
         self.text_changed(cx);
         cx.emit(EditorEvent::Changed);
-        cx.notify();
-    }
-
-    /// The same note's text as another view of it has it (the main
-    /// window's tab and the menu bar note, `menubar.rs`): the stretch that
-    /// differs taken as one step of undo, the caret kept, and nothing
-    /// said, since the change is the other view's, which writes it.
-    pub fn follow_text(&mut self, text: &str, cx: &mut Context<Self>) {
-        let mine = self.doc.text();
-        let Some((range, with)) = one_edit(&mine, text) else { return };
-        let before = self.sel;
-        let change = (self.doc.pos_of(range.start), self.doc.pos_of(range.end), with);
-        self.doc.replace_many(vec![change], before, before);
-        self.doc.end_step();
-        self.sel = Sel { anchor: self.doc.clamp(before.anchor), head: self.doc.clamp(before.head) };
-        self.forget_capital();
-        self.marked = None;
-        self.reanalyze();
-        self.text_changed(cx);
         cx.notify();
     }
 
@@ -2001,7 +1860,11 @@ impl Editor {
             let rest = &text[body_of(text)..];
             here.heading = heading_marks(rest);
             here.quote = quote_line(text).is_some();
-            here.list = list_line(rest).map(|item| item.kind);
+            here.list = list_line(rest).map(|item| match item.kind {
+                ListKind::Bullet => List::Bullets,
+                ListKind::Ordered(_) => List::Numbers,
+                ListKind::Task(_) => List::Tasks,
+            });
         }
         here
     }
@@ -2103,29 +1966,6 @@ impl Editor {
         self.after_edit(cx);
     }
 
-    /// The link button where no window asks: the selection, or the word
-    /// under the caret, becomes a link's words with the caret where its
-    /// address goes; with neither, an empty one with the caret where its
-    /// words go (the menu bar's note).
-    pub fn make_link_inline(&mut self, cx: &mut Context<Self>) {
-        if self.locked() || self.in_cell() || self.object_selected().is_some() {
-            return;
-        }
-        let (mut a, mut b) = self.sel.range();
-        if a == b {
-            let word = self.doc.word_at(a);
-            (a, b) = (Pos::new(a.line, word.start), Pos::new(a.line, word.end));
-        }
-        if a.line != b.line {
-            return;
-        }
-        let before = self.sel;
-        let caret = if a == b { Pos::new(a.line, a.col + 1) } else { Pos::new(b.line, b.col + 3) };
-        self.doc.replace_many(vec![(a, a, "[".to_string()), (b, b, "]()".to_string())], before, Sel::caret(caret));
-        self.sel = Sel::caret(caret);
-        self.after_edit(cx);
-    }
-
     /// ⌘↩: a task's box ticked or cleared; a bullet made a task; a plain
     /// line made a task.
     fn toggle_task(&mut self, _: &ToggleTask, _: &mut Window, cx: &mut Context<Self>) {
@@ -2193,7 +2033,7 @@ impl Editor {
     }
 
     fn left(&mut self, select: bool, cx: &mut Context<Self>) {
-        stamp("key left");
+        crate::trace::stamp("key left");
         let leave = if select { None } else { self.leave_object(true) };
         let p = if let Some(p) = leave { p } else if !select && !self.sel.is_caret() { self.sel.start() } else { self.step_back(self.sel.head) };
         self.preferred_x = None;
@@ -2615,7 +2455,7 @@ impl EntityInputHandler for Editor {
     }
 
     fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, text: &str, window: &mut Window, cx: &mut Context<Self>) {
-        stamp("key typed");
+        crate::trace::stamp("key typed");
         if self.locked() {
             return;
         }
@@ -2816,7 +2656,8 @@ struct Controls {
 /// needs the app the editor is read through.
 struct PaintInfo {
     focus: FocusHandle,
-    pointer: CursorStyle,
+    pointer: Cursor,
+    held: Option<Cursor>,
     cache: Rc<RefCell<Cache>>,
     /// Each code block's first and last line, and where its plate begins.
     blocks: Vec<(usize, usize, f32)>,
@@ -3001,7 +2842,7 @@ fn paint_row(row: &Row, ox: f32, oy: f32, height: f32, full_w: Pixels, line: Opt
                 let tall = l.ascent + l.descent;
                 let _ = l.paint(point(px(ox + x), px(baseline) - l.ascent), tall, TextAlign::Left, None, window, cx);
                 let ib = Bounds::new(point(px(ox + x - MARK_ICON - 5.), px(icon_top)), size(px(MARK_ICON), px(MARK_ICON)));
-                let _ = window.paint_svg(ib, SharedString::from(*icon), None, TransformationMatrix::unit(), *color, cx);
+                let _ = window.paint_svg(ib, icon.clone(), None, TransformationMatrix::unit(), *color, cx);
             }
         }
         Row::Hidden => {}
@@ -3180,7 +3021,7 @@ impl Element for EditorElement {
         self.editor.update(cx, |e, cx| {
             let now = e.focus.is_focused(window);
             if now != e.focused {
-                stamp(if now { "editor focus gained" } else { "editor focus lost" });
+                crate::trace::stamp(if now { "editor focus gained" } else { "editor focus lost" });
             }
             let active = window.is_window_active();
             // The caret begins again as the keyboard arrives or the window
@@ -3191,7 +3032,7 @@ impl Element for EditorElement {
             e.focused = now;
             e.active = active;
         });
-        stamp("editor request_layout");
+        crate::trace::stamp("editor request_layout");
         let mut style = Style::default();
         style.size.width = relative(1.).into();
         let foot = self.editor.read(cx).foot;
@@ -3219,17 +3060,17 @@ impl Element for EditorElement {
                 e.relayout(width, window, cx);
                 e.cache.borrow().total
             });
-            if tracing() {
+            if crate::trace::on() {
                 eprintln!("trace measure width={width} known={:?} avail={:?}", known.width, available.width);
             }
-            trace("relayout", started);
+            crate::trace::cost("relayout", started);
             size(px(width), px(total.max(f32::from(window.line_height())) + foot))
         });
         (id, ())
     }
 
     fn prepaint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), window: &mut Window, cx: &mut App) -> Prepainted {
-        stamp("editor prepaint");
+        crate::trace::stamp("editor prepaint");
         let sides = px(self.editor.read(cx).sides);
         let hitbox = window.insert_hitbox(Bounds::new(point(bounds.origin.x - sides, bounds.origin.y), size(bounds.size.width + sides * 2., bounds.size.height)), HitboxBehavior::Normal);
         let far = px(cells::ADD + cells::ADD_GAP + 4.).max(sides);
@@ -3265,7 +3106,7 @@ impl Element for EditorElement {
     fn paint(&mut self, _: Option<&GlobalElementId>, _: Option<&InspectorElementId>, bounds: Bounds<Pixels>, _: &mut (), prepaint: &mut Prepainted, window: &mut Window, cx: &mut App) {
         let theme = cx.theme().clone();
         let editor = self.editor.clone();
-        stamp("paint begins");
+        crate::trace::stamp("paint begins");
         let paint_started = Instant::now();
         let (ox, oy) = (f32::from(bounds.origin.x), f32::from(bounds.origin.y));
         let info = editor.update(cx, |e, cx| {
@@ -3273,7 +3114,10 @@ impl Element for EditorElement {
             e.paint_info(point(px(ox), px(oy)), window, cx)
         });
         window.handle_input(&info.focus, ElementInputHandler::new(bounds, editor.clone()), cx);
-        window.set_cursor_style(info.pointer, if info.controls.is_some() || info.picture.is_some() { &prepaint.wide } else { &prepaint.hitbox });
+        if let Some(held) = info.held {
+            window.set_window_cursor_style(held.style());
+        }
+        window.set_cursor_style(info.pointer.style(), if info.controls.is_some() || info.picture.is_some() { &prepaint.wide } else { &prepaint.hitbox });
 
         let cache = info.cache.borrow();
         let view = window.content_mask().bounds;
@@ -3292,7 +3136,6 @@ impl Element for EditorElement {
         }
         // The tables wider than their room: where, and how far moved along.
         let mut wide: Vec<(Bounds<Pixels>, f32, f32)> = Vec::new();
-        let router = cx.try_global::<crate::scroll::Router>().map(|r| r.0.clone());
         for &(first_line, last_line) in &info.tables {
             let (Some(top), Some(last), Some(head)) = (cache.tops.get(first_line), cache.entries.get(last_line), cache.entries.get(first_line)) else { continue };
             let bottom = cache.tops[last_line] + last.height;
@@ -3302,13 +3145,12 @@ impl Element for EditorElement {
                     wide.push((room, t.grid.shift.get(), t.grid.reach()));
                     // A gesture across it moves it along, as the note's
                     // scroller would move the note (`scroll.rs`).
-                    if let Some(router) = router.as_ref() {
-                        let editor = editor.downgrade();
-                        router.name_side(room, Rc::new(move |e: &ScrollEvent, _, cx: &mut App| {
-                            let dx = f32::from(e.delta.pixel_delta(px(20.)).x);
-                            let _ = editor.update(cx, |ed, cx| ed.shift_table(first_line, dx, cx));
-                        }));
-                    }
+                    let editor = editor.downgrade();
+                    let shift = Rc::new(move |e: &ScrollEvent, _: &mut Window, cx: &mut App| {
+                        let dx = f32::from(e.delta.pixel_delta(px(20.)).x);
+                        let _ = editor.update(cx, |ed, cx| ed.shift_table(first_line, dx, cx));
+                    });
+                    gpui_component::scroll::name_side(&prepaint.over, room, shift, window, cx);
                 }
                 // At what shows of it, so its corners are round there; the
                 // frame's line of a wide table is drawn over its rows, below.
@@ -3421,7 +3263,7 @@ impl Element for EditorElement {
             editor.update(cx, |e, cx| e.settle_menu(window, cx));
             touch::listen(editor.clone(), bounds, prepaint.hitbox.clone(), prepaint.wide.clone(), window);
         }
-        trace("paint", paint_started);
+        crate::trace::cost("paint", paint_started);
 
         // The pointer: a press places the caret or takes a widget, a drag
         // selects, a press on a link follows it.
@@ -3444,7 +3286,7 @@ impl Element for EditorElement {
             // The press is the editor's: the scroller around it hears a
             // press in the margin only, which takes the keyboard back.
             cx.stop_propagation();
-            stamp("mouse down");
+            crate::trace::stamp("mouse down");
             ed.update(cx, |e, cx| {
                 cx.emit(EditorEvent::Pressed);
                 let (before, was_focused) = (e.sel, e.focus.is_focused(window));
@@ -3571,23 +3413,25 @@ impl Element for EditorElement {
                     e.pointer_at = (x, y);
                     e.point_at_table(x, y, cx);
                     e.point_at_picture(x, y, cx);
-                    let inside = window.mouse_position().x >= bounds.origin.x;
-                    let pointer = match (e.control_at(x, y), e.picture_edge_at(x, y)) {
-                        (Some(cells::Control::Edge(_)), _) => CursorStyle::ResizeColumn,
-                        (_, Some(edge)) => edge.cursor(),
-                        (Some(_), _) => CursorStyle::PointingHand,
-                        (None, None) if e.pictures_change() && e.picture_at(x, y).is_some_and(|(_, l)| e.object_line(l)) => CursorStyle::Arrow,
-                        (None, None) if e.under_words(y) => CursorStyle::IBeam,
-                        (None, None) => match e.hit(x, y) {
-                            Some(Hit::Link(_)) if inside && (e.mode == Mode::Reading || ev.modifiers.secondary(cx) || !e.writing_link(x, y)) => CursorStyle::PointingHand,
-                            Some(Hit::Task(_)) if inside && !e.read_only => CursorStyle::PointingHand,
-                            _ => CursorStyle::IBeam,
-                        },
-                    };
+                    let pointer = e.pointer_over(x, y, ev.modifiers.secondary(cx));
                     if pointer != e.pointer {
                         e.pointer = pointer;
                         cx.notify();
                     }
+                }
+            });
+        });
+        // ⌘ over a link the caret is in follows it: the pointer says so as the
+        // key goes down.
+        let ed = editor.clone();
+        window.on_modifiers_changed(move |held, _, cx| {
+            let follows = held.secondary(cx);
+            ed.update(cx, |e, cx| {
+                let (x, y) = e.pointer_at;
+                let pointer = e.pointer_over(x, y, follows);
+                if e.drag.is_none() && e.table_drag.is_none() && pointer != e.pointer {
+                    e.pointer = pointer;
+                    cx.notify();
                 }
             });
         });
@@ -3671,13 +3515,42 @@ impl Editor {
         self.finish_info(sa, caret, cell, control_on, hover_row)
     }
 
+    /// What a press at a place of the note does, for the pointer there;
+    /// `follows` while ⌘ is held.
+    fn pointer_over(&self, x: f32, y: f32, follows: bool) -> Cursor {
+        match (self.control_at(x, y), self.picture_edge_at(x, y)) {
+            (Some(cells::Control::Edge(_)), _) => Cursor::ColumnWidth,
+            (_, Some(edge)) => edge.cursor(),
+            (Some(cells::Control::RowGrip(_) | cells::Control::ColumnGrip(_)), _) => Cursor::Grab,
+            (Some(_), _) => Cursor::Press,
+            (None, None) if self.pictures_change() && self.picture_at(x, y).is_some_and(|(_, l)| self.object_line(l)) => Cursor::Arrow,
+            (None, None) if self.under_words(y) => Cursor::Text,
+            (None, None) => match self.hit(x, y) {
+                Some(Hit::Link(_)) if x >= 0. && (self.mode == Mode::Reading || follows || !self.writing_link(x, y)) => Cursor::Press,
+                Some(Hit::Task(_)) if x >= 0. && !self.read_only => Cursor::Press,
+                _ => Cursor::Text,
+            },
+        }
+    }
+
+    /// While something is held the pointer is of what is being done, wherever
+    /// it is carried: a row or a column of a table, an edge, words chosen.
+    fn held_pointer(&self) -> Option<Cursor> {
+        match &self.table_drag {
+            Some(cells::TableDrag::Width { .. }) => Some(Cursor::ColumnWidth),
+            Some(cells::TableDrag::Row { moved, .. } | cells::TableDrag::Column { moved, .. }) => moved.then_some(Cursor::Grabbing),
+            None if self.pic_drag.is_some() => Some(self.pointer),
+            None => self.drag.map(|_| Cursor::Text),
+        }
+    }
+
     fn finish_info(&mut self, _: Pos, caret: Option<Bounds<Pixels>>, cell: Option<(Bounds<Pixels>, Bounds<Pixels>)>, on: Option<cells::Control>, hover_row: Option<(f32, f32)>) -> PaintInfo {
         let origin = point(self.origin.x, self.origin.y);
         let shift = |b: Bounds<Pixels>| Bounds::new(point(origin.x + b.origin.x, origin.y + b.origin.y), b.size);
         let cache = self.cache.borrow();
         let controls = self.hover.and_then(|h| {
             let table = cells::table_box(self.table(h.first)?, &cache)?;
-            let opacity = (h.since.elapsed().as_secs_f32() / 0.12).min(1.);
+            let opacity = crate::widgets::passed(h.since, HANDLES_IN);
             Some(Controls { table, row: hover_row?, col: h.col, on, opacity })
         });
         drop(cache);
@@ -3685,6 +3558,7 @@ impl Editor {
         PaintInfo {
             focus: self.focus.clone(),
             pointer: self.pointer,
+            held: self.held_pointer(),
             cache: self.cache.clone(),
             blocks: self.analysis.code_blocks.iter().map(|b| (b.first, b.last, self.reader().column_of(&self.analysis.lines[b.first]))).collect(),
             tables: self.analysis.tables.iter().map(|t| (t.first, t.last)).collect(),
@@ -3787,7 +3661,7 @@ impl Editor {
                 let file = path.clone();
                 let image = cx
                     .background_spawn(async move {
-                        let _turn = crate::layout::DECODING.acquire().await;
+                        let _turn = crate::pictures::DECODING.acquire().await;
                         crate::layout::read_picture(&file)
                     })
                     .await;

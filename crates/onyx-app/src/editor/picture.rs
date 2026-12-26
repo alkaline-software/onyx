@@ -33,6 +33,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Instant;
 
+use cursors::Cursor;
 use gpui::*;
 
 use super::{Editor, EditorEvent, Mode};
@@ -61,12 +62,12 @@ pub(super) struct Edge {
 
 impl Edge {
     /// The pointer a window shows on the same part of its edge.
-    pub fn cursor(self) -> CursorStyle {
+    pub fn cursor(self) -> Cursor {
         match (self.x, self.y) {
-            (0, _) => CursorStyle::ResizeUpDown,
-            (_, 0) => CursorStyle::ResizeLeftRight,
-            (x, y) if x == y => CursorStyle::ResizeUpLeftDownRight,
-            _ => CursorStyle::ResizeUpRightDownLeft,
+            (0, _) => Cursor::Height,
+            (_, 0) => Cursor::Width,
+            (x, y) if x == y => Cursor::CornerDown,
+            _ => Cursor::CornerUp,
         }
     }
 }
@@ -159,6 +160,7 @@ pub(crate) struct PicFacts {
 
 /// A picture of the note, for the viewer: its file, its size in pixels,
 /// and its pixels once the canvas has read them.
+#[derive(Clone)]
 pub struct Seen {
     pub path: PathBuf,
     pub size: (u32, u32),
@@ -167,6 +169,7 @@ pub struct Seen {
 
 /// The note's pictures in the viewer: which one opens, and where it
 /// stands on the canvas, in the window, so it grows from there.
+#[derive(Clone)]
 pub struct Viewing {
     pub pictures: Vec<Seen>,
     pub at: usize,
@@ -783,7 +786,7 @@ impl Editor {
         let control = self.sized_picture(h.line)?;
         let (x, y) = self.pointer_at;
         let edge = self.pic_drag.is_some() || control.edge_at(x, y).is_some();
-        let opacity = (h.since.elapsed().as_secs_f32() / 0.12).min(1.);
+        let opacity = crate::widgets::passed(h.since, super::HANDLES_IN);
         Some(PicPaint { control, edge, opacity })
     }
 

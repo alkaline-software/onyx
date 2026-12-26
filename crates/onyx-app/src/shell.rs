@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use cursors::{Cursor, Pointer as _};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{Input, InputEvent, InputState, Textarea, TextareaState};
@@ -26,20 +27,21 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::config::Config;
+use onyx_core::you::{self, You};
 use onyx_core::{update, vault};
 
 use crate::ambient::Ambient;
-use crate::editor::{Aids, Editor, EditorEvent, Look, MenuAt, MenuIssue, Words};
-use crate::source::SourcePane;
+use crate::note::{self, Aids, LinkAsk, Look, Note, Said as Heard, Set, WeakNote};
+#[cfg(target_os = "ios")]
+use crate::note::{MenuAt, MenuIssue, SourcePress};
 use crate::emaki::{EmakiEvent, EmakiPanel};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
-use crate::panel::{self, Ask, For};
 use crate::scroll::Scrollers;
 use crate::settings::Said;
 use crate::tabs::{Item as TabItem, Tabs};
 use crate::ui_state::{Rect, UiState, VaultTabs};
-use crate::widgets::{float_shadow, hand, key_text, page_in, small_pill, swallow_click, tip, Fig, Motion, Press, SLIDE};
+use crate::widgets::{chosen, float_shadow, hand, hover_layer, key_text, lit, mix, page_in, small_pill, swallow_click, tip, Fig, Glide, Lights as _, Motion, Press, SLIDE};
 
 actions!(onyx, [ExportPdf, PrintNote, GoHome, ToggleSidebar, OpenSettings, Escape, NewNote, NewFolder, NewVault, ChooseContainer, FromObsidian, ToggleSource, ToggleEmaki, ToggleSearch, FindInNote, FindNext, FindPrev, CloseTab, ReopenTab, ZoomIn, ZoomOut, ZoomReset, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9]);
 
@@ -80,9 +82,9 @@ pub(crate) use tree::{Choice, TreeDrag};
 pub fn tree_keys(cx: &App) -> Vec<KeyBinding> {
     tree::key_bindings(cx)
 }
-pub(crate) use library::{Asset, Library, SideView};
-/// The key context of the export sheet.
-pub const EXPORT_CONTEXT: &str = "ExportSheet";
+pub(crate) use library::{Library, SideView};
+/// The most notes the search lists.
+const SEARCH_MOST: usize = 40;
 /// The key context of the search over the window, and of the find bar
 /// over the note.
 pub const SEARCH_CONTEXT: &str = "SearchPalette";
@@ -243,9 +245,24 @@ struct Notice {
     wait: bool,
 }
 
+/// A note that could not be written, and what was about to go with it.
+struct Unwritten {
+    path: PathBuf,
+    why: String,
+    then: Leaving,
+}
+
+/// What a note's words would go with.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaving {
+    Tab,
+    Window,
+    App,
+}
+
 impl Notice {
     fn bad(words: String) -> Self {
-        Notice { words, at: Instant::now(), done: None, icon: None, seen: Vec::new(), ask: None, wait: false }
+        Notice { words: crate::sys::why(words), at: Instant::now(), done: None, icon: None, seen: Vec::new(), ask: None, wait: false }
     }
 
     fn quiet(words: String, icon: &'static str) -> Self {
@@ -305,23 +322,13 @@ struct Vault {
 /// written or read, which a change on the disk is weighed against.
 struct Tab {
     path: PathBuf,
-    editor: Entity<Editor>,
+    /// The file as it is open, a note or one of the vault's assets.
+    note: Note,
     /// The file's name, in the field over the words: the tab's own, like
-    /// its editor, so a name half typed stays with its note.
+    /// its note, so a name half typed stays with it.
     title: Entity<TextareaState>,
-    dirty: bool,
-    saved: String,
-    /// The write the note's first change since the last asked for,
-    /// `SAVE_AFTER` on (`note_changed`).
-    save_due: Option<Task<()>>,
     _sub: Subscription,
     _title_sub: Subscription,
-    /// A file of the vault's assets shown in the tab, read only; the
-    /// editor holds it when it reads as markdown. None for a note.
-    asset: Option<Asset>,
-    /// The note's source, once the source pane has shown it (`source.rs`):
-    /// its own, as the editor is, with its caret, scroll and history.
-    source: Option<Entity<SourcePane>>,
 }
 
 pub struct Shell {
@@ -332,12 +339,12 @@ pub struct Shell {
     focus: FocusHandle,
     ambient: Entity<Ambient>,
     sidebar_open: bool,
-    /// The sidebar's coming or going: which, and when it began.
-    side_anim: Option<(bool, Instant)>,
+    /// The sidebar's coming or going, once it has come or gone.
+    side_anim: Option<Glide>,
     /// How wide the sidebar is, the person's own and kept, and while a
-    /// double click on its edge moves it, the width it left and when.
+    /// double click on its edge moves it, its width on the way.
     sidebar_w: Pixels,
-    side_w_anim: Option<(Pixels, Instant)>,
+    side_w_anim: Option<Glide>,
     /// The sidebar's edge is held.
     side_drag: bool,
     /// What the system keeps of the window at this frame: the status bar
@@ -374,7 +381,6 @@ pub struct Shell {
     /// window, an iPad's as the Mac's, writes, and turns it off.
     reading: bool,
     /// The press that turned it, for its button's line on the strip.
-    reading_anim: Option<(f32, Instant, u32)>,
     finger: u32,
     /// A fling is being ended by a touch of the window's own making
     /// (`end_fling`), which is no finger.
@@ -440,11 +446,10 @@ pub struct Shell {
     #[cfg(target_os = "ios")]
     pub(crate) sharing: u32,
     /// The note's source in a pane at the page's left (`source.rs`), for
-    /// every note, kept: whether it shows; its coming or going, how far
-    /// out it was then, when, and its number; its share of the card; and
-    /// whether its edge is held.
+    /// every note, kept: whether it shows; its coming or going; its share of
+    /// the card; and whether its edge is held.
     source_on: bool,
-    source_anim: Option<(f32, Instant, u32)>,
+    source_anim: Option<Glide>,
     /// The share of the card its edge was dragged to; none, and it is as
     /// wide as the note leaves it (`note_fills`).
     source_share: Option<f32>,
@@ -455,7 +460,7 @@ pub struct Shell {
     /// edge is held.
     emaki: Option<Entity<EmakiPanel>>,
     emaki_on: bool,
-    emaki_anim: Option<(f32, Instant, u32)>,
+    emaki_anim: Option<Glide>,
     /// The width its edge was dragged to; none, as the source's.
     emaki_w: Option<f32>,
     emaki_drag: bool,
@@ -480,6 +485,12 @@ pub struct Shell {
     /// The note's page, the sheet and the room beside it, as last laid
     /// out: a wheel anywhere on it is the note's.
     note_room: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// What scrolls in its notes.
+    #[cfg(not(target_os = "ios"))]
+    note_scrollers: Rc<note::Scrollers>,
+    /// Where its source's sheet was last laid out, for the wheel.
+    #[cfg(not(target_os = "ios"))]
+    source_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// The color the window's own ground was last set to, so it is set
     /// once and not at every frame.
     ground: Cell<Option<Hsla>>,
@@ -489,9 +500,9 @@ pub struct Shell {
     side_fig: Rc<RefCell<Fig>>,
     /// Whom the vault's page greets: the account's first name.
     user_name: String,
-    /// The notes card flown out from the rail: when it was asked, and
-    /// whether it is coming or going.
-    rail_fly: Option<(Instant, bool)>,
+    /// The notes card flown out from the rail: how far out it is, and
+    /// whether it is asked for.
+    rail_fly: Option<(Glide, bool)>,
     /// Where the rail's Notes and Assets were last drawn: with a card out,
     /// the layer that takes every press off it hears theirs.
     rail_tabs: Rc<Cell<[Bounds<Pixels>; 2]>>,
@@ -500,12 +511,16 @@ pub struct Shell {
     /// The search over the vault: its field, what it found, and the
     /// search under way, which the next keystroke drops.
     search_open: bool,
+    /// The note found that ↑ and ↓ are on, which ↩ opens.
+    search_at: usize,
     search_input: Entity<InputState>,
     search_scroll: ScrollHandle,
     search_results: Option<onyx_core::search::Results>,
-    /// The file each size of the person's picture is drawn from, by the
-    /// picture it was found for: two looks at the disk a draw, else.
-    avatar_files: RefCell<HashMap<u32, (String, Option<PathBuf>)>>,
+    /// The person as the studio's apps keep them (`read_you`).
+    pub(crate) you: You,
+    /// Their picture's files, each with the size it is made for, found
+    /// once: two looks at the disk a draw, else.
+    faces: Vec<(u32, PathBuf)>,
     search_task: Option<Task<()>>,
     /// The find bar over the note, and its field.
     find_open: bool,
@@ -520,6 +535,11 @@ pub struct Shell {
     find_input: Entity<InputState>,
     /// The name's field in the settings, made with their window.
     pub(crate) name_input: Option<Entity<InputState>>,
+    /// The settings window's own router, and what it says at its top of a
+    /// choice that could not be written.
+    pub(crate) settings_scrollers: Rc<Scrollers>,
+    pub(crate) settings_said: Option<SharedString>,
+    pub(crate) settings_said_at: Cell<Said>,
     /// The row a right click was on.
     pressed: Option<PathBuf>,
     /// The tree's rows chosen, cut and dragged over (`shell/tree.rs`), its
@@ -533,8 +553,10 @@ pub struct Shell {
     /// The sidebar card's view, the vault's assets as it lists them, and
     /// an asset shown over the page.
     side_view: SideView,
-    /// The last change of view: the view left, and when.
-    side_moved: Option<(SideView, Instant)>,
+    /// Where between the two it stands, 0 at Notes and 1 at Assets, and when
+    /// it was last turned.
+    side_at: Glide,
+    side_moved: Option<Instant>,
     /// Where the vaults' list rises from: the button, as it was last drawn.
     vaults_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Where a compact window's foot bar was last drawn, for More's menu to rise from.
@@ -547,6 +569,12 @@ pub struct Shell {
     /// A file a bar renamed in place, renamed at the next draw, where
     /// the window is to hand (`Shell::rename_entry`).
     pending_rename: Option<(PathBuf, String)>,
+    /// A file a note's link leads to, opened at the next draw.
+    #[cfg(not(target_os = "ios"))]
+    pending_open: Option<PathBuf>,
+    /// One of `file_choices`, picked in a menu of the note's.
+    #[cfg(not(target_os = "ios"))]
+    pending_choice: Option<(&'static str, PathBuf)>,
     /// Entries the menu bar note renamed, for everything here that knows
     /// them by their path to follow at the next frame (`moved_elsewhere`).
     pending_moves: Vec<(PathBuf, PathBuf)>,
@@ -555,9 +583,9 @@ pub struct Shell {
     /// ⌘Z brings the file back.
     gone_tabs: Vec<(PathBuf, bool, usize)>,
     /// What a note's menu was opened on (`note_menu.rs`).
+    #[cfg(target_os = "ios")]
     canvas: crate::note_menu::NoteMenu,
     /// The words the person has settled with the check.
-    words: Rc<Words>,
     /// A rename under way: the entry, and the field for its name. Or a
     /// note or a folder about to be made: where, and whether a folder;
     /// its name is asked on the same sheet, in the same field.
@@ -577,6 +605,9 @@ pub struct Shell {
     /// A vault's Delete asked, while its sheet waits for the answer, and
     /// where the keyboard is meanwhile, so Esc reaches the sheet.
     delete_ask: Option<PathBuf>,
+    /// A note its last write failed for, asked about before what holds it
+    /// goes.
+    unwritten: Option<Unwritten>,
     delete_focus: FocusHandle,
     /// From Obsidian…'s window while it is open.
     obsidian: Option<obsidian::FromObsidian>,
@@ -587,9 +618,9 @@ pub struct Shell {
     pub(crate) side_tab_w: std::cell::Cell<(f32, f32)>,
     vault_input: Entity<InputState>,
     /// The link sheet while it is up: the editor that asked, and what.
-    link_sheet: Option<(WeakEntity<Editor>, crate::editor::LinkAsk)>,
+    link_sheet: Option<(WeakNote, LinkAsk)>,
     /// A link asked for, its sheet shown at the next frame.
-    link_asked: Option<(WeakEntity<Editor>, crate::editor::LinkAsk)>,
+    link_asked: Option<(WeakNote, LinkAsk)>,
     link_words: Entity<InputState>,
     link_href: Entity<InputState>,
     /// Something to say under the strip, and when it was said.
@@ -603,12 +634,11 @@ pub struct Shell {
     in_front: bool,
     /// Files on their way to where they belong (`intake.rs`).
     pub(crate) intake: intake::Intake,
-    pub(crate) export: Option<crate::export::ExportSheet>,
     /// A picture over the window, and the keyboard while it is.
-    pub(crate) viewer: Option<crate::viewer::Viewer>,
+    #[cfg(target_os = "ios")]
+    pub(crate) viewer: Option<note::Viewer>,
+    #[cfg(target_os = "ios")]
     pub(crate) viewer_focus: FocusHandle,
-    #[cfg_attr(target_os = "ios", allow(dead_code))]
-    pub(crate) export_focus: FocusHandle,
     /// When the window's bounds were last written.
     bounds_saved: Option<Instant>,
     pub(crate) settings: Option<AnyWindowHandle>,
@@ -670,6 +700,8 @@ pub(crate) struct UpdateRow {
     /// How the last check the person asked for, or the last install,
     /// ended, until the next.
     pub outcome: Option<Outcome>,
+    /// When it was last asked for in this run.
+    pub asked: Option<Instant>,
     /// Where the note beside "Updates" is in the time it stands
     /// (`settings::passing`); `New` again at each change.
     pub said: Cell<Said>,
@@ -779,8 +811,6 @@ pub(crate) fn tree_cols() -> TreeCols {
         TreeCols { inset: library::SIDE_INSET, lead: edge, trail: edge, col: library::SIDE_COL, step: 16. }
     }
 }
-/// How long after a note's first unsaved change it is written.
-const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// The room over the tree's first row, under the card's band.
 pub(crate) const LIST_TOP: f32 = 6.;
 /// The room between a row's plate and its edge, at its top and foot.
@@ -838,6 +868,8 @@ impl Shell {
             library::forget_vaults();
             this.in_front = window.is_window_active();
             if this.in_front {
+                this.read_you(cx);
+                this.check_updates_daily(cx);
                 // What was said behind another window has its time now.
                 if let Some(n) = this.notice.as_mut().filter(|n| n.wait) {
                     n.wait = false;
@@ -924,7 +956,7 @@ impl Shell {
         cx.subscribe_in(&search_input, window, |this, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::Change => this.run_search(cx),
             InputEvent::PressEnter { .. } => {
-                if let Some(first) = this.search_results.as_ref().and_then(|r| r.notes.first()) {
+                if let Some(first) = this.search_results.as_ref().and_then(|r| r.notes.get(this.search_at)) {
                     let path = first.path.clone();
                     let query = this.search_input.read(cx).value().to_string();
                     this.open_found(path, &query, window, cx);
@@ -974,6 +1006,7 @@ impl Shell {
         // The system's edit menu over a finger's selection: each choice is
         // the action of the words that have the keyboard's focus; a marked
         // word's are the shown note's, at its caret.
+        #[cfg(target_os = "ios")]
         if let Some(mut heard) = crate::sys::listen_edit_menu() {
             cx.spawn_in(window, async move |this, cx| {
                 use futures::StreamExt as _;
@@ -992,8 +1025,8 @@ impl Shell {
                             EditChoice::Cut => Box::new(gpui_component::input::Cut),
                             EditChoice::Copy => Box::new(gpui_component::input::Copy),
                             EditChoice::Paste => Box::new(gpui_component::input::Paste),
-                            EditChoice::Select => Box::new(crate::editor::SelectWord),
-                            EditChoice::SelectAll => Box::new(crate::editor::SelectEverything),
+                            EditChoice::Select => Box::new(note::act::SelectWord),
+                            EditChoice::SelectAll => Box::new(note::act::SelectEverything),
                         };
                         window.dispatch_action(action, cx);
                     });
@@ -1047,6 +1080,10 @@ impl Shell {
             find_t: 0.,
             sheet_top: 0.,
             note_room: Default::default(),
+            #[cfg(not(target_os = "ios"))]
+            source_at: Default::default(),
+            #[cfg(not(target_os = "ios"))]
+            note_scrollers: Default::default(),
             cfg,
             motion: Motion::default(),
             scrollers: {
@@ -1059,6 +1096,7 @@ impl Shell {
             ambient: cx.new(|_| Ambient::default()),
             sidebar_open: ui.sidebar_open.unwrap_or(true),
             side_view: SideView::from_key(ui.side_view.as_deref().unwrap_or("notes")),
+            side_at: Glide::rest(0., crate::widgets::FOLD_ANIM),
             side_moved: None,
             vaults_at: Rc::default(),
             foot_at: Rc::default(),
@@ -1084,7 +1122,6 @@ impl Shell {
             keys_bar: false,
             keys_at: Rc::default(),
             reading: cfg!(target_os = "ios") && ui.reading,
-            reading_anim: None,
             finger: 0,
             fling_ending: false,
             pan: None,
@@ -1120,6 +1157,7 @@ impl Shell {
             rail_tabs: Rc::default(),
             vault_pressed: false,
             search_open: false,
+            search_at: 0,
             search_input,
             search_scroll: ScrollHandle::new(),
             search_set: (0, SharedString::default()),
@@ -1128,18 +1166,26 @@ impl Shell {
             find_focus: (0, false),
             field_asks: 0,
             search_results: None,
-            avatar_files: RefCell::default(),
+            you: You::default(),
+            faces: Vec::new(),
             search_task: None,
             find_open: false,
             find_input,
             name_input: None,
+            settings_scrollers: Rc::default(),
+            settings_said: None,
+            settings_said_at: Cell::default(),
             pressed: None,
             menu_focus: None,
             pending_rename: None,
+            #[cfg(not(target_os = "ios"))]
+            pending_open: None,
+            #[cfg(not(target_os = "ios"))]
+            pending_choice: None,
             pending_moves: Vec::new(),
             gone_tabs: Vec::new(),
+            #[cfg(target_os = "ios")]
             canvas: Default::default(),
-            words: Rc::new(Words::load()),
             rename: None,
             making: None,
             rename_input,
@@ -1148,6 +1194,7 @@ impl Shell {
             new_vault: false,
             container_at: Rc::default(),
             delete_ask: None,
+            unwritten: None,
             delete_focus: cx.focus_handle(),
             obsidian: None,
             side_tab_w: std::cell::Cell::new((0., 0.)),
@@ -1158,9 +1205,10 @@ impl Shell {
             link_href,
             notice: None,
             last_notice: None,
-            export: None,
-            export_focus: cx.focus_handle(),
+            #[cfg(target_os = "ios")]
+            #[cfg(target_os = "ios")]
             viewer: None,
+            #[cfg(target_os = "ios")]
             viewer_focus: cx.focus_handle(),
             bounds_saved: None,
             settings: None,
@@ -1188,8 +1236,7 @@ impl Shell {
             lang_at: None,
             update: UpdateRow::default(),
         };
-        shell.user_name = Self::name_of(&shell.cfg);
-        crate::sys::share_name(shell.user_name.clone());
+        shell.take_you(you::read(), cx);
         // A probe's vault stands over the remembered one.
         let probing = std::env::var_os("ONYX_VAULT").is_some();
         let vault = onyx_core::paths::from_env("ONYX_VAULT").or_else(|| ui.vault.clone()).filter(|p| p.is_dir());
@@ -1197,7 +1244,7 @@ impl Shell {
         // the folder it is in becomes the container, so it opens as before.
         if shell.cfg.app.container.is_empty() && cfg!(not(target_os = "ios")) {
             if let Some(parent) = vault.as_ref().and_then(|v| v.parent()) {
-                shell.set_container(parent.to_path_buf());
+                shell.set_container(parent.to_path_buf(), cx);
             }
         }
         // A vault remembered from another container stays shut; a probe's opens.
@@ -1225,9 +1272,7 @@ impl Shell {
                 None => {}
             }
         }
-        if shell.cfg.app.check_updates {
-            shell.check_updates_later(cx);
-        }
+        shell.check_updates_daily(cx);
         shell.read_at_login(cx);
         shell.fetch_chosen(cx);
         shell
@@ -1293,10 +1338,7 @@ impl Shell {
         self.look = Self::look_of(&self.cfg.editor, cx);
         let look = self.look.clone();
         for tab in self.tabs.iter().chain(&self.parked) {
-            tab.editor.update(cx, |ed, cx| ed.set_look(look.clone(), cx));
-            if let Some(pane) = &tab.source {
-                pane.update(cx, |p, cx| p.set_look(look.clone(), cx));
-            }
+            tab.note.set_look(&look, cx);
         }
         crate::menubar::push_look(look, cx);
     }
@@ -1324,12 +1366,10 @@ impl Shell {
             ui.save_later();
         }
         // One whose file is gone since has no place to come back to.
-        self.parked.retain(|t| t.dirty || t.path.is_file());
+        self.parked.retain(|t| t.note.dirty(cx) || t.path.is_file());
         for tab in std::mem::take(&mut self.tabs) {
-            tab.editor.update(cx, |e, cx| e.let_pictures_go(window, cx));
-            if tab.asset.is_some() {
-                Self::let_asset_go(tab.asset, window, cx);
-            } else if root.is_some() {
+            tab.note.let_go(window, cx);
+            if tab.note.is_note() && root.is_some() {
                 self.parked.push(tab);
             }
         }
@@ -1353,7 +1393,7 @@ impl Shell {
             match self.parked.iter().position(|t| t.path == path) {
                 Some(ix) => {
                     self.tabs.push(self.parked.remove(ix));
-                    if self.tabs.last().is_some_and(|t| t.dirty) {
+                    if self.tabs.last().is_some_and(|t| t.note.dirty(cx)) {
                         self.mark_changed(&path, cx);
                     }
                     back.push(path);
@@ -1527,9 +1567,8 @@ impl Shell {
     /// bar note lets it go too.
     fn vault_gone(&mut self, window: Option<&mut Window>, cx: &mut Context<Self>) {
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
-        for tab in &mut self.tabs {
-            tab.dirty = false;
-            tab.save_due = None;
+        for tab in &self.tabs {
+            tab.note.no_changes(cx);
         }
         match window {
             Some(window) => self.close_vault(window, cx),
@@ -1602,6 +1641,10 @@ impl Shell {
         if only_words && touched.is_empty() {
             return;
         }
+        #[cfg(not(target_os = "ios"))]
+        if !only_words {
+            note::library_changed(cx);
+        }
         let task = cx.background_executor().spawn(async move {
             let tree = (!only_words).then(|| vault::tree(&root));
             let texts: Vec<(PathBuf, Option<String>)> = touched.into_iter().map(|p| (p.clone(), vault::read(&p).ok())).collect();
@@ -1627,29 +1670,19 @@ impl Shell {
         .detach();
     }
 
-    /// What the disk has for an open note, read after a change there. Its
-    /// own write, come back, is nothing. A note with no changes takes it
-    /// whole. A note with changes is never replaced: what the disk has is
-    /// joined with what was typed (`merge::merge`, as Obsidian does), one
-    /// step of undo, written at the next save, and said.
+    /// What the disk has for an open note, read after a change there: the
+    /// note takes it (`Note::disk_has`), and one joined with what was typed
+    /// is said.
     fn disk_text(&mut self, path: &Path, text: String, cx: &mut Context<Self>) {
-        let Some(ix) = self.tabs.iter().position(|t| t.path == path && t.asset.is_none()) else { return };
-        let tab = &mut self.tabs[ix];
-        if tab.saved == text {
-            return;
+        let Some(note) = self.note_at(path) else { return };
+        match note.disk_has(text, cx) {
+            note::Took::Nothing | note::Took::Whole => return,
+            note::Took::Joined => {}
         }
-        let base = std::mem::replace(&mut tab.saved, text.clone());
-        if !tab.dirty {
-            tab.editor.update(cx, |e, cx| e.replace_text_quietly(&text, cx));
-            crate::menubar::follow(path, text, cx);
-            return;
-        }
-        let mine = tab.editor.read(cx).text();
-        let (merged, _) = onyx_core::merge::merge(&base, &mine, &text);
-        // One edit, so the caret and the undo stay.
-        if let Some(edit) = crate::editor::one_edit(&mine, &merged) {
-            tab.editor.update(cx, |e, cx| e.apply_edits(vec![edit], cx));
-        }
+        self.say_joined(path, cx);
+    }
+
+    fn say_joined(&mut self, path: &Path, cx: &mut Context<Self>) {
         let name = vault::title(path);
         self.say_quietly(tf("{name} changed outside Onyx; the changes are joined with yours.", &[("name", &name)]), "icons/git-merge.svg", cx);
     }
@@ -1675,7 +1708,7 @@ impl Shell {
     /// The sheet for a folder of `root`, or for the vault itself when the
     /// two are one: its mark's icon and color.
     fn open_look(&mut self, root: PathBuf, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let picker = cx.new(|cx| crate::folder_look::Picker::new(root, folder, 90., 0., window, cx));
+        let picker = cx.new(|cx| crate::folder_look::Picker::new(root, folder, 90., 0., 0., window, cx));
         let sub = cx.subscribe_in(&picker, window, |this, _, _: &crate::folder_look::Dismissed, window, cx| {
             this.folder_look = None;
             this.focus_editor_or_shell(window, cx);
@@ -1686,6 +1719,8 @@ impl Shell {
     }
 
     fn reread_tree(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_os = "ios"))]
+        note::library_changed(cx);
         if let Some(v) = self.vault.as_mut() {
             v.tree = vault::tree(&v.root);
             let root = v.root.clone();
@@ -1713,9 +1748,9 @@ impl Shell {
         self.menus.close(cx);
         // Beside the one there is; before there is one, where one is
         // likely made.
-        let rx = panel::ask(Ask { at: Some(onyx_core::paths::documents()), ..Ask::new(For::Container) }.beside(self.container()), cx);
+        let rx = crate::browser::container(self.container(), cx);
         cx.spawn_in(window, async move |this, cx| {
-            let Some(dir) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
+            let Some(dir) = rx.await else { return };
             let _ = cx.update(|window, cx| {
                 let _ = this.update(cx, |s, cx| s.take_container(dir, window, cx));
             });
@@ -1747,10 +1782,10 @@ impl Shell {
     }
 
     /// The container kept in the settings.
-    fn set_container(&mut self, dir: PathBuf) {
+    fn set_container(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         let path = crate::sys::keep_container(&dir);
         self.cfg.app.container = path.clone();
-        let _ = Config::edit(move |c| c.app.container = path);
+        self.keep(move |c| c.app.container = path, cx);
         library::forget_vaults();
     }
 
@@ -1758,7 +1793,7 @@ impl Shell {
     /// File): a vault shown from another closes.
     pub(crate) fn use_container(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.menus.close(cx);
-        self.set_container(dir.clone());
+        self.set_container(dir.clone(), cx);
         if self.vault_root().is_some_and(|v| v.parent() != Some(dir.as_path())) {
             self.close_vault(window, cx);
         }
@@ -1773,7 +1808,7 @@ impl Shell {
             self.close_vault(window, cx);
         }
         self.cfg.app.container.clear();
-        let _ = Config::edit(|c| c.app.container.clear());
+        self.keep(|c| c.app.container.clear(), cx);
         library::forget_vaults();
         cx.notify();
     }
@@ -1809,7 +1844,7 @@ impl Shell {
     /// A new vault's name asked in a tab of its own after the container's
     /// others, on the vault's page, which comes forward for it. With no
     /// container, the container is asked for first.
-    fn start_new_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn start_new_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(container) = self.container() else {
             return self.choose_container(window, cx);
         };
@@ -1848,39 +1883,38 @@ impl Shell {
     /// The link button's sheet: the link's words and its address, filled
     /// with what the editor found, the field still to fill holding the
     /// keyboard. It is shown once the frame can hand it the focus.
-    fn ask_link(&mut self, editor: WeakEntity<Editor>, ask: crate::editor::LinkAsk, cx: &mut Context<Self>) {
+    fn ask_link(&mut self, note: WeakNote, ask: LinkAsk, cx: &mut Context<Self>) {
         self.menus.close(cx);
-        self.link_asked = Some((editor, ask));
+        self.link_asked = Some((note, ask));
         cx.notify();
     }
 
     /// The sheet asked for, filled and given the keyboard, in a frame,
     /// which has the window to focus in.
     fn show_link_sheet(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((editor, ask)) = self.link_asked.take() else { return };
+        let Some((note, ask)) = self.link_asked.take() else { return };
         let (words, href) = (ask.words.clone(), ask.href.clone());
         self.link_words.update(cx, |i, cx| i.set_value(words.clone(), window, cx));
         self.link_href.update(cx, |i, cx| i.set_value(href, window, cx));
         let field = if words.is_empty() || ask.editing { &self.link_words } else { &self.link_href };
         window.focus(&field.read(cx).focus_handle(cx), cx);
-        self.link_sheet = Some((editor, ask));
+        self.link_sheet = Some((note, ask));
     }
 
     fn finish_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((editor, ask)) = self.link_sheet.take() else { return };
+        let Some((note, ask)) = self.link_sheet.take() else { return };
         let words = self.link_words.read(cx).value().to_string();
         let href = self.link_href.read(cx).value().to_string();
-        if let Some(editor) = editor.upgrade() {
-            editor.update(cx, |e, cx| e.put_link(&ask, &words, &href, cx));
-            window.focus(&editor.read(cx).focus_handle(cx), cx);
+        if let Some(note) = note.upgrade() {
+            note.put_link(&ask, &words, &href, window, cx);
         }
         cx.notify();
     }
 
     fn cancel_link(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((editor, _)) = self.link_sheet.take() else { return };
-        match editor.upgrade() {
-            Some(editor) => window.focus(&editor.read(cx).focus_handle(cx), cx),
+        let Some((note, _)) = self.link_sheet.take() else { return };
+        match note.upgrade() {
+            Some(note) => note.focus(window, cx),
             None => self.focus_editor_or_shell(window, cx),
         }
         cx.notify();
@@ -1927,45 +1961,69 @@ impl Shell {
         self.tabs.iter().position(|t| t.path == *shown)
     }
 
-    pub(crate) fn shown_editor(&self) -> Option<Entity<Editor>> {
-        self.shown_tab().map(|t| t.editor.clone())
+    /// The file showing, a note or an asset.
+    pub(crate) fn shown_file(&self) -> Option<Note> {
+        self.shown_tab().map(|t| t.note.clone())
     }
 
-    /// An editor for a note, set as every editor is, and listened to.
-    fn make_editor(&self, path: &Path, text: &str, cx: &mut Context<Self>) -> (Entity<Editor>, Subscription) {
-        let editor = cx.new(Editor::new);
-        let look = self.look.clone();
-        let root = self.vault_root().map(Path::to_path_buf);
-        let (writing, words) = (self.writing_aids(), self.words.clone());
-        editor.update(cx, |e, cx| {
-            e.set_look(look, cx);
-            e.set_place(path.to_path_buf(), root, cx);
-            e.set_writing(&writing, words, cx);
-            e.set_text(text, cx);
-            if self.reading {
-                e.set_mode(crate::editor::Mode::Reading, cx);
+    /// Whether a note is showing, and no other file.
+    fn note_shown(&self) -> bool {
+        self.shown_tab().is_some_and(|t| t.note.is_note())
+    }
+
+    /// The note at `path`, while a tab has it.
+    fn note_at(&self, path: &Path) -> Option<Note> {
+        self.tabs.iter().find(|t| t.path == path && t.note.is_note()).map(|t| t.note.clone())
+    }
+
+    /// What every file of the window is drawn and written with.
+    fn set_of(&self) -> Set {
+        Set { root: self.vault_root().map(Path::to_path_buf), look: self.look.clone(), aids: self.writing_aids(), reading: self.reading }
+    }
+
+    /// What a tab's file says, by where it is as it says it.
+    fn listen(note: &Note, cx: &mut Context<Self>) -> Subscription {
+        note.hear(cx, |this, note, said, cx| match said {
+            Heard::Changed => this.note_changed(&note.path(), cx),
+            #[cfg(target_os = "ios")]
+            Heard::Link(url) => this.open_link(&url, cx),
+            Heard::Name(name) => this.open_wikilink(&name, cx),
+            #[cfg(target_os = "ios")]
+            Heard::Menu(at, what) => this.canvas_menu(note, at, what, cx),
+            #[cfg(target_os = "ios")]
+            Heard::FileMenu(at) => {
+                this.menu_at = if crate::sys::one_file() { NameAt::Title } else { NameAt::Tab };
+                this.show_asset_menu(note.path(), at, true, cx)
             }
-        });
-        let sub = Self::listen(&editor, path.to_path_buf(), cx);
-        (editor, sub)
-    }
-
-    /// What a tab's editor says, heard by the note's path.
-    fn listen(editor: &Entity<Editor>, path: PathBuf, cx: &mut Context<Self>) -> Subscription {
-        cx.subscribe(editor, move |this, editor, ev: &EditorEvent, cx| match ev {
-            EditorEvent::Changed => this.note_changed(&path, cx),
-            EditorEvent::OpenLink(url) => this.open_link(url, cx),
-            EditorEvent::OpenNote(name) => this.open_wikilink(name, cx),
-            EditorEvent::Menu(at, what) => this.canvas_menu(editor, *at, what.clone(), cx),
-            EditorEvent::View(viewing) => this.open_viewer(viewing, cx),
-            EditorEvent::Found => cx.notify(),
-            EditorEvent::Rename(file, name) => {
-                this.pending_rename = Some((file.clone(), name.clone()));
+            #[cfg(target_os = "ios")]
+            Heard::View(viewing) => this.open_viewer(viewing, cx),
+            #[cfg(not(target_os = "ios"))]
+            Heard::Open(path) => {
+                this.pending_open = Some(path);
+                cx.notify();
+            }
+            #[cfg(not(target_os = "ios"))]
+            Heard::Choice(id, file) => {
+                this.pending_choice = Some((id, file));
+                cx.notify();
+            }
+            #[cfg(not(target_os = "ios"))]
+            Heard::Bad(words) => this.say(words, cx),
+            #[cfg(not(target_os = "ios"))]
+            Heard::Done(words, file) => match file {
+                Some(file) => this.say_done(words, file, cx),
+                None => this.say_quietly(words, "icons/check.svg", cx),
+            },
+            #[cfg(not(target_os = "ios"))]
+            Heard::Joined => this.say_joined(&note.path(), cx),
+            Heard::Drawn => cx.notify(),
+            Heard::Rename(file, name) => {
+                this.pending_rename = Some((file, name));
                 cx.notify();
             }
             // A press in a note's words is work in it: it is the file chosen.
-            EditorEvent::Pressed => this.choose(&path, cx),
-            EditorEvent::AskLink(ask) => this.ask_link(editor.downgrade(), ask.clone(), cx),
+            Heard::Pressed => this.choose(&note.path(), cx),
+            Heard::AskLink(ask) => this.ask_link(note.downgrade(), ask, cx),
         })
     }
 
@@ -2028,8 +2086,8 @@ impl Shell {
 
     /// A note opened: its tab shows, made if it was not open, at the end
     /// of its folder's pill.
-    fn open_note(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        crate::editor::stamp("open note");
+    pub(crate) fn open_note(&mut self, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        crate::trace::stamp("open note");
         if self.tabs.iter().any(|t| t.path == path) {
             self.show_tab(&path, window, cx);
             return;
@@ -2048,16 +2106,17 @@ impl Shell {
         self.fetching = None;
         match vault::read(&path) {
             Ok(text) => {
-                crate::editor::stamp("note read");
-                let (editor, sub) = self.make_editor(&path, &text, cx);
-                crate::editor::stamp("editor made");
+                crate::trace::stamp("note read");
+                let note = Note::open(&path, &text, text.clone(), self.set_of(), cx);
+                let sub = Self::listen(&note, cx);
+                crate::trace::stamp("editor made");
                 let (title, title_sub) = self.make_title(&path, window, cx);
-                crate::editor::stamp("title made");
-                self.tabs.push(Tab { path: path.clone(), editor, title, dirty: false, saved: text, save_due: None, _sub: sub, _title_sub: title_sub, asset: None, source: None });
+                crate::trace::stamp("title made");
+                self.tabs.push(Tab { path: path.clone(), note, title, _sub: sub, _title_sub: title_sub });
                 self.closed_tabs.retain(|c| *c != path);
                 self.sort_tabs();
                 self.show_tab(&path, window, cx);
-                crate::editor::stamp("tab shown");
+                crate::trace::stamp("tab shown");
             }
             Err(e) => {
                 self.say(tf("The note could not be read: {why}", &[("why", &e)]), cx);
@@ -2162,24 +2221,28 @@ impl Shell {
                 continue;
             }
             self.save_tab(ix, cx);
-            self.tabs[ix].editor.update(cx, |e, cx| e.let_pictures_go(window, cx));
-            let gone = self.tabs.remove(ix);
-            Self::let_asset_go(gone.asset, window, cx);
+            self.tabs.remove(ix).note.let_go(window, cx);
         }
     }
 
     /// A tab closed: its note is written when it has changes, and the
     /// next tab shows in its place, or with none left the vault's page.
+    /// One that could not be written stays, and is asked about.
     pub(crate) fn close_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
         let Some(ix) = self.tabs.iter().position(|t| t.path == path) else { return };
         // A name being typed is kept first; the note's path may move with it.
         self.keep_title_at(ix, window, cx);
         let path = self.tabs[ix].path.clone();
-        let path = path.as_path();
-        self.save_tab(ix, cx);
-        self.tabs[ix].editor.update(cx, |e, cx| e.let_pictures_go(window, cx));
-        let gone = self.tabs.remove(ix);
-        Self::let_asset_go(gone.asset, window, cx);
+        if let Err(why) = Self::write_tab(&self.tabs[ix], cx) {
+            return self.ask_unwritten(path, why, Leaving::Tab, window, cx);
+        }
+        self.close_tab_as_it_is(&path, window, cx);
+    }
+
+    /// A tab closed with nothing more written.
+    fn close_tab_as_it_is(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(ix) = self.tabs.iter().position(|t| t.path == path) else { return };
+        self.tabs.remove(ix).note.let_go(window, cx);
         self.closed_tabs.retain(|c| c != path);
         self.closed_tabs.push(path.to_path_buf());
         // Where tabs stay open, only a note still open; where one file is
@@ -2241,7 +2304,7 @@ impl Shell {
     /// ⌘⇧T: the tab closed last is open again and showing, and at each
     /// further press the one closed before it in this vault. One whose note is gone
     /// since, or that is open again, is passed over.
-    fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn reopen_tab(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
         while let Some(ix) = self.closed_tabs.iter().rposition(|p| p.starts_with(&root)) {
             let path = self.closed_tabs.remove(ix);
@@ -2260,64 +2323,34 @@ impl Shell {
         self.show_tab(&path, window, cx);
     }
 
-    /// An editor's text changed: its note has what the disk has not, and
-    /// is written `SAVE_AFTER` from this first change. Later changes do not
-    /// put the write off, as Obsidian's do not: typing without a pause is
-    /// a write every two seconds, never one a keystroke, and never more
-    /// than two seconds of words that only the window holds.
+    /// A note's text changed: it has what the disk has not, and is written
+    /// two seconds on (`Note::changed`).
     fn note_changed(&mut self, path: &Path, cx: &mut Context<Self>) {
         self.mark_changed(path, cx);
-        // The menu bar note, when it is this one, follows as it is typed.
-        if crate::menubar::holds(path, cx) {
-            if let Some(text) = self.text_of_tab(path, cx) {
-                crate::menubar::follow(path, text, cx);
-            }
-        }
+        cx.notify();
     }
 
-    /// A tab's note has changes: it is written `SAVE_AFTER` on.
+    /// A tab's note has changes, to be written in its turn.
     fn mark_changed(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter_mut().find(|t| t.path == path && t.asset.is_none()) else { return };
-        tab.dirty = true;
-        if tab.save_due.is_none() {
-            // Found again by its editor, which a rename meanwhile keeps.
-            let editor = tab.editor.entity_id();
-            tab.save_due = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SAVE_AFTER).await;
-                let _ = this.update(cx, |s, cx| {
-                    if let Some(ix) = s.tabs.iter().position(|t| t.editor.entity_id() == editor) {
-                        s.save_tab(ix, cx);
-                    }
-                });
-            }));
+        if let Some(note) = self.note_at(path) {
+            // Found again by its note, which a rename meanwhile keeps.
+            note.changed(cx, |s, note, cx| {
+                if let Some(ix) = s.tabs.iter().position(|t| t.note == note) {
+                    s.save_tab(ix, cx);
+                }
+            });
         }
     }
 
     /// One tab's note written now, when it has changes.
     fn save_tab(&mut self, ix: usize, cx: &mut Context<Self>) {
-        if let Some(Err(why)) = self.tabs.get_mut(ix).map(|tab| Self::write_tab(tab, cx)) {
+        if let Some(Err(why)) = self.tabs.get(ix).map(|tab| Self::write_tab(tab, cx)) {
             self.say(tf("The note could not be written: {why}", &[("why", &why)]), cx);
         }
     }
 
-    fn write_tab(tab: &mut Tab, cx: &mut Context<Self>) -> Result<(), String> {
-        // A write due is this one.
-        tab.save_due = None;
-        // An asset is never written: what shows is read from it.
-        if !tab.dirty || tab.asset.is_some() {
-            return Ok(());
-        }
-        let text = tab.editor.read(cx).text();
-        // Typed and taken back: the disk has it already.
-        if text == tab.saved {
-            tab.dirty = false;
-            return Ok(());
-        }
-        vault::write(&tab.path, &text).map_err(|e| e.to_string())?;
-        tab.dirty = false;
-        tab.saved = text.clone();
-        crate::menubar::written(&tab.path, text, cx);
-        Ok(())
+    fn write_tab(tab: &Tab, cx: &mut Context<Self>) -> Result<(), String> {
+        tab.note.write(cx).map(|_| ())
     }
 
     /// Every note with changes written: as the window is left for another
@@ -2328,32 +2361,87 @@ impl Shell {
             self.save_tab(ix, cx);
         }
         // One put by has changes only where its write failed.
-        for tab in self.parked.iter_mut().filter(|t| t.dirty) {
+        for tab in &self.parked {
             let _ = Self::write_tab(tab, cx);
         }
+    }
+
+    /// Whether the window may go, or the app with it: every note is written,
+    /// and one that could not be is asked about while its words are still
+    /// here.
+    pub(crate) fn may_go(&mut self, app: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        self.save_ui_now(window);
+        let mut failed = None;
+        for tab in self.tabs.iter().chain(&self.parked) {
+            if let Err(why) = Self::write_tab(tab, cx) {
+                failed.get_or_insert((tab.path.clone(), why));
+            }
+        }
+        let Some((path, why)) = failed.or_else(|| crate::menubar::unwritten(cx).filter(|_| app)) else { return true };
+        self.ask_unwritten(path, why, if app { Leaving::App } else { Leaving::Window }, window, cx);
+        false
+    }
+
+    fn ask_unwritten(&mut self, path: PathBuf, why: String, then: Leaving, window: &mut Window, cx: &mut Context<Self>) {
+        if self.has_note(&path) {
+            self.show_tab(&path, window, cx);
+        }
+        self.unwritten = Some(Unwritten { path, why, then });
+        window.focus(&self.delete_focus, cx);
+        cx.notify();
+    }
+
+    fn keep_unwritten(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.unwritten = None;
+        self.focus_editor_or_shell(window, cx);
+        cx.notify();
+    }
+
+    /// The words are let go of, and what was asked to close closes.
+    fn leave_unwritten(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(asked) = self.unwritten.take() else { return };
+        for tab in self.tabs.iter().chain(&self.parked).filter(|t| asked.then != Leaving::Tab || t.path == asked.path) {
+            tab.note.no_changes(cx);
+        }
+        match asked.then {
+            Leaving::Tab => {
+                self.close_tab_as_it_is(&asked.path, window, cx);
+                self.focus_editor_or_shell(window, cx);
+            }
+            Leaving::Window => window.remove_window(),
+            Leaving::App => {
+                crate::menubar::leave_unwritten(cx);
+                cx.quit();
+            }
+        }
+        cx.notify();
+    }
+
+    /// The question about a note that could not be written: which, why, and
+    /// whether it goes all the same.
+    fn render_unwritten(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let asked = self.unwritten.as_ref()?;
+        let theme = cx.theme().clone();
+        let title = tf("“{name}” could not be written.", &[("name", &vault::title(&asked.path))]);
+        let go = if asked.then == Leaving::App { t("Quit Without Saving") } else { t("Close Without Saving") };
+        let body = vec![
+            div().track_focus(&self.delete_focus).text_size(px(hand(13.))).text_color(theme.muted_foreground).child(crate::sys::why(asked.why.clone())).into_any_element(),
+            h_flex()
+                .flex_wrap()
+                .gap(px(8.))
+                .justify_end()
+                .child(small_pill("unwritten-cancel", "icons/close.svg", t("Cancel"), Press::Quiet, false, &theme).on_click(cx.listener(|this, _, window, cx| this.keep_unwritten(window, cx))))
+                .child(small_pill("unwritten-go", "icons/trash.svg", go, Press::Danger, false, &theme).on_click(cx.listener(|this, _, window, cx| this.leave_unwritten(window, cx))))
+                .into_any_element(),
+        ];
+        Some(self.render_sheet("unwritten-sheet", title.into(), body, t("Esc to cancel").into(), Self::keep_unwritten, cx))
     }
 
     // -- the menu bar note (`menubar.rs`) ---------------------------------------
 
     /// Whether a note is open here in a tab, which then writes it.
     pub(crate) fn has_note(&self, path: &Path) -> bool {
-        self.tabs.iter().any(|t| t.path == path && t.asset.is_none())
-    }
-
-    /// Typed in the menu bar note: the tab takes it, and writes it on its
-    /// own clock, as if typed here.
-    pub(crate) fn follow_from_menu(&mut self, path: &Path, text: &str, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.iter().find(|t| t.path == path && t.asset.is_none()) else { return };
-        tab.editor.update(cx, |e, cx| e.follow_text(text, cx));
-        self.mark_changed(path, cx);
-    }
-
-    /// A tab's note written now, when it has changes: as the menu bar note
-    /// closes over it.
-    pub(crate) fn save_note_now(&mut self, path: &Path, cx: &mut Context<Self>) {
-        if let Some(ix) = self.tabs.iter().position(|t| t.path == path && t.asset.is_none()) {
-            self.save_tab(ix, cx);
-        }
+        self.note_at(path).is_some()
     }
 
     /// A file renamed from a bar in the menu bar note: as one here is, its
@@ -2382,7 +2470,6 @@ impl Shell {
         }
         self.open_note(path, window, cx);
         match link {
-            Some(crate::menubar::Link::Path(url)) => self.open_link(&url, cx),
             Some(crate::menubar::Link::Note(name)) => self.open_wikilink(&name, cx),
             Some(crate::menubar::Link::File(what, file)) => self.asset_pick(&what, file, window, cx),
             Some(crate::menubar::Link::Export) => {
@@ -2467,8 +2554,8 @@ impl Shell {
                     // written in: the keyboard is in its words, unless
                     // notes only read.
                     if cfg!(target_os = "ios") && !self.reading {
-                        if let Some(editor) = self.shown_editor() {
-                            window.focus(&editor.read(cx).focus_handle(cx), cx);
+                        if let Some(note) = self.shown_file() {
+                            note.focus(window, cx);
                         }
                     }
                 }
@@ -2491,19 +2578,20 @@ impl Shell {
 
     /// A link out of the app, to the system. A probe says it and opens
     /// nothing: a copy under a script stays in its window.
-    fn open_outside(&self, target: &str) {
+    fn open_outside(&mut self, target: &str, cx: &mut Context<Self>) {
         // An iPhone's and an iPad's viewer for a file is in the window.
         let here = cfg!(target_os = "ios") && !target.contains("://") && !target.starts_with("mailto:");
         if std::env::var_os("ONYX_GO").is_some() && !here {
             eprintln!("open {target}");
-        } else {
-            crate::sys::open(target);
+        } else if let Err(why) = crate::sys::open_or_say(target) {
+            self.say(why, cx);
         }
     }
 
+    #[cfg(target_os = "ios")]
     fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
         if url.contains("://") || url.starts_with("mailto:") {
-            self.open_outside(url);
+            self.open_outside(url, cx);
             return;
         }
         // A path from the note, or a file of the vault by its name: a
@@ -2520,8 +2608,42 @@ impl Shell {
                 });
             });
         } else {
-            self.open_outside(&path.to_string_lossy());
+            self.open_outside(&path.to_string_lossy(), cx);
         }
+    }
+
+    /// A file a link leads to: a note, or a file of the vault in a tab of its
+    /// own; any other in the app the system has for it.
+    #[cfg(not(target_os = "ios"))]
+    fn open_named(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let ours = self.vault_root().is_some_and(|r| file.starts_with(r));
+        if ours || vault::is_note(&file) {
+            self.open_note(file, window, cx);
+        } else {
+            self.open_outside(&file.to_string_lossy(), cx);
+        }
+    }
+
+    /// A choice of `page_entries` or `note_choices`, for the note showing.
+    /// False for one that is a file's.
+    #[cfg(not(target_os = "ios"))]
+    fn page_pick(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(note) = self.shown_file().filter(Note::is_note) else { return false };
+        match (id, crate::insert::kind(id)) {
+            (_, Some(kind)) => crate::insert::bring(note, kind, window, cx),
+            ("page-export", _) => note.export(cx),
+            ("page-print", _) => note.print(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    /// Whether something a note opened stands over the window.
+    fn note_over(&self, _window: &Window) -> bool {
+        #[cfg(target_os = "ios")]
+        return self.viewer.is_some();
+        #[cfg(not(target_os = "ios"))]
+        note::covers(_window)
     }
 
     /// A `[[note]]` link: the note it names, or a new note of that name
@@ -2533,7 +2655,7 @@ impl Shell {
         let stem = name.split(['#', '|']).next().unwrap_or(name).trim();
         if Path::new(stem).extension().is_some_and(|_| !vault::is_note(Path::new(stem))) {
             if let Some(file) = vault::find_file(Some(&root), &from, stem) {
-                self.open_outside(&file.to_string_lossy());
+                self.open_outside(&file.to_string_lossy(), cx);
                 return;
             }
         }
@@ -2722,8 +2844,8 @@ impl Shell {
         // there before what is closing came (`note_keys`), and never
         // under a compact window's drawer.
         let away = cfg!(target_os = "ios") && (!self.note_keys || (self.compact && self.sidebar_open));
-        match self.shown_editor().filter(|_| !away) {
-            Some(editor) => window.focus(&editor.read(cx).focus_handle(cx), cx),
+        match self.shown_file().filter(|_| !away) {
+            Some(note) => note.focus(window, cx),
             None => window.focus(&self.focus, cx),
         }
     }
@@ -2745,7 +2867,7 @@ impl Shell {
         if path.is_dir() {
             items.push(Entry::choice("new-note", "icons/file-plus.svg", t("New Note")));
             items.push(Entry::choice("new-folder", "icons/folder-plus.svg", t("New Folder")));
-            items.push(Entry::choice("folder-look", "tabler/palette.svg", t("Icon and Color…")));
+            items.push(Entry::choice("folder-look", "icons/palette.svg", t("Icon and Color…")));
             items.push(Entry::Rule);
             copies(&mut items);
             items.push(Entry::Rule);
@@ -2885,8 +3007,9 @@ impl Shell {
     /// The note's words: on a link, what it goes to and what it gives the
     /// clipboard; anywhere else what a text offers, in a note that takes
     /// no change only what leaves it as it is.
-    fn canvas_menu(&mut self, editor: Entity<Editor>, at: Point<Pixels>, what: MenuAt, cx: &mut Context<Self>) {
-        let (items, file) = self.canvas.entries(editor, what, self.shown.is_some(), cx);
+    #[cfg(target_os = "ios")]
+    fn canvas_menu(&mut self, note: Note, at: Point<Pixels>, what: MenuAt, cx: &mut Context<Self>) {
+        let (items, file) = self.canvas.entries(note, what, self.shown.is_some(), cx);
         if file.is_some() {
             self.pressed = file;
         }
@@ -2901,50 +3024,34 @@ impl Shell {
 
     /// The check's settings or the words settled changed: every note hears.
     pub(crate) fn push_writing(&mut self, cx: &mut Context<Self>) {
-        let (writing, words) = (self.writing_aids(), self.words.clone());
-        for tab in self.tabs.iter().chain(&self.parked).filter(|t| t.asset.is_none()) {
-            tab.editor.update(cx, |e, cx| e.set_writing(&writing, words.clone(), cx));
+        let writing = self.writing_aids();
+        // With no note open too.
+        #[cfg(not(target_os = "ios"))]
+        note::settle(&self.look, &writing, cx);
+        for tab in self.tabs.iter().chain(&self.parked).filter(|t| t.note.is_note()) {
+            tab.note.set_writing(&writing, cx);
         }
-        crate::menubar::push_writing(writing, words, cx);
     }
 
     /// A marked word learned for every note, or let be: a spelling for
     /// as long as the app runs, a grammar's rule for good.
-    pub(crate) fn settle_issue(&mut self, issue: MenuIssue, learn: bool, cx: &mut Context<Self>) {
-        if learn {
-            if let Err(e) = onyx_core::check::learn(&issue.words) {
-                eprintln!("onyx: the word was not kept: {e}");
-            }
-            self.settle_word(|w| w.learned = onyx_core::check::learned(), cx);
-        } else if issue.spelling {
-            self.settle_word(|w| {
-                w.passed.insert(issue.words.to_lowercase());
-            }, cx);
-        } else {
-            if let Err(e) = onyx_core::check::ignore(&issue.rule, &issue.words) {
-                eprintln!("onyx: the word was not kept: {e}");
-            }
-            self.settle_word(|w| w.ignored = onyx_core::check::ignored(), cx);
-        }
+    #[cfg(target_os = "ios")]
+    fn settle_issue(&mut self, issue: MenuIssue, learn: bool, cx: &mut Context<Self>) {
+        note::settle(&issue, learn);
+        self.push_writing(cx);
     }
 
     /// A marked word's choice from the system's edit menu on an iPhone
     /// and an iPad: its correction, or the word learned or let be.
+    #[cfg(target_os = "ios")]
     fn settle_mark(&mut self, choice: crate::sys::EditChoice, cx: &mut Context<Self>) {
-        let Some(editor) = self.shown_editor() else { return };
-        let Some(issue) = editor.read(cx).issue_at_caret() else { return };
+        let Some(note) = self.shown_file() else { return };
+        let Some(issue) = note.issue_at_caret(cx) else { return };
         match choice {
-            crate::sys::EditChoice::Fix(with) => editor.update(cx, |e, cx| e.fix_issue(issue.range.clone(), &with, cx)),
+            crate::sys::EditChoice::Fix(with) => note.fix(&issue, &with, cx),
             crate::sys::EditChoice::Learn => self.settle_issue(issue, true, cx),
             _ => self.settle_issue(issue, false, cx),
         }
-    }
-
-    fn settle_word(&mut self, change: impl FnOnce(&mut Words), cx: &mut Context<Self>) {
-        let mut words = (*self.words).clone();
-        change(&mut words);
-        self.words = Rc::new(words);
-        self.push_writing(cx);
     }
 
     /// A text field's menu, handed to the field for its right click. The
@@ -2991,13 +3098,13 @@ impl Shell {
             ("tools", id) => self.tool_pick(id, window, cx),
             ("entry", "open-app") => {
                 if let Some(p) = pressed {
-                    self.open_outside(&p.to_string_lossy());
+                    self.open_outside(&p.to_string_lossy(), cx);
                 }
             }
             // Insert's menu, and its choices over an iPhone's More.
             ("insert" | "entry", id) if crate::insert::kind(id).is_some() => {
-                if let (Some(kind), Some(editor)) = (crate::insert::kind(id), self.shown_editor()) {
-                    crate::insert::bring(editor, kind, window, cx);
+                if let (Some(kind), Some(note)) = (crate::insert::kind(id), self.shown_file()) {
+                    crate::insert::bring(note, kind, window, cx);
                 }
             }
             ("marked", id) => self.marked_pick(id, window, cx),
@@ -3032,7 +3139,6 @@ impl Shell {
                     self.open_export(p, window, cx);
                 }
             }
-            ("pdf-paper" | "pdf-face" | "pdf-mono", id) => self.pick_export(what, id, window, cx),
             ("entry" | "found" | "vault", "copy-path") => {
                 if let Some(p) = pressed {
                     Self::copy_text(p.to_string_lossy(), cx);
@@ -3045,7 +3151,7 @@ impl Shell {
             }
             ("entry", "open-finder") => {
                 if let Some(p) = pressed {
-                    self.open_outside(&p.to_string_lossy());
+                    self.open_outside(&p.to_string_lossy(), cx);
                 }
             }
             ("entry", "close-tab") => {
@@ -3113,6 +3219,11 @@ impl Shell {
                     crate::sys::reveal(&p);
                 }
             }
+            #[cfg(not(target_os = "ios"))]
+            ("page", id) => {
+                self.page_pick(id, window, cx);
+            }
+            #[cfg(target_os = "ios")]
             ("canvas", id) => match self.canvas.pick(id, window, cx) {
                 crate::note_menu::Asked::Done => {}
                 crate::note_menu::Asked::Link(link) => {
@@ -3139,7 +3250,7 @@ impl Shell {
                 }
                 crate::note_menu::Asked::Learn(issue) => self.settle_issue(issue, true, cx),
                 crate::note_menu::Asked::Ignore(issue) => self.settle_issue(issue, false, cx),
-                crate::note_menu::Asked::Insert(kind, editor) => crate::insert::bring(editor, kind, window, cx),
+                crate::note_menu::Asked::Insert(kind, note) => crate::insert::bring(note, kind, window, cx),
             },
             ("edit", id) => {
                 if let Some(focus) = self.menu_focus.take() {
@@ -3205,12 +3316,9 @@ impl Shell {
     pub fn toggle_sidebar(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // From as far as the move before had got, so a second press while
         // it moves turns it back without a jump.
-        let begun = match self.side_anim {
-            Some((_, at)) if at.elapsed() < SLIDE => Instant::now() - (SLIDE - at.elapsed()),
-            _ => Instant::now(),
-        };
+        let from = self.side_t();
         self.sidebar_open = !self.sidebar_open;
-        self.side_anim = Some((self.sidebar_open, begun));
+        self.side_anim = Some(Glide::going(from, if self.sidebar_open { 1. } else { 0. }, SLIDE));
         self.save_ui(window);
         cx.notify();
     }
@@ -3260,10 +3368,8 @@ impl Shell {
                 let (from, most) = self.side_pull_from;
                 let pressed = most * f32::from(self.room.width) < ROLL && self.strip_at.get().contains(&from);
                 let coming = e.phase == BackGesturePhase::Committed || pressed;
-                // The eased clock set to where the finger left the page.
-                let done = if coming { at } else { 1. - at };
-                let passed = SLIDE.mul_f32(1. - (1. - done.clamp(0., 1.)).powf(0.2));
-                self.side_anim = Some((coming, Instant::now() - passed));
+                // On from where the finger left the page.
+                self.side_anim = Some(Glide::going(at, if coming { 1. } else { 0. }, SLIDE));
                 if coming {
                     self.sidebar_open = true;
                     self.save_ui(window);
@@ -3281,15 +3387,13 @@ impl Shell {
     /// name with it: a touch scrolls, selects, follows a link or ticks a
     /// box (`Mode::Reading`, `docs/editor.md`). A file's tab reads either way.
     pub(crate) fn toggle_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.reading_anim = Some((if self.reading { 1. } else { 0. }, Instant::now(), self.reading_anim.map_or(0, |(_, _, n)| n + 1)));
         self.set_reading(!self.reading, window, cx);
     }
 
     fn set_reading(&mut self, on: bool, window: &mut Window, cx: &mut Context<Self>) {
         self.reading = on;
-        let mode = if self.reading { crate::editor::Mode::Reading } else { crate::editor::Mode::Live };
-        for tab in self.tabs.iter().chain(&self.parked).filter(|t| t.asset.is_none()) {
-            tab.editor.update(cx, |e, cx| e.set_mode(mode, cx));
+        for tab in self.tabs.iter().chain(&self.parked).filter(|t| t.note.is_note()) {
+            tab.note.set_reading(on, cx);
         }
         if self.reading {
             // The name's field may have the keyboard, and is words now.
@@ -3391,8 +3495,8 @@ impl Shell {
         let Some(pan) = self.pan.as_mut() else { return };
         pan.gone += e.delta.pixel_delta(px(20.));
         match e.touch_phase {
-            TouchPhase::Started => pan.free = self.scrollers.nowhere(),
-            TouchPhase::Moved => {}
+            // Whose the gesture is may be told only once it has gone a little.
+            TouchPhase::Started | TouchPhase::Moved => pan.free |= self.scrollers.nowhere(),
             TouchPhase::Cancelled => self.pan = None,
             TouchPhase::Ended => {
                 let Some(pan) = self.pan.take() else { return };
@@ -3443,7 +3547,7 @@ impl Shell {
         let (dx, dy) = (f32::from(d.x), f32::from(d.y));
         if e.touch_phase == TouchPhase::Started {
             self.side_swipe = None;
-            if !self.sidebar_open || self.side_pull.is_some() || self.sidebar_moving() || self.scrollers.covered() || dx.abs() <= dy.abs() {
+            if !self.sidebar_open || self.side_pull.is_some() || self.sidebar_moving() || self.scrollers.covers() || dx.abs() <= dy.abs() {
                 return false;
             }
             // As if a frame had passed, for the first move's speed.
@@ -3456,9 +3560,8 @@ impl Shell {
             self.side_swipe = None;
             self.side_pull = None;
             let coming = if speed.abs() > 300. { speed > 0. } else { at > 0.5 };
-            // The eased clock set to where the finger left the pages.
-            let done = if coming { at } else { 1. - at };
-            self.side_anim = Some((coming, Instant::now() - SLIDE.mul_f32(1. - (1. - done.clamp(0., 1.)).powf(0.2))));
+            // On from where the finger left the pages.
+            self.side_anim = Some(Glide::going(at, if coming { 1. } else { 0. }, SLIDE));
             if !coming {
                 self.sidebar_open = false;
                 self.save_ui(window);
@@ -3535,23 +3638,12 @@ impl Shell {
         if let Some(pulled) = self.side_pull {
             return pulled;
         }
-        match self.side_anim {
-            Some((coming, at)) if at.elapsed() < SLIDE => {
-                let t = ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32());
-                if coming { t } else { 1. - t }
-            }
-            _ => {
-                if self.sidebar_open {
-                    1.
-                } else {
-                    0.
-                }
-            }
-        }
+        let to = if self.sidebar_open { 1. } else { 0. };
+        self.side_anim.filter(|g| !g.done()).map_or(to, |g| g.now())
     }
 
     fn sidebar_moving(&self) -> bool {
-        self.side_anim.is_some_and(|(_, at)| at.elapsed() < SLIDE) || self.side_w_anim.is_some_and(|(_, at)| at.elapsed() < SLIDE)
+        self.side_anim.iter().chain(&self.side_w_anim).any(|g| !g.done())
     }
 
     /// How wide the sidebar stands now, on its way there after a double
@@ -3562,10 +3654,7 @@ impl Shell {
         if self.compact {
             return (self.room.width * DRAWER).round();
         }
-        match self.side_w_anim {
-            Some((from, at)) if at.elapsed() < SLIDE => from + (self.sidebar_w - from) * ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()),
-            _ => self.sidebar_w,
-        }
+        self.side_w_anim.filter(|g| !g.done()).map_or(self.sidebar_w, |g| px(g.now()))
     }
 
     /// The pointer moved with the sidebar's edge held: the sidebar is as
@@ -3629,22 +3718,22 @@ impl Shell {
         let held = self.side_drag;
         div()
             .id("side-grip")
-            .group("side-grip")
             .absolute()
             .top(FRAME)
             .bottom(FRAME)
             .left(edge - SIDEBAR_GRIP / 2.)
             .w(SIDEBAR_GRIP)
             .occlude()
-            .cursor(CursorStyle::ResizeLeftRight)
+            .pointer(Cursor::ColumnWidth)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                     swallow_click(window, cx);
                     if ev.click_count == 2 {
                         this.side_drag = false;
-                        this.side_w_anim = this.sidebar_open.then(|| (this.sidebar_width(), Instant::now()));
+                        let from = f32::from(this.sidebar_width());
                         this.sidebar_w = this.sidebar_fit(window, cx);
+                        this.side_w_anim = this.sidebar_open.then(|| Glide::going(from, f32::from(this.sidebar_w), SLIDE));
                         if this.sidebar_open {
                             this.save_ui(window);
                         } else {
@@ -3656,8 +3745,9 @@ impl Shell {
                     cx.notify();
                 }),
             )
-            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.5)).w(px(2.)).when(held, |d| d.bg(line)).group_hover("side-grip", move |s| s.bg(line)))
-            .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(CursorStyle::ResizeLeftRight)).absolute().size_0()))
+            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.5)).w(px(2.)).bg(line.opacity(line.a * lit("side-grip").max(chosen("side-grip", held)))))
+            .child(hover_layer("side-grip"))
+            .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(Cursor::ColumnWidth.style())).absolute().size_0()))
     }
 
     /// The frame's theme: the sidebar stands on the frame, which is a dark
@@ -3709,30 +3799,19 @@ impl Shell {
         }
         let mut pieces = Vec::new();
         self.tree_pieces(&v.tree.path, &v.tree.children, 0, cx, &mut pieces);
-        // The list's box as last painted; before the first paint, more
-        // rows than any sidebar holds.
-        let view = f32::from(self.side_scroll.bounds().size.height);
-        let top = -f32::from(self.side_scroll.offset().y);
-        let (from, to) = if view > 0. { (top - TREE_OVER, top + view + TREE_OVER) } else { (0., TREE_FIRST) };
         let mut out = Vec::new();
-        let (mut y, mut gap) = (0., 0.);
-        for p in &pieces {
-            let h = p.height();
-            if y + h > from && y < to {
-                if gap > 0. {
-                    out.push(div().h(px(gap)).flex_shrink_0().into_any_element());
-                    gap = 0.;
-                }
-                out.push(self.render_piece(p, theme, cx));
-            } else {
-                gap += h;
-            }
-            y += h;
-        }
-        if gap > 0. {
-            out.push(div().h(px(gap)).flex_shrink_0().into_any_element());
-        }
+        let mut seen = crate::scroll::Seen::of(&self.side_scroll, 0., TREE_OVER);
+        self.lay_pieces(&pieces, &mut seen, theme, cx, &mut out);
         out
+    }
+
+    /// Pieces of the tree one after another, those in sight made.
+    fn lay_pieces(&self, pieces: &[Piece], seen: &mut crate::scroll::Seen, theme: &gpui_component::Theme, cx: &mut Context<Self>, out: &mut Vec<AnyElement>) {
+        for p in pieces {
+            let inside = seen.within();
+            seen.row(p.height(), out, || self.render_piece(p, inside, theme, cx));
+        }
+        seen.end(out);
     }
 
     /// The tree flattened: a row for each entry, an open folder's
@@ -3773,7 +3852,7 @@ impl Shell {
         }
     }
 
-    fn render_piece(&self, piece: &Piece, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn render_piece(&self, piece: &Piece, mut seen: crate::scroll::Seen, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         match piece {
             Piece::Row(e, depth) => self.render_row(e, *depth, theme, cx),
             Piece::Making(depth) => self.render_making(*depth, theme, cx),
@@ -3783,7 +3862,8 @@ impl Shell {
             // sight plays nothing (`Motion::amount`).
             Piece::Fold { inside, at } => {
                 let full = inside.iter().map(Piece::rows).sum::<usize>() as f32 * tree_row_h();
-                let children: Vec<AnyElement> = inside.iter().map(|p| self.render_piece(p, theme, cx)).collect();
+                let mut children = Vec::new();
+                self.lay_pieces(inside, &mut seen, theme, cx, &mut children);
                 // No id on the box: the rows in it keep theirs when it goes.
                 v_flex()
                     .flex_shrink_0()
@@ -3823,7 +3903,7 @@ impl Shell {
             .into_any_element()
     }
 
-    /// A row: the chevron (a folder), Catppuccin's icon, the name, on a
+    /// A row: the chevron (a folder), its icon, the name, on a
     /// plate while it is the open note. Every row and every fold is
     /// `flex_shrink_0`: a scroll box's children shrink to fit it
     /// otherwise, and a tree taller than the sidebar drew its folders
@@ -3849,7 +3929,10 @@ impl Shell {
             // its plate, which is lit, stands a little in from its top and
             // foot, so lit rows breathe apart, but where two chosen rows
             // join into one block.
-            let hover_bg = theme.foreground.opacity(0.07);
+            let light = format!("entry-{}", e.path.display());
+            // Chosen, or under its own menu, or with something held over it.
+            let held = self.pressed.as_ref() == Some(&e.path);
+            let ground = crate::widgets::ground(&light, chosen || held, theme.foreground.opacity(0.07), theme.foreground.opacity(if held && !chosen { 0.1 } else { 0.13 }));
             let plate = h_flex()
                 .size_full()
                 .pl(px(cols.lead + cols.step * depth as f32))
@@ -3859,9 +3942,7 @@ impl Shell {
                 .rounded(px(hand(7.)))
                 .when(chosen && joined_up, |d| d.rounded_t(px(0.)))
                 .when(chosen && joined_down, |d| d.rounded_b(px(0.)))
-                .when(chosen, |d| d.bg(theme.foreground.opacity(0.13)))
-                .when(!chosen, |d| d.group_hover("tree-row", move |s| s.bg(hover_bg)))
-                .when(self.pressed.as_ref() == Some(&e.path), |d| d.bg(theme.foreground.opacity(0.1)))
+                .bg(ground)
                 .when(e.dir && self.drops_into(&e.path), |d| d.bg(theme.primary.opacity(0.3)))
                 .children(crate::widgets::press_light(hand(7.)).filter(|_| !chosen))
                 .child(div().w(px(cols.col)).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if is_open_folder { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground))))
@@ -3873,8 +3954,7 @@ impl Shell {
                 // A note on its way from iCloud (`await_note`): a cloud
                 // that breathes on the window's clock until it is here.
                 .when(self.fetching.as_ref() == Some(&e.path), |d| {
-                    let breath = crate::ambient::pulse(0.35, 0.9, crate::ambient::phase(Duration::from_millis(1400)));
-                    d.child(Icon::default().path("icons/cloud.svg").with_size(px(hand(14.))).flex_shrink_0().text_color(theme.foreground.opacity(breath)))
+                    d.child(library::coming(hand(14.), theme.foreground))
                 })
                 // A folder's New Note and New Folder, there while the
                 // pointer is on its row (`hover_row`): no room is kept for
@@ -3901,7 +3981,7 @@ impl Shell {
                 });
             let row = div()
                 .id(id)
-                .group("tree-row")
+                .child(hover_layer(light))
                 .h(px(tree_row_h()))
                 .flex_shrink_0()
                 .when(!(chosen && joined_up), |d| d.pt(px(ROW_BREATH)))
@@ -3956,7 +4036,7 @@ impl Shell {
     /// name and the settings.
     fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
         let waiting = self.update.found.is_some();
-        let gear_dot = self.motion.presence("gear-dot", waiting, cx);
+        let gear_dot = self.motion.amount("gear-dot", waiting, cx);
         let theme = self.frame_theme(cx);
         let accent = theme.foreground.opacity(0.1);
         // The icon and the name are one button, Emaki's: to the vault's
@@ -3975,7 +4055,7 @@ impl Shell {
             .mr(px(-6.))
             .rounded(px(9.))
             .cursor_pointer()
-            .hover(move |s| s.bg(plate))
+            .lights("side-brand", plate)
             .active(move |s| s.bg(pressed))
             .children(crate::widgets::press_light(9.))
             .managed_tooltip_at(gpui_component::Placement::Bottom, |window, cx| tip(t("Home (⌘⇧H)"), window, cx))
@@ -4006,7 +4086,8 @@ impl Shell {
                 self.avatar(if self.compact { 34. } else { 28. }, &theme)
                     .id("side-avatar")
                     .cursor_pointer()
-                    .hover(|s| s.opacity(0.85))
+                    .opacity(1. - 0.15 * lit("side-avatar"))
+                    .child(hover_layer("side-avatar"))
                     .managed_tooltip(|window, cx| tip(t("Your picture and name"), window, cx))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(|this, _, window, cx| {
@@ -4038,7 +4119,7 @@ impl Shell {
                         .justify_center()
                         .cursor_pointer()
                         .text_color(theme.muted_foreground)
-                        .hover(move |s| s.bg(accent))
+                        .lights("settings-gear", accent)
                         .children(crate::widgets::press_light(hand(6.)))
                         .managed_tooltip(|window, cx| tip(t("Settings (⌘,)"), window, cx))
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -4144,32 +4225,50 @@ impl Shell {
 
     /// The person's picture on a disc, or their initial on the accent.
     pub(crate) fn avatar(&self, size: f32, theme: &gpui_component::Theme) -> Div {
-        let found = {
-            let mut files = self.avatar_files.borrow_mut();
-            match files.get(&(size as u32)) {
-                Some((for_, path)) if *for_ == self.cfg.app.avatar => path.clone(),
-                _ => {
-                    let master = PathBuf::from(&self.cfg.app.avatar);
-                    let sized = avatar_sized(&master, size as u32);
-                    let path = if sized.is_file() { sized } else { master };
-                    let path = (!self.cfg.app.avatar.is_empty() && path.is_file()).then_some(path);
-                    files.insert(size as u32, (self.cfg.app.avatar.clone(), path.clone()));
-                    path
-                }
-            }
-        };
         let disc = div().size(px(size)).rounded_full().flex_shrink_0().overflow_hidden();
-        if let Some(path) = found {
+        if let Some(path) = self.faces.iter().find(|(at, _)| *at as f32 >= size).or(self.faces.last()).map(|(_, path)| path.clone()) {
             return disc.child(img(path).size(px(size)).rounded_full().object_fit(ObjectFit::Cover));
         }
         let initial = self.user_name.chars().next().map(|c| c.to_uppercase().to_string()).unwrap_or_else(|| "O".into());
         disc.bg(theme.primary).flex().items_center().justify_center().text_size(px(size * 0.46)).font_weight(FontWeight::SEMIBOLD).text_color(theme.primary_foreground).child(initial)
     }
 
-    /// The name the window calls the person: the settings' own, or the
-    /// account's first name.
-    pub(crate) fn name_of(cfg: &Config) -> String {
-        if cfg.app.user_name.trim().is_empty() { crate::sys::user_first_name() } else { cfg.app.user_name.trim().to_string() }
+    /// The name the window calls the person: the one they gave, in any of
+    /// the studio's apps, or the account's first name.
+    pub(crate) fn name_of(you: &You) -> String {
+        if you.name.is_empty() { crate::sys::user_first_name() } else { you.name.clone() }
+    }
+
+    /// The person as the studio's apps keep them (`onyx_core::you`), read
+    /// at the launch and whenever a window comes to the front, since
+    /// another app may have changed them.
+    pub(crate) fn read_you(&mut self, cx: &mut Context<Self>) {
+        let you = you::read();
+        if you != self.you {
+            self.take_you(you, cx);
+        }
+    }
+
+    fn take_you(&mut self, you: You, cx: &mut Context<Self>) {
+        self.user_name = Self::name_of(&you);
+        self.faces = you::SIZES.iter().filter_map(|size| Some((*size, you.picture_at(*size)?))).collect();
+        self.you = you;
+        crate::sys::share_name(self.user_name.clone());
+        // The field is the settings window's; its words change only when
+        // they differ from what it holds.
+        if let Some((input, handle)) = self.name_input.clone().zip(self.settings) {
+            let name = self.you.name.clone();
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    input.update(cx, |s, cx| {
+                        if s.value().trim() != name {
+                            s.set_value(name, window, cx);
+                        }
+                    })
+                });
+            });
+        }
+        cx.notify();
     }
 
     /// Ask for a picture and keep a copy of it as the person's own. The
@@ -4180,69 +4279,50 @@ impl Shell {
         // of the photos hands over the one picture chosen.
         #[cfg(target_os = "ios")]
         {
-            let dir = onyx_core::paths::root().join("avatar");
+            let dir = onyx_core::paths::cache_dir();
             let _ = std::fs::create_dir_all(&dir);
             let rx = crate::sys::pick_picture(dir.join("chosen.png"));
             cx.spawn(async move |this, cx| {
                 let Ok(Some(from)) = rx.await else { return };
-                this.update(cx, |this, cx| this.keep_avatar(&from, cx)).ok();
-                let _ = std::fs::remove_file(&from);
+                this.update(cx, |this, cx| this.set_avatar(Some(from), cx)).ok();
             })
             .detach();
         }
         #[cfg(not(target_os = "ios"))]
-        self.pick_avatar_file(cx);
-    }
-
-    /// A picture chosen made the avatar, in Onyx's own folder at the
-    /// sizes it is drawn at.
-    fn keep_avatar(&mut self, from: &Path, cx: &mut Context<Self>) {
-        let dir = onyx_core::paths::root().join("avatar");
-        let to = dir.join(format!("{}.png", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)));
-        if let Err(e) = std::fs::create_dir_all(&dir).map_err(|e| e.to_string()).and_then(|_| avatar_keep(from, &to)) {
-            self.say(tf("The picture could not be used: {why}", &[("why", &e)]), cx);
-            return;
+        {
+            let rx = crate::browser::picture(cx);
+            cx.spawn(async move |this, cx| {
+                let Some(from) = rx.await else { return };
+                this.update(cx, |this, cx| this.set_avatar(Some(from), cx)).ok();
+            })
+            .detach();
         }
-        self.set_avatar(to.to_string_lossy().to_string(), cx);
     }
 
-    #[cfg_attr(target_os = "ios", allow(dead_code))]
-    fn pick_avatar_file(&mut self, cx: &mut Context<Self>) {
-        let rx = panel::ask(Ask::new(For::Picture), cx);
+    /// That file kept as the person's picture, or none: cut off the
+    /// window's thread, since a large photograph takes a moment.
+    pub(crate) fn set_avatar(&mut self, from: Option<PathBuf>, cx: &mut Context<Self>) {
+        let made = cx.background_executor().spawn(async move { you::set_picture(from.as_deref()) });
         cx.spawn(async move |this, cx| {
-            let Some(from) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
-            this.update(cx, |this, cx| this.keep_avatar(&from, cx)).ok();
+            let made = made.await;
+            let _ = this.update(cx, |this, cx| match made {
+                Ok(you) => this.take_you(you, cx),
+                Err(e) => this.say(tf("The picture could not be used: {why}", &[("why", &e)]), cx),
+            });
         })
         .detach();
     }
 
-    /// Take that file as the picture, or none; the copy kept before goes.
-    pub(crate) fn set_avatar(&mut self, path: String, cx: &mut Context<Self>) {
-        self.avatar_files.borrow_mut().clear();
-        let old = std::mem::replace(&mut self.cfg.app.avatar, path);
-        if !old.is_empty() && old != self.cfg.app.avatar && PathBuf::from(&old).starts_with(onyx_core::paths::root().join("avatar")) {
-            let old = PathBuf::from(old);
-            for size in AVATAR_SIZES {
-                let _ = std::fs::remove_file(avatar_sized(&old, size));
-            }
-            let _ = std::fs::remove_file(&old);
-        }
-        let avatar = self.cfg.app.avatar.clone();
-        let _ = Config::edit(move |c| c.app.avatar = avatar);
-        cx.notify();
-    }
-
-    /// The person's name as the settings' field has it.
+    /// The person's name as the settings' field has it, kept as it is typed.
     pub(crate) fn set_user_name(&mut self, name: String, cx: &mut Context<Self>) {
         let name = name.trim().to_string();
-        if name == self.cfg.app.user_name {
+        if name == self.you.name {
             return;
         }
-        self.cfg.app.user_name = name.clone();
-        self.user_name = Self::name_of(&self.cfg);
-        crate::sys::share_name(self.user_name.clone());
-        let _ = Config::edit(move |c| c.app.user_name = name);
-        cx.notify();
+        if let Err(e) = you::set_name(&name) {
+            self.say(tf("The settings could not be written: {why}", &[("why", &e)]), cx);
+        }
+        self.take_you(You { name, ..self.you.clone() }, cx);
     }
 
     // -- the rail ------------------------------------------------------------
@@ -4271,6 +4351,7 @@ impl Shell {
         let top = rail_top() + (rail_entry() + rail_gap()) * 2. + px(12.);
         let at = move |i: f32| top + (rail_entry() + rail_gap()) * i;
         let entry = |id: ElementId, glyph: AnyElement, words: SharedString, active: bool| {
+            let light = id.to_string();
             div()
                 .id(id)
                 .absolute()
@@ -4281,8 +4362,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .when(active, |d| d.bg(accent))
-                .hover(move |s| s.bg(accent.opacity(0.6)))
+                .lights_or(light, active, accent.opacity(accent.a * 0.6), accent)
                 .children(crate::widgets::press_light(9.))
                 .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(words.clone(), window, cx))
                 // The press is the entry's, not the rail's to move the
@@ -4313,20 +4393,13 @@ impl Shell {
             let (seg, pad, gap) = (hand(30.), 2., 2.);
             let (pair_w, pair_h) = (seg + pad * 2., seg * 2. + gap + pad * 2.);
             let at_of = move |v: SideView| if v == SideView::Notes { 0. } else { seg + gap };
-            let to = at_of(self.side_view);
+            let seg_at = at_of(SideView::Notes) + (at_of(SideView::Assets) - at_of(SideView::Notes)) * self.side_at.now();
             let plate = div().absolute().left_0().w(px(seg)).h(px(seg)).rounded(px(9.)).bg(accent);
-            let plate: AnyElement = match self.side_moved.filter(|(_, at)| at.elapsed() < crate::widgets::FOLD_ANIM) {
-                Some((from, _)) => {
-                    let from = at_of(from);
-                    plate.with_animation(ElementId::Name(format!("rail-plate-{}", self.side_view.key()).into()), Animation::new(crate::widgets::FOLD_ANIM).with_easing(ease_out_quint()), move |d, t| d.top(px(from + (to - from) * t))).into_any_element()
-                }
-                None => plate.top(px(to)).into_any_element(),
-            };
+            let plate = plate.top(px(seg_at)).when(!self.side_at.done(), |d| d.child(crate::widgets::next_frame()));
             let segment = |view: SideView, cx: &mut Context<Self>| {
                 let (id, icon, words) = if view == SideView::Notes { ("rail-notes", "icons/file-text.svg", t("Notes")) } else { ("rail-assets", "icons/image.svg", t("Assets")) };
                 let open = view == self.side_view;
-                let (ink, lit) = (theme.foreground, theme.muted_foreground);
-                let hover = accent.opacity(0.6);
+                let (there, by) = (chosen(id, open), lit(id));
                 div()
                     .id(id)
                     .relative()
@@ -4336,8 +4409,9 @@ impl Shell {
                     .justify_center()
                     .rounded(px(9.))
                     .cursor_pointer()
-                    .text_color(if open { ink } else { lit })
-                    .when(!open, |d| d.hover(move |s| s.bg(hover).text_color(ink)))
+                    .text_color(mix(theme.muted_foreground, theme.foreground, there.max(by)))
+                    .bg(accent.opacity(accent.a * 0.6 * by * (1. - there)))
+                    .child(hover_layer(id))
                     .children(crate::widgets::press_light(9.))
                     .managed_tooltip_at(gpui_component::Placement::Right, move |window, cx| tip(words, window, cx))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -4416,7 +4490,7 @@ impl Shell {
             .justify_center()
             .rounded(px(9.))
             .cursor_pointer()
-            .hover(move |s| s.bg(plate))
+            .lights("rail-home", plate)
             .active(move |s| s.bg(pressed))
             .children(crate::widgets::press_light(9.))
             .managed_tooltip_at(gpui_component::Placement::Right, |window, cx| tip(t("Home (⌘⇧H)"), window, cx))
@@ -4433,7 +4507,8 @@ impl Shell {
                 .left(mid - px(14.))
                 .bottom(px(18.))
                 .cursor_pointer()
-                .hover(|s| s.opacity(0.85))
+                .opacity(1. - 0.15 * lit("rail-avatar"))
+                .child(hover_layer("rail-avatar"))
                 .managed_tooltip_at(gpui_component::Placement::Right, |window, cx| tip(t("Your picture and name"), window, cx))
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press_taken = true))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -4465,14 +4540,15 @@ impl Shell {
 
     fn rail_fly_toggle(&mut self, cx: &mut Context<Self>) {
         let open = !self.rail_fly.is_some_and(|(_, open)| open);
-        self.rail_fly = Some((Instant::now(), open));
+        let mut out = self.rail_fly.map_or(Glide::rest(0., SLIDE), |(out, _)| out);
+        out.head(if open { 1. } else { 0. });
+        self.rail_fly = Some((out, open));
         cx.notify();
     }
 
     fn rail_fly_close(&mut self, cx: &mut Context<Self>) {
         if self.rail_fly.is_some_and(|(_, open)| open) {
-            self.rail_fly = Some((Instant::now(), false));
-            cx.notify();
+            self.rail_fly_toggle(cx);
         }
     }
 
@@ -4482,16 +4558,14 @@ impl Shell {
         if self.compact {
             return None;
         }
-        let (at, open) = self.rail_fly?;
-        let done = at.elapsed() >= SLIDE;
-        if !open && done {
+        let (out, open) = self.rail_fly?;
+        if !open && out.done() {
             return None;
         }
-        if !done {
+        if !out.done() {
             window.request_animation_frame();
         }
-        let t = ease_out_quint()((at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.));
-        let shown = if open { t } else { 1. - t };
+        let shown = out.now();
         let theme = self.frame_theme(cx);
         let frame = cx.theme().title_bar;
         let dark = cx.theme().mode.is_dark();
@@ -4637,16 +4711,34 @@ impl Shell {
             let res = task.await;
             this.update(cx, |this, cx| {
                 this.search_results = Some(res);
+                this.search_at = 0;
+                this.search_scroll.set_offset(point(px(0.), px(0.)));
                 cx.notify();
             })
             .ok();
         }));
     }
 
+    /// ↑ and ↓ along the notes found, from the last to the first and back.
+    fn search_step(&mut self, down: bool, cx: &mut Context<Self>) {
+        let count = self.search_results.as_ref().map_or(0, |r| r.notes.len().min(SEARCH_MOST));
+        if count == 0 {
+            return;
+        }
+        self.search_at = (self.search_at + if down { 1 } else { count - 1 }) % count;
+        self.search_scroll.scroll_to_item(self.search_at);
+        cx.notify();
+    }
+
     /// A note the search found, opened with the phrase in its find bar.
     fn open_found(&mut self, path: PathBuf, query: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.close_search(window, cx);
+        // Found by its name alone, it has nothing to find in it.
+        let within = self.search_results.as_ref().is_none_or(|r| r.notes.iter().any(|n| n.path == path && n.hits > 0));
         self.open_note(path, window, cx);
+        if !within {
+            return;
+        }
         let query = query.to_string();
         self.find_input.update(cx, |s, cx| s.set_value(query.clone(), window, cx));
         self.find_open = true;
@@ -4657,6 +4749,11 @@ impl Shell {
     }
 
     pub(crate) fn find_in_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        // A file that is no note is looked through by its own.
+        #[cfg(not(target_os = "ios"))]
+        if let Some(file) = self.shown_file().filter(|n| !n.is_note()) {
+            return file.find_in_file(window, cx);
+        }
         if self.find_open && self.find_input.read(cx).focus_handle(cx).is_focused(window) {
             self.close_find(window, cx)
         } else {
@@ -4689,8 +4786,8 @@ impl Shell {
 
     pub(crate) fn close_find(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.find_open = false;
-        if let Some(editor) = self.shown_editor() {
-            editor.update(cx, |e, cx| e.clear_find(cx));
+        if let Some(note) = self.shown_file() {
+            note.find_ends(cx);
         }
         self.focus_editor_or_shell(window, cx);
         cx.notify();
@@ -4698,8 +4795,8 @@ impl Shell {
 
     fn run_find(&mut self, cx: &mut Context<Self>) {
         let q = self.find_input.read(cx).value().to_string();
-        if let Some(editor) = self.shown_editor() {
-            editor.update(cx, |e, cx| e.set_find(&q, cx));
+        if let Some(note) = self.shown_file() {
+            note.find(&q, cx);
         }
         cx.notify();
     }
@@ -4708,8 +4805,8 @@ impl Shell {
         if !self.find_open {
             return;
         }
-        if let Some(editor) = self.shown_editor() {
-            editor.update(cx, |e, cx| e.find_step(delta, cx));
+        if let Some(note) = self.shown_file() {
+            note.find_step(delta, cx);
         }
         cx.notify();
     }
@@ -4723,7 +4820,8 @@ impl Shell {
         snippet_style.font_size = px(hand(11.5)).into();
         snippet_style.color = theme.muted_foreground;
         let mark = HighlightStyle { color: Some(theme.foreground), background_color: Some(theme.warning.opacity(0.35)), ..Default::default() };
-        res.notes.iter().take(40).enumerate().map(|(i, n)| {
+        let typed = !self.safari();
+        res.notes.iter().take(SEARCH_MOST).enumerate().map(|(i, n)| {
                                 let query = res.query.clone();
                                 let path = n.path.clone();
                                 let where_ = if n.folder.is_empty() { crate::i18n::count(n.hits, "{n} hit", "{n} hits") } else { format!("{} · {}", n.folder, crate::i18n::count(n.hits, "{n} hit", "{n} hits")) };
@@ -4735,7 +4833,7 @@ impl Shell {
                                     .gap(px(3.))
                                     .rounded(px(10.))
                                     .cursor_pointer()
-                                    .hover(|st| st.bg(theme.list_hover))
+                                    .lights_or(format!("hit-{}", path.display()), typed && i == self.search_at, theme.list_hover, theme.accent)
                                     .children(crate::widgets::press_light(10.))
                                     .on_mouse_down(MouseButton::Right, cx.listener({
                                         let path = path.clone();
@@ -4784,6 +4882,13 @@ impl Shell {
                     .id("search-panel")
                     .occlude()
                     .key_context(SEARCH_CONTEXT)
+                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                        let key = e.keystroke.key.as_str();
+                        if !e.keystroke.modifiers.modified() && matches!(key, "up" | "down") {
+                            cx.stop_propagation();
+                            this.search_step(key == "down", cx);
+                        }
+                    }))
                     .on_action(cx.listener(|this, _: &Escape, window, cx| {
                         cx.stop_propagation();
                         this.close_search(window, cx)
@@ -4854,7 +4959,7 @@ impl Shell {
         })));
         let (key, placeholder, set, focus) = if find { ("find", t("Find in this note"), self.find_set.clone(), self.find_focus) } else { ("search", t("Search your notes"), self.search_set.clone(), self.search_focus) };
         let count = find.then(|| {
-            let (n, at) = self.shown_editor().map(|e| (e.read(cx).find_count(), e.read(cx).find_at())).unwrap_or((0, 0));
+            let (n, at) = self.shown_file().map_or((0, 0), |n| n.found(cx));
             let empty = self.find_input.read(cx).value().trim().is_empty();
             let words = if empty { String::new() } else { format!("{}/{}", if n == 0 { 0 } else { at + 1 }, n) };
             // Its room only once there are words to count: the field's
@@ -4950,8 +5055,12 @@ impl Shell {
     /// under it as it comes (`find_t`).
     fn find_row(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         let t = self.find_t;
-        let tall = FIND_TOP + FIND_FOOT + if crate::widgets::in_hand() { 44. } else { 36. };
-        (t > 0.).then(|| div().w_full().h(px(tall * t)).flex_shrink_0().overflow_hidden().opacity(t).child(self.render_find_bar(cx)).when(t < 1., |d| d.child(crate::widgets::next_frame())).into_any_element())
+        (t > 0.).then(|| div().w_full().h(px(self.find_h())).flex_shrink_0().overflow_hidden().opacity(t).child(self.render_find_bar(cx)).when(t < 1., |d| d.child(crate::widgets::next_frame())).into_any_element())
+    }
+
+    /// How tall the find stands over the words now.
+    fn find_h(&self) -> f32 {
+        (FIND_TOP + FIND_FOOT + if crate::widgets::in_hand() { 44. } else { 36. }) * self.find_t
     }
 
     /// One card for every find bar of the window: the note's, the
@@ -4960,10 +5069,7 @@ impl Shell {
     fn render_find_bar(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let focus = self.find_input.read(cx).focus_handle(cx);
-        let (n, at) = self.shown_editor().map(|e| {
-            let e = e.read(cx);
-            (e.find_count(), e.find_at())
-        }).unwrap_or((0, 0));
+        let (n, at) = self.shown_file().map_or((0, 0), |n| n.found(cx));
         let empty = self.find_input.read(cx).value().trim().is_empty();
         let narrow = !self.compact && self.sheet_full_w() < FIND_NARROW;
         let count = if empty {
@@ -4991,7 +5097,7 @@ impl Shell {
                 .justify_center()
                 .cursor_pointer()
                 .text_color(theme.muted_foreground)
-                .hover(move |s| s.bg(hover))
+                .lights(id, hover)
                 .children(crate::widgets::press_light(5.))
                 .managed_tooltip(move |window, cx| tip(label.clone(), window, cx));
             crate::widgets::glass_button(d, id, icon, hand(14.), theme.muted_foreground, None, theme.mode.is_dark())
@@ -5073,7 +5179,7 @@ impl Shell {
                 .justify_center()
                 .cursor_pointer()
                 .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.press_taken = true))
-                .when(!glass, |d| d.hover(move |s| s.bg(hover)))
+                .when(!glass, |d| if plate.is_some() { d.child(hover_layer(id)).bg(theme.background.blend(hover.opacity(hover.a * lit(id)))) } else { d.lights(id, hover) })
                 .when(glass, |d| d.rounded_full().children(crate::glass::plate_as(match id {
                     "strip-close" => "close",
                     "strip-search" => "strip-search",
@@ -5163,7 +5269,7 @@ impl Shell {
                     return this.cancel_naming(window, cx);
                 }
                 if let Some(pulled) = this.side_pull.take() {
-                    crate::editor::stamp(&format!("stale pull {pulled}"));
+                    crate::trace::stamp(&format!("stale pull {pulled}"));
                     this.side_swipe = None;
                     this.side_anim = None;
                     this.sidebar_open = pulled > 0.5;
@@ -5233,18 +5339,17 @@ impl Shell {
             .border_color(theme.border)
             .shadow(crate::widgets::float_shadow(theme))
             .text_size(px(12.5))
-            .text_color(if quiet { theme.muted_foreground } else { theme.danger })
+            .text_color(if quiet { mix(theme.muted_foreground, theme.foreground, if done.is_some() || !seen.is_empty() { lit("notice") } else { 0. }) } else { theme.danger })
+            .child(hover_layer("notice"))
             .when_some(n.icon, |d, icon| d.child(Icon::default().path(icon).with_size(px(14.)).text_color(theme.muted_foreground)))
             .when_some(done, |d, file| {
-                let hover = theme.foreground;
-                d.cursor_pointer().hover(move |s| s.text_color(hover)).on_click(move |_, window, cx| {
+                d.cursor_pointer().on_click(move |_, window, cx| {
                     swallow_click(window, cx);
                     crate::sys::reveal(&file);
                 })
             })
             .when(!seen.is_empty(), |d| {
-                let hover = theme.foreground;
-                d.cursor_pointer().hover(move |s| s.text_color(hover)).children(crate::widgets::press_light(999.)).on_click(cx.listener(move |this, _, window, cx| {
+                d.cursor_pointer().children(crate::widgets::press_light(999.)).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     this.show_in_assets(seen.clone(), window, cx);
                 }))
@@ -5275,8 +5380,9 @@ impl Shell {
     }
 
     /// What the editor holds of a note open in a tab, changes and all.
+    #[cfg(target_os = "ios")]
     pub(crate) fn text_of_tab(&self, path: &Path, cx: &App) -> Option<String> {
-        self.tabs.iter().find(|t| t.path == path).map(|t| t.editor.read(cx).text())
+        self.tabs.iter().find(|t| t.path == path).map(|t| t.note.text(cx))
     }
 
     /// From the vault's page back to the tab shown last, or the row's
@@ -5346,8 +5452,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .when(!glass, |d| d.hover(move |s| s.bg(wash)).active(move |s| s.bg(wash)))
-                .when(lit && !glass, |d| d.bg(wash))
+                .when(!glass, |d| d.lights_or(id, lit, wash, wash))
                 .children(lit.then(|| crate::glass::wash(wash, 999.)).flatten())
                 .children(crate::widgets::press_light(999.))
                 .child(crate::glass::icon(icon, 22., if dim { ink.opacity(0.3) } else { ink }))
@@ -5489,7 +5594,7 @@ impl Shell {
             .items_center()
             .rounded(px(6.))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover_bg))
+            .lights("path-chip", hover_bg)
             .children(crate::widgets::press_light(6.))
             .font_family(self.look.mono_family.clone())
             // Eleven points is small print on an iPhone, where the path
@@ -5519,28 +5624,20 @@ impl Shell {
     /// source; in the source as it goes, back to the note.
     pub(crate) fn toggle_source(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A press with no note to show has nothing to change.
-        if !self.source_on && !self.shown_tab().is_some_and(|t| t.asset.is_none()) {
+        if !self.source_on && !self.note_shown() {
             return;
         }
         let was = self.panes_now();
         self.source_on = !self.source_on;
         self.pane_asked(Pane::Source, self.source_on, cx);
         self.panes_moved(was);
-        if let Some(ix) = self.shown_index().filter(|&i| self.tabs[i].asset.is_none()) {
-            let editor = self.tabs[ix].editor.clone();
-            if self.source_shown() {
-                let in_note = editor.read(cx).focus_handle(cx).is_focused(window);
-                let pane = self.source_pane(ix, window, cx);
-                if in_note {
-                    let at = editor.read(cx).caret_byte();
-                    pane.update(cx, |p, cx| p.put_caret(at, cx));
-                    window.focus(&pane.focus_handle(cx), cx);
-                }
-            } else if let Some(pane) = self.tabs[ix].source.clone() {
-                if pane.focus_handle(cx).contains_focused(window, cx) {
-                    let at = pane.read(cx).caret(cx);
-                    editor.update(cx, |e, cx| e.put_caret_at(at, window, cx));
-                }
+        if let Some(note) = self.shown_file().filter(Note::is_note) {
+            if !self.source_shown() {
+                note.back_from_source(window, cx);
+                #[cfg(not(target_os = "ios"))]
+                note.source_away(cx);
+            } else if note.focused(window, cx) {
+                note.go_to_source(&self.look, &Self::source_menu(cx), window, cx);
             }
         }
         self.save_ui(window);
@@ -5550,14 +5647,11 @@ impl Shell {
     /// How far the source pane is out, 0 to 1, eased on the window's clock.
     fn source_t(&self) -> f32 {
         let to = if self.source_shown() { 1. } else { 0. };
-        match self.source_anim {
-            Some((from, at, _)) if at.elapsed() < SLIDE => from + (to - from) * ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()),
-            _ => to,
-        }
+        self.source_anim.filter(|g| !g.done()).map_or(to, |g| g.now())
     }
 
     fn source_moving(&self) -> bool {
-        self.source_anim.is_some_and(|(_, at, _)| at.elapsed() < SLIDE)
+        self.source_anim.is_some_and(|g| !g.done())
     }
 
     /// The source pane's width when all the way out, in a card this wide:
@@ -5630,46 +5724,25 @@ impl Shell {
         }
     }
 
-    /// The tab's source pane, made the first time it shows.
-    fn source_pane(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> Entity<SourcePane> {
-        if let Some(pane) = &self.tabs[ix].source {
-            return pane.clone();
-        }
-        let editor = self.tabs[ix].editor.clone();
-        let look = self.look.clone();
-        let this = cx.entity().downgrade();
-        let pane = cx.new(|cx| SourcePane::new(&editor, look, |input| Self::source_menu(this.clone(), &editor, input), window, cx));
-        self.tabs[ix].source = Some(pane.clone());
-        pane
-    }
-
     /// A right click in the source: a marked word's corrections, then the
     /// text's own choices, acting on the pane's words; a correction is
-    /// made in the note, and so comes here.
-    fn source_menu(this: WeakEntity<Self>, editor: &Entity<Editor>, input: &Entity<gpui_component::input::EditorState>) -> crate::source::MenuAt {
-        let (editor, input) = (editor.clone(), input.clone());
-        Rc::new(move |at, window, cx| {
-            let (this, editor, input) = (this.clone(), editor.clone(), input.clone());
-            // Called from inside the editor's own update: what it does
-            // waits for that to end.
-            window.defer(cx, move |_, cx| {
-                // With nothing selected the word under the pointer is by
-                // now: the editor's own right click.
-                let selection = !input.read(cx).selected_range().is_empty();
-                let (focus, offset, text) = {
-                    let s = input.read(cx);
-                    (gpui::Focusable::focus_handle(s, cx), s.offset_at(at), s.value().to_string())
-                };
-                let issue = (editor.read(cx).text() == text).then(|| editor.read(cx).issue_at(offset)).flatten();
-                let clipboard = cx.read_from_clipboard().is_some();
-                let _ = this.update(cx, |this, cx| {
-                    let items = this.canvas.for_source(editor, focus, issue, selection, clipboard);
-                    this.menus.show("canvas", at, items);
-                    cx.notify();
-                });
+    /// made in the note, and so comes there.
+    #[cfg(target_os = "ios")]
+    fn source_menu(cx: &mut Context<Self>) -> note::SourceMenu {
+        let this = cx.entity().downgrade();
+        Rc::new(move |note: Note, press: SourcePress, cx: &mut App| {
+            let _ = this.update(cx, |this, cx| {
+                let at = press.at;
+                let items = this.canvas.for_source(note, press);
+                this.menus.show("canvas", at, items);
+                cx.notify();
             });
         })
     }
+
+    /// The source's menu is its own.
+    #[cfg(not(target_os = "ios"))]
+    fn source_menu(_: &mut Context<Self>) -> note::SourceMenu {}
 
     /// The source pane at the page's left, `w` wide at this draw: a sheet
     /// as the note's is, its words at the width it has all the way out,
@@ -5683,14 +5756,13 @@ impl Shell {
         if w < 1. {
             return None;
         }
-        let ix = self.shown_index().filter(|&i| self.tabs[i].asset.is_none())?;
-        let pane = self.source_pane(ix, window, cx);
+        let note = self.shown_file().filter(Note::is_note)?;
+        let source = note.source(&self.look, &Self::source_menu(cx), window, cx);
         let theme = cx.theme().clone();
         let shown = self.source_t();
         // The sheet's own fades at its edges, by what is left to scroll
         // past each.
-        let (state, finds) = (pane.read(cx).state.downgrade(), pane.read(cx).state.read(cx).search_session().open);
-        let room = move |cx: &App| state.upgrade().map_or((px(0.), px(0.)), |s| s.read(cx).scroll_room());
+        let (room, over) = (source.room.clone(), source.room);
         let ground = crate::look::source_ground(&theme);
         let round = px(SHEET_R - 1.);
         let foot = Corners { bottom_left: round, bottom_right: round, ..Default::default() };
@@ -5718,11 +5790,20 @@ impl Shell {
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .pt(px(SOURCE_HEAD))
                             .pb(px(BAR_INSET))
-                            .child(pane)
+                            .map(|d| {
+                                #[cfg(target_os = "ios")]
+                                return d;
+                                #[cfg(not(target_os = "ios"))]
+                                {
+                                    let at = self.source_at.clone();
+                                    d.child(canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0())
+                                }
+                            })
+                            .child(source.words)
                             // Under an open find bar its words end at the
                             // bar, with no fade of the sheet's over it.
-                            .when(!finds, |d| d.child(div().absolute().left_0().right_0().top(px(SOURCE_HEAD)).h(FADE_H).child(edge_fade_by(room.clone(), ground, true, Corners::default()))))
-                            .child(edge_fade_by(room, ground, false, foot)),
+                            .when(!source.finds, |d| d.child(div().absolute().left_0().right_0().top(px(SOURCE_HEAD)).h(FADE_H).child(edge_fade_by(move |cx| over(cx), ground, true, Corners::default()))))
+                            .child(edge_fade_by(move |cx| room(cx), ground, false, foot)),
                     ),
                 )
                 .into_any_element(),
@@ -5738,14 +5819,13 @@ impl Shell {
         let held = self.source_drag;
         div()
             .id("source-grip")
-            .group("source-grip")
             .absolute()
             .top(SHEET_MARGIN)
             .bottom(SHEET_MARGIN)
             .left(px(x + self.page_pad.0 / 2.) - SIDEBAR_GRIP / 2.)
             .w(SIDEBAR_GRIP)
             .occlude()
-            .cursor(CursorStyle::ResizeLeftRight)
+            .pointer(Cursor::ColumnWidth)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -5761,8 +5841,9 @@ impl Shell {
                     cx.notify();
                 }),
             )
-            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.)).w(px(2.)).rounded(px(1.)).when(held, |d| d.bg(line)).group_hover("source-grip", move |s| s.bg(line)))
-            .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(CursorStyle::ResizeLeftRight)).absolute().size_0()))
+            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.)).w(px(2.)).rounded(px(1.)).bg(line.opacity(line.a * lit("source-grip").max(chosen("source-grip", held)))))
+            .child(hover_layer("source-grip"))
+            .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(Cursor::ColumnWidth.style())).absolute().size_0()))
     }
 
     /// The pointer moved with the source's edge held.
@@ -5812,7 +5893,7 @@ impl Shell {
             return column;
         }
         let card = self.card_w;
-        let (source, emaki) = (if self.shown_tab().is_some_and(|t| t.asset.is_none()) { self.source_t() } else { 0. }, if self.emaki.is_some() { self.emaki_t() } else { 0. });
+        let (source, emaki) = (if self.note_shown() { self.source_t() } else { 0. }, if self.emaki.is_some() { self.emaki_t() } else { 0. });
         if source == 0. && emaki == 0. {
             return column;
         }
@@ -5855,8 +5936,8 @@ impl Shell {
     }
 
     fn keys_to_note(&self, window: &mut Window, cx: &mut Context<Self>) {
-        match self.shown_editor() {
-            Some(e) => window.focus(&e.focus_handle(cx), cx),
+        match self.shown_file() {
+            Some(note) => note.focus(window, cx),
             None => window.focus(&self.focus, cx),
         }
     }
@@ -5912,7 +5993,7 @@ impl Shell {
         if let Some(unfit) = pane_unfit(self.pane_rank, |p| self.pane_wanted(p), self.card_w) {
             let had = match unfit {
                 Pane::Emaki => self.emaki.as_ref().is_some_and(|e| e.focus_handle(cx).is_focused(window)),
-                Pane::Source => self.shown_tab().and_then(|t| t.source.clone()).is_some_and(|p| p.focus_handle(cx).contains_focused(window, cx)),
+                Pane::Source => self.shown_tab().is_some_and(|t| t.note.in_source(window, cx)),
             };
             self.pane_go(unfit, false, cx);
             self.pane_away = Some(unfit);
@@ -5978,15 +6059,12 @@ impl Shell {
     /// How far Emaki's panel is out, 0 to 1, eased on the window's clock.
     fn emaki_t(&self) -> f32 {
         let to = if self.emaki_on { 1. } else { 0. };
-        match self.emaki_anim {
-            Some((from, at, _)) if at.elapsed() < SLIDE => from + (to - from) * ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32()),
-            _ => to,
-        }
+        self.emaki_anim.filter(|g| !g.done()).map_or(to, |g| g.now())
     }
 
     /// Whether the source pane shows: asked for, on a note.
     fn source_shown(&self) -> bool {
-        self.source_on && self.shown_tab().is_some_and(|t| t.asset.is_none())
+        self.source_on && self.note_shown()
     }
 
     /// What shows of the two, and how far out each is, before a change.
@@ -5997,12 +6075,12 @@ impl Shell {
     /// After a change, each pane whose showing changed comes or goes from
     /// where it stood.
     fn panes_moved(&mut self, ((source, s_at), (emaki, e_at)): ((bool, f32), (bool, f32))) {
-        let now = Instant::now();
+        let to = |on: bool| if on { 1. } else { 0. };
         if self.source_shown() != source {
-            self.source_anim = Some((s_at, now, self.source_anim.map_or(0, |(_, _, n)| n + 1)));
+            self.source_anim = Some(Glide::going(s_at, to(self.source_shown()), SLIDE));
         }
         if self.emaki_on != emaki {
-            self.emaki_anim = Some((e_at, now, self.emaki_anim.map_or(0, |(_, _, n)| n + 1)));
+            self.emaki_anim = Some(Glide::going(e_at, to(self.emaki_on), SLIDE));
         }
     }
 
@@ -6023,7 +6101,7 @@ impl Shell {
     }
 
     fn emaki_moving(&self) -> bool {
-        self.emaki_anim.is_some_and(|(_, at, _)| at.elapsed() < SLIDE)
+        self.emaki_anim.is_some_and(|g| !g.done())
     }
 
     /// Emaki's width when all the way out, in a card this wide: its own,
@@ -6094,14 +6172,13 @@ impl Shell {
         let held = self.emaki_drag;
         div()
             .id("emaki-grip")
-            .group("emaki-grip")
             .absolute()
             .top(SHEET_MARGIN)
             .bottom(SHEET_MARGIN)
             .left(px(x - self.page_pad.1 / 2.) - SIDEBAR_GRIP / 2.)
             .w(SIDEBAR_GRIP)
             .occlude()
-            .cursor(CursorStyle::ResizeLeftRight)
+            .pointer(Cursor::ColumnWidth)
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, ev: &MouseDownEvent, window, cx| {
@@ -6117,8 +6194,9 @@ impl Shell {
                     cx.notify();
                 }),
             )
-            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.)).w(px(2.)).rounded(px(1.)).when(held, |d| d.bg(line)).group_hover("emaki-grip", move |s| s.bg(line)))
-            .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(CursorStyle::ResizeLeftRight)).absolute().size_0()))
+            .child(div().absolute().top(CARD_R).bottom(CARD_R).left(SIDEBAR_GRIP / 2. - px(1.)).w(px(2.)).rounded(px(1.)).bg(line.opacity(line.a * lit("emaki-grip").max(chosen("emaki-grip", held)))))
+            .child(hover_layer("emaki-grip"))
+            .when(held, |d| d.child(canvas(|_, _, _| (), |_, _, window, _| window.set_window_cursor_style(Cursor::ColumnWidth.style())).absolute().size_0()))
     }
 
     /// The pointer moved with the panel's edge held.
@@ -6152,8 +6230,10 @@ impl Shell {
     /// beside it: each fades its words out at an edge with more beyond,
     /// has its scrollbar inside, and takes its find bar in at its top. A
     /// wheel over the page beside the sheet scrolls the note.
-    fn render_note(&mut self, editor: Entity<Editor>, field: Entity<TextareaState>, path: &Path, cx: &mut Context<Self>) -> AnyElement {
-        let scroll = editor.read(cx).scroll.clone();
+    fn render_note(&mut self, note: Note, field: Entity<TextareaState>, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(target_os = "ios")]
+        let scroll = note.scroll(cx);
+        #[cfg(target_os = "ios")]
         self.scrollers.name_in(&scroll, self.note_room.clone());
         let theme = cx.theme().clone();
         let title: SharedString = Self::tab_title(path).into();
@@ -6164,7 +6244,7 @@ impl Shell {
         let line = (text_px * onyx_core::rhythm::LINE).round();
         // Where the words cannot change neither can the name; the two
         // draw alike, so a change of mode moves nothing.
-        let title_el = if editor.read(cx).locked() {
+        let title_el = if note.locked(cx) {
             div().text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).child(self.look.styled_at(title, theme.foreground, FontWeight::BOLD)).into_any_element()
         } else {
             div()
@@ -6198,16 +6278,43 @@ impl Shell {
         // The page runs under the keyboard: what the caret keeps clear of
         // is the keyboard and the bar over it.
         let covered = self.keys_room() + tools + if self.keys_out { f32::from(self.foot()) } else { 0. };
-        editor.update(cx, |e, _| {
-            e.fill_page((line * 4. - gutter).max(0.));
-            e.set_ground(ground);
-            e.set_sides(sides);
-            e.set_covered(covered);
-        });
         let find_bar = self.find_row(cx);
         // The sheet's corners, where nothing over them rounds them.
         let round = if compact { px(0.) } else { px(SHEET_R - 1.) };
         let head = if self.find_t > 0. { px(0.) } else { round };
+        let gap = px((line * 0.4).round());
+        // The sheet inside its edge, less the find over the words. The page's
+        // height is the last draw's, or before the first the window's.
+        let page_h = f32::from(self.note_room.get().size.height);
+        let page_h = if page_h > 0. { page_h } else { f32::from(self.room.height) - 60. };
+        let room = size(px(sheet_w - 2.), px((page_h - self.sheet_top - self.sheet_margin() - ends - 2. - self.find_h()).max(80.)));
+        let under = self.covered(window);
+        let words = note.page(
+            note::Page {
+                id: "note-scroll",
+                over: note::named(title_el, line, &theme),
+                gap,
+                sides: px(gutter + sides),
+                top: px(if compact { (line * 0.5).round() } else { line }),
+                foot: px(gutter + foot_room),
+                fill: (line * 4. - gutter).max(0.),
+                covered,
+                beside: sides,
+                ground,
+                head: Corners { top_left: head, top_right: head, ..Default::default() },
+                round: Corners { bottom_left: round, bottom_right: round, ..Default::default() },
+                bar: px(BAR_INSET),
+                #[cfg(target_os = "ios")]
+                pulled: self.scrollers.stretch_of(&scroll),
+                #[cfg(not(target_os = "ios"))]
+                pulled: px(0.),
+                room,
+                under,
+                press: None,
+            },
+            window,
+            cx,
+        );
         let room = self.note_room.clone();
         div()
             .relative()
@@ -6223,19 +6330,29 @@ impl Shell {
                     .pl(px(self.page_pad.0))
                     .pr(px(self.page_pad.1))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                        crate::editor::stamp("margin press");
+                        crate::trace::stamp("margin press");
                         window.focus(&this.focus, cx);
                         cx.notify();
                     }))
-                    .on_mouse_down(MouseButton::Right, cx.listener({
-                        // Off the words nothing moves until a choice asks for
-                        // the keyboard (`menu::do_edit`).
-                        let editor = editor.clone();
-                        move |this, ev: &MouseDownEvent, window, cx| {
+                    .map(|d| {
+                        #[cfg(target_os = "ios")]
+                        return d.on_mouse_down(MouseButton::Right, cx.listener({
+                            // Off the words nothing moves until a choice asks for
+                            // the keyboard (`menu::do_edit`).
+                            let note = note.clone();
+                            move |this, ev: &MouseDownEvent, window, cx| {
+                                swallow_click(window, cx);
+                                this.canvas_menu(note.clone(), ev.position, MenuAt::default(), cx);
+                            }
+                        }));
+                        // Off the words the menu has what is Onyx's own.
+                        #[cfg(not(target_os = "ios"))]
+                        d.on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             swallow_click(window, cx);
-                            this.canvas_menu(editor.clone(), ev.position, MenuAt::default(), cx);
-                        }
-                    }))
+                            this.menus.show("page", ev.position, page_entries());
+                            cx.notify();
+                        }))
+                    })
                     .child(
                         v_flex()
                             .w(px(sheet_w))
@@ -6245,54 +6362,68 @@ impl Shell {
                             .when(!compact, |d| d.rounded(px(SHEET_R)).border_1().border_color(theme.border).overflow_hidden())
                             .bg(theme.background)
                             .children(find_bar)
-                            .child(
-                                div()
-                                    .relative()
-                                    .flex_1()
-                                    .min_h_0()
-                                    .w_full()
-                                    .child(
-                                        div().id("note-scroll").size_full().relative().top(self.scrollers.stretch_of(&scroll)).overflow_y_scroll().track_scroll(&scroll).child(
-                                            v_flex()
-                                                .min_h_full()
-                                                .w_full()
-                                                .px(px(gutter + sides))
-                                                .pt(px(if compact { (line * 0.5).round() } else { line }))
-                                                // The editor fills the sheet from its first line
-                                                // down, the room under the words its own
-                                                // (`Editor::fill_page`), so what takes a press is
-                                                // one rectangle, the gutter round it.
-                                                .pb(px(gutter + foot_room))
-                                                .gap(px((line * 0.4).round()))
-                                                // The note's name over its words, in the words'
-                                                // face, and a soft line that says it is the name.
-                                                .child(title_el)
-                                                .child(div().w_full().h(px(1.)).flex_shrink_0().mb(px((line * 0.25).round())).bg(theme.border.opacity(0.7)))
-                                                .child(editor),
-                                        ),
-                                    )
-                                    .child(edge_fade_at(&scroll, ground, true, Corners { top_left: head, top_right: head, ..Default::default() }))
-                                    .child(edge_fade(&scroll, ground, false, round))
-                                    .child(div().absolute().left_0().right_0().top(px(BAR_INSET)).bottom(px(BAR_INSET)).vertical_scrollbar(&scroll)),
-                            ),
+                            .child(words.flex_1().min_h_0().w_full()),
                     ),
             )
             .into_any_element()
     }
 
+    /// A wheel's event over the note, its source or a file, which they route
+    /// themselves, unless something of the window's stands over them.
+    #[cfg(not(target_os = "ios"))]
+    fn note_wheel(&mut self, e: &ScrollEvent, on_card: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let (page, source) = (self.note_room.get(), self.source_shown() && self.source_at.get().contains(&e.position));
+        let on = !self.scrollers.covers() && self.shown.is_some() && (page.contains(&e.position) || source);
+        // Over the page beside the sheet the note scrolls too.
+        let mut e = e.clone();
+        if !source && page.contains(&e.position) && self.note_shown() {
+            let sheet = Bounds::new(point(page.center().x - px(self.sheet_full_w() / 2.), page.top() + px(self.sheet_top + self.find_h())), size(px(self.sheet_full_w()), px((f32::from(page.size.height) - self.sheet_top - self.find_h() - self.sheet_margin()).max(8.)))).inset(px(4.));
+            e.position = point(e.position.x.clamp(sheet.left(), sheet.right().max(sheet.left())), e.position.y.clamp(sheet.top(), sheet.bottom().max(sheet.top())));
+        }
+        note::wheel(&e, on, on_card, cx.entity_id(), window, cx)
+    }
+
+    /// Whether something of the window's stands over the page.
+    fn covered(&self, window: &Window) -> bool {
+        self.menus.open.is_some() || self.search_open || self.rail_fly.is_some() || self.settings_in || self.folder_look.is_some() || self.unwritten.is_some() || self.link_sheet.is_some() || self.note_over(window)
+    }
+
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        #[cfg(target_os = "ios")]
         self.sync_players(window);
-        let Some((editor, field, path, reads)) = self.shown_tab().map(|t| (t.editor.clone(), t.title.clone(), t.path.clone(), t.asset.as_ref().map(|a| a.reads_as_words()))) else {
+        let Some((note, field, path)) = self.shown_tab().map(|t| (t.note.clone(), t.title.clone(), t.path.clone())) else {
             return page_in("no-note", div().size_full().child(self.render_no_note(window, cx)));
         };
-        // An asset that is not words has a page of its own.
-        if reads == Some(false) {
-            let key = format!("asset-{}", editor.entity_id());
-            return page_in(key, div().size_full().child(self.render_asset(&path, window, cx)));
+        // A file that is not words has a page of its own.
+        if !note.reads_as_words() {
+            let key = format!("asset-{}", note.id());
+            #[cfg(target_os = "ios")]
+            let this = cx.entity().downgrade();
+            #[cfg(target_os = "ios")]
+            let outside = move |_: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |s, cx| s.open_outside(&path.to_string_lossy(), cx));
+            };
+            #[cfg(target_os = "ios")]
+            let page = note.file_page(outside, cx);
+            #[cfg(not(target_os = "ios"))]
+            let page = {
+                let room = self.note_room.clone();
+                let whole = room.get().size;
+                let whole = if whole.height > px(0.) { whole } else { size(px(self.card_w), px(f32::from(self.room.height) - 60.)) };
+                let under = self.covered(window);
+                // On a sheet as a note is, as wide as the card.
+                let theme = cx.theme().clone();
+                let margin = self.sheet_margin();
+                let inside = size((whole.width - px(self.page_pad.0 + self.page_pad.1 + 2.)).max(px(80.)), (whole.height - px(self.sheet_top + margin + 2.)).max(px(80.)));
+                let file = note.file_page(inside, px(SHEET_R - 1.), under, window, cx);
+                let sheet = div().size_full().rounded(px(SHEET_R)).border_1().border_color(theme.border).relative().bg(theme.background).overflow_hidden().child(file).child(crate::widgets::round_corners(page_ground(&theme), SHEET_R - 1.));
+                div().size_full().relative().child(canvas(move |b, _, _| room.set(b), |_, _, _, _| ()).absolute().inset_0()).child(div().size_full().pl(px(self.page_pad.0)).pr(px(self.page_pad.1)).pt(px(self.sheet_top)).pb(px(margin)).child(sheet))
+            };
+            return page_in(key, div().size_full().child(page));
         }
         // By the note and not its path: a rename is not a new page.
-        let key = format!("note-{}", editor.entity_id());
-        page_in(key, div().size_full().child(self.render_note(editor, field, &path, cx)))
+        let key = format!("note-{}", note.id());
+        page_in(key, div().size_full().child(self.render_note(note, field, &path, window, cx)))
     }
 
     /// A sheet: a card over a scrim, with a title, what the sheet asks,
@@ -6343,7 +6474,7 @@ impl Shell {
     /// window it was made in.
     fn sheet_field(id: &'static str, input: &Entity<InputState>, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let focus = input.read(cx).focus_handle(cx);
-        div().id(id).track_focus(&focus).px(px(hand(10.))).h(px(hand(36.))).flex().items_center().rounded(px(hand(8.))).bg(theme.muted).text_size(px(hand(14.))).child(Input::new(input).appearance(false).text_size(px(hand(14.))).on_secondary_click(Self::input_menu(input, "edit", cx))).into_any_element()
+        div().id(id).track_focus(&focus).px(px(hand(10.))).h(px(hand(36.))).flex().items_center().rounded(px(hand(8.))).bg(theme.muted).text_size(px(hand(14.))).child(Input::new(input).appearance(false).bordered(false).px_0().text_size(px(hand(14.))).on_secondary_click(Self::input_menu(input, "edit", cx))).into_any_element()
     }
 
     /// A name written in place, Emaki's: the toolkit's field in an
@@ -6389,7 +6520,7 @@ impl Shell {
         }
     }
 
-    fn new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dir) = self.new_note_dir() {
             self.new_folder_in(dir, window, cx);
         }
@@ -6407,13 +6538,22 @@ impl Shell {
         cx.notify();
     }
 
-    fn check_updates_later(&self, cx: &mut Context<Self>) {
-        if update::from_store() {
+    /// The day's check for a newer version, at the launch and each time the
+    /// window comes to the front: Onyx runs for weeks, and needs no clock
+    /// for it.
+    pub(crate) fn check_updates_daily(&mut self, cx: &mut Context<Self>) {
+        if !self.cfg.app.check_updates || self.update.checking || self.update.installing.is_some() || self.update.asked.is_some_and(|at| at.elapsed() < Duration::from_secs(3600)) || update::from_store() {
             return;
         }
         let state = update::UpdateState::load();
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(0.);
         if now - state.last_check < 86_400. {
+            // What the last check found still waits.
+            if self.update.found.as_ref() != Some(&state.latest) && update::is_newer(&state.latest, update::current_version()) {
+                self.update.found = Some(state.latest);
+                self.update.changed();
+                cx.notify();
+            }
             return;
         }
         cx.spawn(async move |this, cx| {
@@ -6430,6 +6570,7 @@ impl Shell {
             return;
         }
         self.update.checking = true;
+        self.update.asked = Some(Instant::now());
         self.update.outcome = None;
         self.update.changed();
         cx.notify();
@@ -6507,49 +6648,6 @@ impl Shell {
         })
         .detach();
     }
-}
-
-/// A fade at a scroller's top or foot, there while there is more that way.
-/// It comes and goes with the scroll, which draws the view at each step.
-/// The sizes the person's picture is drawn at, in points: the sidebar's
-/// foot and the rail, and the settings row.
-const AVATAR_SIZES: [u32; 2] = [28, 40];
-
-/// Where the copy of the picture made for one of those sizes is kept:
-/// beside the picture, `<name>@<size>.png`.
-fn avatar_sized(master: &Path, size: u32) -> PathBuf {
-    let stem = master.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
-    master.with_file_name(format!("{stem}@{size}.png"))
-}
-
-/// Keep `from` as the person's picture at `to`: turned the way its
-/// camera says, cut to the square at its middle, 512 pixels a side, and
-/// with it a copy for each size it is drawn at. (After emaki's.)
-fn avatar_keep(from: &Path, to: &Path) -> Result<(), String> {
-    use image::ImageDecoder as _;
-    let err = |e: image::ImageError| e.to_string();
-    let mut decoder = image::ImageReader::open(from).map_err(|e| e.to_string())?.with_guessed_format().map_err(|e| e.to_string())?.into_decoder().map_err(err)?;
-    let turn = decoder.orientation().unwrap_or(image::metadata::Orientation::NoTransforms);
-    let mut picture = image::DynamicImage::from_decoder(decoder).map_err(err)?;
-    picture.apply_orientation(turn);
-    let side = picture.width().min(picture.height());
-    let square = picture.crop_imm((picture.width() - side) / 2, (picture.height() - side) / 2, side, side);
-    let master = if side > 512 { square.resize_exact(512, 512, image::imageops::FilterType::Lanczos3) } else { square };
-    master.save(to).map_err(err)?;
-    avatar_sizes(to)
-}
-
-/// The copies of the picture at the sizes it is drawn at, each twice the
-/// points across for a dense screen and scaled down with a filter that
-/// averages: handed the whole picture, the GPU samples a few of its
-/// pixels for each one it draws, and a photograph came out jagged.
-fn avatar_sizes(master: &Path) -> Result<(), String> {
-    let picture = image::open(master).map_err(|e| e.to_string())?;
-    for size in AVATAR_SIZES {
-        let px = size * 2;
-        picture.resize_to_fill(px, px, image::imageops::FilterType::Lanczos3).save(avatar_sized(master, size)).map_err(|e| e.to_string())?;
-    }
-    Ok(())
 }
 
 /// The page's ground under the tabs' row: the card's color on a tint of
@@ -6639,7 +6737,7 @@ pub(crate) fn edge_fade_by(room: impl Fn(&App) -> (Pixels, Pixels) + 'static, gr
         },
         move |bounds, (strength, dead), window, _| {
             let Some(dead) = dead else { return };
-            window.set_cursor_style(CursorStyle::Arrow, &dead);
+            window.set_cursor_style(Cursor::Arrow.style(), &dead);
             let (from, to) = if top { (ground.opacity(strength), ground.opacity(0.)) } else { (ground.opacity(0.), ground.opacity(strength)) };
             window.paint_quad(fill(bounds, linear_gradient(180., linear_color_stop(from, 0.), linear_color_stop(to, 1.))).corner_radii(corners));
         },
@@ -6705,6 +6803,38 @@ impl crate::tabs::TabHost for Shell {
     }
 }
 
+/// What Onyx has in a note's menu beside the words' own: what is brought in,
+/// and the note made into another file or printed.
+#[cfg(not(target_os = "ios"))]
+fn page_entries() -> Vec<Entry> {
+    let mut all = crate::insert::entries();
+    all.push(Entry::Rule);
+    all.push(Entry::choice("page-export", "icons/file-export.svg", t("Export…")));
+    all.push(Entry::choice("page-print", "icons/printer.svg", t("Print…")));
+    all
+}
+
+/// The same for the menu the panes draw over the words.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn note_choices() -> Vec<file_view::Choice> {
+    vec![
+        file_view::Choice { id: "insert-table", icon: "icons/insert-table.svg", words: t("Insert Table").to_string() },
+        file_view::Choice { id: "insert-file", icon: "icons/insert-file.svg", words: t("Insert File…").to_string() },
+        file_view::Choice { id: "page-export", icon: "icons/file-export.svg", words: t("Export…").to_string() },
+        file_view::Choice { id: "page-print", icon: "icons/printer.svg", words: t("Print…").to_string() },
+    ]
+}
+
+/// What Onyx adds to a file's menu in a note: its row in the sidebar shown,
+/// or the file in the Trash, with its card's own words.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn file_choices(file: &Path) -> Vec<file_view::Choice> {
+    if vault::is_note(file) {
+        return Vec::new();
+    }
+    vec![file_view::Choice { id: "copy-link", icon: "icons/markdown.svg", words: t("Copy Markdown").to_string() }]
+}
+
 pub(crate) fn greeting(name: &str) -> String {
     use chrono::Timelike as _;
     let hour = chrono::Local::now().hour();
@@ -6714,6 +6844,10 @@ pub(crate) fn greeting(name: &str) -> String {
 
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::widgets::drawing(window, cx);
+        let noted = self.note_over(window);
+        #[cfg(not(target_os = "ios"))]
+        note::begin(&self.note_scrollers, window, cx);
         self.show_link_sheet(window, cx);
         // The sidebar's tabs' words, measured as the frame is built.
         let measure = |words: &str, window: &mut Window, cx: &App| {
@@ -6725,7 +6859,17 @@ impl Render for Shell {
         self.side_tab_w.set(tabs_w);
         // On an iPhone the name a Mac shared comes a moment after launch.
         if cfg!(target_os = "ios") && self.user_name.is_empty() {
-            self.user_name = Self::name_of(&self.cfg);
+            self.user_name = Self::name_of(&self.you);
+        }
+        #[cfg(not(target_os = "ios"))]
+        if let Some(file) = self.pending_open.take() {
+            self.open_named(file, window, cx);
+        }
+        #[cfg(not(target_os = "ios"))]
+        if let Some((id, file)) = self.pending_choice.take() {
+            if !self.page_pick(id, window, cx) {
+                self.asset_pick(id, file, window, cx);
+            }
         }
         if let Some((file, name)) = self.pending_rename.take() {
             self.rename_entry(&file, &name, window, cx);
@@ -6737,11 +6881,12 @@ impl Render for Shell {
         if !moves.is_empty() {
             self.follow_moves(&moves, window, cx);
         }
-        crate::editor::stamp("shell render begins");
-        crate::editor::tell_asks();
-        if crate::editor::tracing() {
+        crate::trace::stamp("shell render begins");
+        #[cfg(target_os = "ios")]
+        note::tell_asks();
+        if crate::trace::on() {
             // The window's thread is free again once this frame is drawn and handed on.
-            cx.spawn(async move |_, _| crate::editor::stamp("turn ends")).detach();
+            cx.spawn(async move |_, _| crate::trace::stamp("turn ends")).detach();
         }
         self.scrollers.begin();
         // The router is the window's being drawn: the menu bar note's
@@ -6782,18 +6927,17 @@ impl Render for Shell {
         }
         // The bar over the keyboard is the note's, while its words have the keyboard.
         self.keys_bar = compact && self.keys_out && self.shown_tab().is_some_and(|t| {
-            let editor = t.editor.read(cx);
-            t.asset.is_none() && !editor.locked() && editor.focus_handle(cx).is_focused(window)
+            t.note.is_note() && !t.note.locked(cx) && t.note.focused(window, cx)
         });
         // Where the keyboard was while the page stood alone, for what
         // closes over it to give it back to; and a compact window's
         // drawer takes it from the note it comes over.
-        let in_words = self.shown_tab().is_some_and(|t| t.editor.read(cx).focus_handle(cx).is_focused(window) || t.title.read(cx).focus_handle(cx).is_focused(window));
+        let in_words = self.shown_tab().is_some_and(|t| t.note.focused(window, cx) || t.title.read(cx).focus_handle(cx).is_focused(window));
         let drawer = compact && (self.sidebar_open || self.side_pull.is_some());
         if drawer && in_words {
             window.focus(&self.focus, cx);
         }
-        if !drawer && self.menus.open.is_none() && !self.new_vault && self.rename.is_none() && self.making.is_none() && self.export.is_none() && !self.search_open && self.viewer.is_none() && !self.settings_in && self.folder_look.is_none() {
+        if !drawer && self.menus.open.is_none() && !self.new_vault && self.rename.is_none() && self.making.is_none() && !self.search_open && !noted && !self.settings_in && self.folder_look.is_none() {
             self.note_keys = in_words;
         }
         crate::widgets::set_in_hand(compact);
@@ -6832,7 +6976,7 @@ impl Render for Shell {
         self.card_w = f32::from(if compact { self.room.width } else { self.room.width - card_x - FRAME });
         // The source pane's room, as far out as it is, a note's only.
         // A compact window has no room for it: a pane left out there shows no button to put it away by.
-        let note = self.shown_tab().is_some_and(|t| t.asset.is_none()) && !compact;
+        let note = self.note_shown() && !compact;
         self.fit_panes(window, cx);
         // Emaki's room at the right, as far out as it is.
         let emaki_full = self.emaki_full_w(self.card_w);
@@ -6884,7 +7028,7 @@ impl Render for Shell {
         // is its two grounds and paints none of its own, each rounding its
         // two corners: `overflow_hidden` clips to a square, so nothing in
         // the card rounds a corner for it.
-        let foot_ground = if compact && self.shown_tab().is_none_or(|t| t.asset.as_ref().is_none_or(|a| a.reads_as_words())) { theme.background } else { page_ground(&theme) };
+        let foot_ground = if compact && self.shown_tab().is_none_or(|t| t.note.reads_as_words()) { theme.background } else { page_ground(&theme) };
         let card = v_flex()
             .flex_1()
             .min_w_0()
@@ -6926,7 +7070,7 @@ impl Render for Shell {
         // The settings window's are drawn there.
         let ours = |m: &crate::menu::Menu| !crate::settings::menu_is_ours(m.what);
         // Over the window nothing under it scrolls (`scroll.rs`).
-        if self.menus.open.as_ref().is_some_and(ours) || self.export.is_some() || self.search_open || self.viewer.is_some() || self.settings_in {
+        if self.menus.open.as_ref().is_some_and(ours) || self.search_open || noted || self.settings_in {
             self.scrollers.over();
         }
         if self.settings_in {
@@ -6936,14 +7080,18 @@ impl Render for Shell {
             self.scrollers.name_over(&picker.read(cx).scroll);
         }
         let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, window, cx) } else { None };
-        let sheet = self.render_link_sheet(cx).or_else(|| self.render_delete_vault(cx)).or_else(|| self.render_export(window, cx));
+        let sheet = self.render_unwritten(cx).or_else(|| self.render_link_sheet(cx)).or_else(|| self.render_delete_vault(cx));
         let search = self.search_open.then(|| self.render_search(window, cx));
+        #[cfg(target_os = "ios")]
         let viewer = self.render_viewer(window, cx);
+        // After all the note is drawn in, which says what stands over it.
+        #[cfg(not(target_os = "ios"))]
+        let viewer = note::over(window, cx);
         let settings = self.render_settings_sheet(window, cx);
         let rail = self.render_rail(cx);
         let fly = self.render_rail_fly(window, cx);
         let strip = self.render_strip(cx);
-        let this = cx.entity().downgrade();
+        let (this, scrollers, view) = (cx.entity().downgrade(), self.scrollers.clone(), cx.entity_id());
         let ambient = self.ambient.clone();
         // The sidebar's column: it grows from nothing to its width while
         // the sidebar itself stays put and fades in over the last part of
@@ -6985,7 +7133,7 @@ impl Render for Shell {
             div().flex_1().min_w_0().h_full().pt(FRAME).pb(FRAME).pr(FRAME).pl((rail_w() - side_w).max(px(0.))).child(card)
         };
         let safe = self.safe;
-        crate::editor::stamp("shell render ends");
+        crate::trace::stamp("shell render ends");
         let shell = div()
             .id("shell")
             .key_context(KEY_CONTEXT)
@@ -7002,18 +7150,15 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &ChooseContainer, window, cx| this.choose_container(window, cx)))
             .on_action(cx.listener(|this, _: &FromObsidian, _, cx| this.open_from_obsidian(cx)))
             .on_action(cx.listener(|this, _: &ExportPdf, window, cx| {
-                // Asked again, the sheet goes.
-                if this.export.is_some() {
-                    this.close_export(window, cx);
-                } else if let Some(path) = this.shown.clone() {
+                if let Some(path) = this.shown.clone() {
                     this.open_export(path, window, cx);
                 }
             }))
-            .on_action(cx.listener(|this, _: &ZoomIn, _, cx| this.zoom_shown(Some(true), cx)))
-            .on_action(cx.listener(|this, _: &ZoomOut, _, cx| this.zoom_shown(Some(false), cx)))
-            .on_action(cx.listener(|this, _: &ZoomReset, _, cx| this.zoom_shown(None, cx)))
+            .on_action(cx.listener(|this, _: &ZoomIn, window, cx| this.zoom_shown(Some(true), window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomOut, window, cx| this.zoom_shown(Some(false), window, cx)))
+            .on_action(cx.listener(|this, _: &ZoomReset, window, cx| this.zoom_shown(None, window, cx)))
             .on_action(cx.listener(|this, _: &PrintNote, window, cx| {
-                if let Some(path) = this.export.as_ref().map(|e| e.path().to_path_buf()).or_else(|| this.shown.clone()) {
+                if let Some(path) = this.shown.clone() {
                     this.print_note(path, window, cx);
                 }
             }))
@@ -7042,6 +7187,10 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(1, cx)))
             .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.find_step(-1, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                #[cfg(not(target_os = "ios"))]
+                if note::escape(window, cx) {
+                    return cx.notify();
+                }
                 if this.rename.is_some() || this.making.is_some() {
                     this.cancel_rename(window, cx);
                 }
@@ -7061,8 +7210,10 @@ impl Render for Shell {
             // the clock's step, asked for at the end of the frame.
             .child(
                 canvas(
-                    |_, _, _| (),
-                    move |_, _, window, cx| {
+                    // The whole window's, under everything in it: where something
+                    // takes the pointer from this, it takes it from every scroller too.
+                    |_, window, _| window.insert_hitbox(Bounds::new(point(px(0.), px(0.)), window.viewport_size()), HitboxBehavior::Normal),
+                    move |_, all, window, cx| {
                         let router = this.clone();
                         // The sidebar's edge, once held, follows the
                         // pointer wherever it goes, and nothing under it
@@ -7130,8 +7281,12 @@ impl Render for Shell {
                                     cx.stop_propagation();
                                     return;
                                 }
-                                let system = crate::sys::sheet_over(window);
-                                let routed = router.update(cx, |s, _| s.scrollers.route(e, system));
+                                let on_card = !all.should_handle_scroll(window);
+                                #[cfg(not(target_os = "ios"))]
+                                if router.update(cx, |s, cx| s.note_wheel(e, on_card, window, cx)).unwrap_or(false) {
+                                    return;
+                                }
+                                scrollers.hear(e, on_card, view, window, cx);
                                 if finger {
                                     let _ = router.update(cx, |s, cx| s.finger_pan(e, window, cx));
                                 }
@@ -7142,17 +7297,6 @@ impl Render for Shell {
                                             s.end_fling(e.position, window, cx);
                                         }
                                     });
-                                }
-                                match routed {
-                                    Ok(crate::scroll::Route::Stop) => {
-                                        cx.stop_propagation();
-                                        let _ = router.update(cx, |_, cx| cx.notify());
-                                    }
-                                    Ok(crate::scroll::Route::Give(wheel)) => {
-                                        cx.stop_propagation();
-                                        wheel(e, window, cx);
-                                    }
-                                    _ => {}
                                 }
                             }
                         });
@@ -7199,6 +7343,12 @@ impl Render for Shell {
             .children(search)
             .children(menu)
             .children(viewer)
+            .map(|d| {
+                #[cfg(target_os = "ios")]
+                return d;
+                #[cfg(not(target_os = "ios"))]
+                note::serve(d, window)
+            })
             .children(settings)
             .child(self.ambient.clone());
         // The frame's ground under what the system keeps of the window,
@@ -7218,39 +7368,48 @@ impl Shell {
         let wait = (self.go_ends + 600).max(1100);
         cx.spawn_in(window, async move |this, cx| {
             cx.background_executor().timer(Duration::from_millis(wait)).await;
-            let of = std::env::var("ONYX_SHOT_OF").unwrap_or_default();
-            let settings = this.update(cx, |s, cx| if of == "panel" { panel::window(cx) } else if of == "obsidian" { s.obsidian_window() } else { s.settings }).ok().flatten();
-            let _ = cx.update(|window, cx| {
-                // `ONYX_SHOT_OF=menunote`: the menu bar note's window;
-                // `panel`, the file panel's; `obsidian`, From Obsidian's;
-                // `main`, the main one while the settings are open.
-                let shot = match settings {
-                    _ if of == "menunote" => crate::menubar::shoot(&path, cx),
-                    Some(h) if of != "main" => h.update(cx, |_, w, _| crate::sys::shoot_window(w, &path)).unwrap_or_else(|e| Err(e.to_string())),
-                    _ => crate::sys::shoot_window(window, &path),
-                };
-                if let Err(e) = shot {
-                    eprintln!("onyx: ONYX_SHOT: {e}");
-                }
-                cx.quit();
+            Self::shoot(&this, &path, cx);
+            let _ = cx.update(|_, cx| {
+                cx.set_global(crate::Shot);
+                cx.quit()
             });
         })
         .detach();
     }
 
+    /// `ONYX_SHOT_OF=menunote`: the menu bar note's window; `panel`, the file
+    /// browser's; `obsidian`, From Obsidian's; `main`, the main one while the
+    /// settings are open.
+    fn shoot(this: &WeakEntity<Self>, path: &Path, cx: &mut AsyncWindowContext) {
+        let of = std::env::var("ONYX_SHOT_OF").unwrap_or_default();
+        let other = this.update(cx, |s, cx| if of == "panel" { crate::browser::window(cx) } else if of == "obsidian" { s.obsidian_window() } else { s.settings.filter(|_| of != "main") }).ok().flatten();
+        let _ = cx.update(|window, cx| {
+            let shot = match other {
+                _ if of == "menunote" => crate::menubar::shoot(path, cx),
+                Some(h) => h.update(cx, |_, w, _| crate::sys::shoot_window(w, path)).unwrap_or_else(|e| Err(e.to_string())),
+                None => crate::sys::shoot_window(window, path),
+            };
+            if let Err(e) = shot {
+                eprintln!("onyx: a picture: {e}");
+            }
+        });
+    }
+
     /// For a probe: `panel:ask=<what>`, as the button that asks does it;
-    /// `panel:go=<folder>`; and the rest of `panel::probe`'s.
+    /// `panel:go=<folder>`; and the rest of `widgets::probe`'s.
     fn probe_panel(&mut self, step: &str, window: &mut Window, cx: &mut Context<Self>) {
         match step.split_once('=') {
             Some(("ask", "container")) => self.choose_container(window, cx),
             Some(("ask", "picture")) => self.pick_avatar(cx),
             #[cfg(not(target_os = "ios"))]
-            Some(("ask", "export")) => self.export_now(window, cx),
-            Some(("ask", "insert")) => drop(panel::ask(Ask::new(For::Insert), cx)),
+            #[cfg(not(target_os = "ios"))]
+            Some(("ask", "insert")) => drop(crate::browser::insert(cx)),
+            #[cfg(not(target_os = "ios"))]
+            Some(("go", folder)) => crate::browser::go(folder, cx),
             _ => {
-                let window = panel::window(cx).or_else(|| self.obsidian_window());
+                let window = crate::browser::window(cx).or_else(|| self.obsidian_window());
                 let step = step.to_string();
-                cx.defer(move |cx| panel::probe(&step, window, cx));
+                cx.defer(move |cx| crate::widgets::probe(&step, window, cx));
             }
         }
     }
@@ -7399,7 +7558,7 @@ impl Shell {
                         match (what.as_str(), &n[..]) {
                             ("tap", [x, y, ..]) => {
                                 let at = point(px(*x), px(*y));
-                                crate::editor::stamp("tap sent");
+                                crate::trace::stamp("tap sent");
                                 for i in 0..n.get(2).map_or(1, |taps| *taps as u64) {
                                     let _ = cx.update(|window, cx| {
                                         window.dispatch_event(touch(TouchPhase::Started, 100 + i, at), cx);
@@ -7564,7 +7723,7 @@ impl Shell {
                 }
                 s if s.starts_with("panel:") => {
                     // The file panel's window, or From Obsidian's where no
-                    // panel is open (`panel::probe`).
+                    // panel is open (`widgets::probe`).
                     let step = s["panel:".len()..].to_string();
                     let wait = later;
                     later += GO_STEP;
@@ -7610,7 +7769,7 @@ impl Shell {
                                 "tree"
                             } else if s.focus.is_focused(window) {
                                 "window"
-                            } else if s.shown_editor().is_some_and(|e| e.read(cx).focus_handle(cx).is_focused(window)) {
+                            } else if s.shown_file().is_some_and(|n| n.focused(window, cx)) {
                                 "words"
                             } else {
                                 "elsewhere"
@@ -7627,42 +7786,9 @@ impl Shell {
                     })
                     .detach();
                 }
-                "where" => {
-                    // Where the caret and the selection's other end stand,
-                    // line and byte, on stderr, and the note's scroll.
-                    let wait = later;
-                    later += GO_STEP;
-                    cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_millis(wait)).await;
-                        let _ = this.update(cx, |s, cx| {
-                            let open = s.tabs.len();
-                            if let Some(e) = s.shown_editor() {
-                                let e = e.read(cx);
-                                let ((al, ac), (hl, hc)) = e.selection_ends();
-                                eprintln!("where {al}:{ac} {hl}:{hc} scroll {} open {open}", f32::from(e.scroll.offset().y));
-                            }
-                        });
-                    })
-                    .detach();
-                }
-                "sel" => {
-                    // What is selected, on stderr: what ⌘C would copy,
-                    // with no clipboard touched.
-                    let wait = later;
-                    later += GO_STEP;
-                    cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_millis(wait)).await;
-                        let _ = this.update(cx, |s, cx| {
-                            if let Some(e) = s.shown_editor() {
-                                eprintln!("sel {:?}", e.read(cx).copied_text());
-                            }
-                        });
-                    })
-                    .detach();
-                }
-                s if s.starts_with("caret=") => {
-                    if let (Some(e), Ok(line)) = (self.shown_editor(), s["caret=".len()..].parse::<usize>()) {
-                        e.update(cx, |e, cx| e.move_to_line(line, cx));
+                s if s == "end" || s.starts_with("caret=") || s.starts_with("scroll=") => {
+                    if let Some(note) = self.shown_file() {
+                        note.probe(s, window, cx);
                     }
                 }
                 "assets" => self.set_side_view(SideView::Assets, window, cx),
@@ -7684,6 +7810,7 @@ impl Shell {
                     }
                 }
                 // What the preview's player has read of its file, on stderr.
+                #[cfg(target_os = "ios")]
                 "media" => {
                     let wait = later + 1500;
                     later = wait + GO_STEP;
@@ -7715,15 +7842,8 @@ impl Shell {
                     .detach();
                 }
                 s if s.starts_with("attach=") => {
-                    if let Some(e) = self.shown_editor() {
-                        let file = PathBuf::from(&s["attach=".len()..]);
-                        e.update(cx, |e, cx| e.attach_files(vec![file], cx).detach());
-                    }
-                }
-                s if s.starts_with("scroll=") => {
-                    if let (Some(e), Ok(y)) = (self.shown_editor(), s["scroll=".len()..].parse::<f32>()) {
-                        let scroll = e.read(cx).scroll.clone();
-                        scroll.set_offset(point(px(0.), px(-y)));
+                    if let Some(note) = self.shown_file() {
+                        note.put_files(vec![PathBuf::from(&s["attach=".len()..])], cx).detach();
                     }
                 }
                 "search" => {
@@ -7747,70 +7867,6 @@ impl Shell {
                         self.print_note(path, window, cx);
                     }
                 }
-                s if s.starts_with("cell=") => {
-                    // `cell=row,col`: the caret in that cell of the note's first table.
-                    let mut at = s["cell=".len()..].split(',').filter_map(|n| n.parse::<usize>().ok());
-                    if let (Some(editor), Some(row), Some(col)) = (self.shown_editor(), at.next(), at.next()) {
-                        let wait = later;
-                        later += GO_STEP;
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let _ = cx.update(|window, cx| editor.update(cx, |e, cx| e.go_cell_probe(row, col, window, cx)));
-                        })
-                        .detach();
-                    }
-                }
-                s if s.starts_with("hover=") => {
-                    // `hover=row,col`: the pointer over that cell of the first table.
-                    let mut at = s["hover=".len()..].split(',').filter_map(|n| n.parse::<usize>().ok());
-                    if let (Some(editor), Some(row), Some(col)) = (self.shown_editor(), at.next(), at.next()) {
-                        let wait = later;
-                        later += GO_STEP;
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let _ = editor.update(cx, |e, cx| e.hover_probe(row, col, cx));
-                        })
-                        .detach();
-                    }
-                }
-                s if s.starts_with("picture=") || s.starts_with("pichover=") => {
-                    // `picture=<line>,<what>`: the picture on that line placed
-                    // (`left`, `center`, `right`), sized (`auto`, `full`, a
-                    // width), or in the viewer (`view`), as its bar does;
-                    // `pichover=<line>`: the pointer over it, so its bar shows.
-                    let hover = s.starts_with("pichover=");
-                    let rest = s.split_once('=').map_or("", |(_, r)| r).to_string();
-                    if let Some(editor) = self.shown_editor() {
-                        let wait = later;
-                        later += GO_STEP;
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let mut parts = rest.split(',');
-                            let Some(line) = parts.next().and_then(|n| n.trim().parse().ok()) else { return };
-                            let what = parts.next().unwrap_or("").to_string();
-                            let _ = editor.update(cx, |e, cx| if hover { e.picture_hover_probe(line, cx) } else { e.picture_choice(line, &what, cx) });
-                        })
-                        .detach();
-                    }
-                }
-                s if s.starts_with("layout=") => {
-                    // `layout=<line>,<byte>,<what>`: the link at that byte of
-                    // the line shown as `link`, `small`, `medium`, `large` or
-                    // `preview`, as its menu does.
-                    let rest = s["layout=".len()..].to_string();
-                    if let Some(editor) = self.shown_editor() {
-                        let wait = later;
-                        later += GO_STEP;
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let mut parts = rest.split(',');
-                            let (Some(line), Some(at)) = (parts.next().and_then(|n| n.trim().parse().ok()), parts.next().and_then(|n| n.trim().parse().ok())) else { return };
-                            let what = parts.next().unwrap_or("").to_string();
-                            let _ = editor.update(cx, |e, cx| e.layout_choice(line, at, &what, cx));
-                        })
-                        .detach();
-                    }
-                }
                 s if s.starts_with("insert=") => {
                     // `insert=table|image|file`: Insert's choice in the note
                     // showing, at its caret; a picture or a file through the
@@ -7821,57 +7877,18 @@ impl Shell {
                         cx.spawn_in(window, async move |this, cx| {
                             cx.background_executor().timer(Duration::from_millis(wait)).await;
                             let _ = this.update_in(cx, |this, window, cx| {
-                                if let Some(editor) = this.shown_editor() {
-                                    crate::insert::bring(editor, kind, window, cx);
+                                if let Some(note) = this.shown_file() {
+                                    crate::insert::bring(note, kind, window, cx);
                                 }
                             });
                         })
                         .detach();
                     }
                 }
-                s if s.starts_with("table=") => {
-                    // `table=what,row,col`: a table's menu choice.
-                    let mut parts = s["table=".len()..].split(',');
-                    if let (Some(editor), Some(what), Some(row), Some(col)) = (self.shown_editor(), parts.next(), parts.next().and_then(|n| n.parse().ok()), parts.next().and_then(|n| n.parse().ok())) {
-                        let what = what.to_string();
-                        let wait = later;
-                        later += GO_STEP;
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let _ = editor.update(cx, |e, cx| e.table_probe(&what, row, col, cx));
-                        })
-                        .detach();
-                    }
-                }
                 "focus" => {
                     // The keyboard in the note, as a press in its words puts it.
-                    if let Some(editor) = self.shown_editor() {
-                        let focus = editor.read(cx).focus_handle(cx);
-                        window.focus(&focus, cx);
-                    }
-                }
-                "tops" => {
-                    // Where each line stands, on stderr, for a probe to measure.
-                    let wait = later;
-                    later += GO_STEP;
-                    if let Some(editor) = self.shown_editor() {
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let _ = editor.update(cx, |e, _| eprintln!("tops {:?}", e.line_tops()));
-                        })
-                        .detach();
-                    }
-                }
-                "text" => {
-                    // What the editor holds, on stderr, for a probe to read.
-                    let wait = later;
-                    later += GO_STEP;
-                    if let Some(editor) = self.shown_editor() {
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let _ = editor.update(cx, |e, _| eprintln!("text<<<{}>>>", e.text()));
-                        })
-                        .detach();
+                    if let Some(note) = self.shown_file() {
+                        note.focus(window, cx);
                     }
                 }
                 // `uikeys=<words>`: typed as an iPhone's keyboard types
@@ -7889,26 +7906,20 @@ impl Shell {
                     })
                     .detach();
                 }
-                s if s.starts_with("type=") => {
-                    if let Some(editor) = self.shown_editor() {
-                        let words = s["type=".len()..].to_string();
-                        let wait = later;
-                        later += GO_STEP;
-                        cx.spawn_in(window, async move |_, cx| {
-                            cx.background_executor().timer(Duration::from_millis(wait)).await;
-                            let _ = editor.update(cx, |e, cx| e.type_text(&words, cx));
-                        })
-                        .detach();
-                    }
-                }
-                s if s.starts_with("pdf=") => self.probe_export(&s["pdf=".len()..], cx),
-                s if s.starts_with("pdfpage=") => {
-                    let page = s["pdfpage=".len()..].parse().unwrap_or(0);
+                // What the note does itself (`Note::probe`), in its turn.
+                s if matches!(s, "where" | "sel" | "tops" | "text") || ["cell=", "hover=", "picture=", "pichover=", "layout=", "table=", "type=", "exports="].iter().any(|step| s.starts_with(step)) => {
+                    let step = s.to_string();
                     let wait = later;
                     later += GO_STEP;
                     cx.spawn_in(window, async move |this, cx| {
                         cx.background_executor().timer(Duration::from_millis(wait)).await;
-                        let _ = this.update(cx, |s, cx| s.go_export_page(page, cx));
+                        let _ = this.update_in(cx, |s, window, cx| {
+                            let Some(note) = s.shown_file() else { return };
+                            note.probe(&step, window, cx);
+                            if step == "where" {
+                                eprintln!(" open {}", s.tabs.len());
+                            }
+                        });
                     })
                     .detach();
                 }
@@ -7917,16 +7928,6 @@ impl Shell {
                     self.open_find(window, cx);
                     self.find_input.update(cx, |s, cx| s.set_value(words, window, cx));
                     self.run_find(cx);
-                }
-                s if s.starts_with("pdfto=") => {
-                    let to = PathBuf::from(&s["pdfto=".len()..]);
-                    let wait = later + 800;
-                    later += GO_STEP;
-                    cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_millis(wait)).await;
-                        let _ = this.update_in(cx, |s, window, cx| s.export_to(&to, window, cx));
-                    })
-                    .detach();
                 }
                 "notes" => {
                     // The vault's first three notes, as tabs.
@@ -8007,14 +8008,9 @@ impl Shell {
                 "notice" => self.say(tf("The note could not be written: {why}", &[("why", &"Permission denied (os error 13)")]), cx),
                 "shortcutwrong" => self.record_said = Some(t(onyx_core::shortcut::Invalid::NoModifier.said()).into()),
                 "hints" => self.tabs_row.hints = true,
-                "end" => {
-                    if let Some(e) = self.shown_editor() {
-                        e.update(cx, |e, cx| e.move_to_end(cx));
-                    }
-                }
                 "type" => {
-                    if let Some(e) = self.shown_editor() {
-                        e.update(cx, |e, cx| e.type_text("Hello, probe. ", cx));
+                    if let Some(note) = self.shown_file() {
+                        note.probe("type=Hello, probe. ", window, cx);
                     }
                 }
                 s if s.starts_with("srctype=") => {
@@ -8030,11 +8026,9 @@ impl Shell {
                         // pane hears them as one change, a paste.
                         for c in words.chars() {
                             let _ = this.update_in(cx, |this, window, cx| {
-                                let Some(ix) = this.shown_index().filter(|&i| this.source_on && this.tabs[i].asset.is_none()) else { return };
-                                let pane = this.source_pane(ix, window, cx);
-                                window.focus(&pane.focus_handle(cx), cx);
-                                let state = pane.read(cx).state.clone();
-                                state.update(cx, |s, cx| gpui::EntityInputHandler::replace_text_in_range(s, None, &c.to_string(), window, cx));
+                                if let Some(note) = this.shown_file().filter(|n| this.source_on && n.is_note()) {
+                                    note.probe_source(&c.to_string(), &this.look, &Self::source_menu(cx), window, cx);
+                                }
                             });
                             cx.background_executor().timer(Duration::from_millis(10)).await;
                         }
@@ -8061,9 +8055,8 @@ impl Shell {
                         cx.spawn_in(window, async move |this, cx| {
                             cx.background_executor().timer(Duration::from_millis(wait)).await;
                             let _ = this.update_in(cx, |this, window, cx| {
-                                if let Some(pane) = this.shown_index().and_then(|i| this.tabs[i].source.clone()) {
-                                    let state = pane.read(cx).state.clone();
-                                    state.update(cx, |s, cx| s.secondary_click_at(point(px(x), px(y)), window, cx));
+                                if let Some(note) = this.shown_file() {
+                                    note.probe_source_press(point(px(x), px(y)), window, cx);
                                 }
                             });
                         })
@@ -8102,6 +8095,53 @@ impl Shell {
                     .detach();
                 }
                 // The pause before what comes next, in milliseconds.
+                // A file the system hands over, as Open With does.
+                #[cfg(not(target_os = "ios"))]
+                s if s.starts_with("handed=") => {
+                    let path = PathBuf::from(&s["handed=".len()..]);
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn(async move |_, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        cx.update(|cx| crate::handed(vec![path], cx));
+                    })
+                    .detach();
+                }
+                // ⌘Q, as the menu's Quit.
+                "quit" => {
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |_, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = cx.update(|_, cx| crate::quit(cx));
+                    })
+                    .detach();
+                }
+                // A picture there and then, the window left open: a motion
+                // looked at part way.
+                s if s.starts_with("shot=") => {
+                    let path = PathBuf::from(&s["shot=".len()..]);
+                    let wait = later;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        Self::shoot(&this, &path, cx);
+                    })
+                    .detach();
+                }
+                // Eight pictures 45 ms apart from the step before it on:
+                // `<path>1.png` and so on.
+                s if s.starts_with("film=") => {
+                    let path = s["film=".len()..].to_string();
+                    let wait = later.saturating_sub(GO_STEP);
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        for i in 1..=8 {
+                            cx.background_executor().timer(Duration::from_millis(45)).await;
+                            Self::shoot(&this, Path::new(&format!("{path}{i}.png")), cx);
+                        }
+                    })
+                    .detach();
+                }
                 s if s.starts_with("wait=") => later += s["wait=".len()..].parse::<u64>().unwrap_or(0),
                 // `mark`: a line printed at its turn, for a script that
                 // takes a picture of the screen at each (a simulator's).

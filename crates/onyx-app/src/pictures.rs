@@ -14,7 +14,11 @@ use futures::FutureExt as _;
 use futures::channel::{mpsc, oneshot};
 use gpui::{App, AppContext as _, Asset as _, Entity, EntityId, ImageCache, ImageCacheError, ImageSource, RenderImage, Resource, Task, Window};
 
-use crate::layout::DECODING;
+/// Two pictures decoded at a time, wherever they are read: a vault's
+/// assets or a note of photos, each read at once, left a peak of hundreds
+/// of megabytes the allocator gave back only over minutes.
+pub(crate) static DECODING: async_lock::Semaphore = async_lock::Semaphore::new(2);
+
 
 /// The pictures one place draws (a conversation, the composer, the
 /// lightbox, the file's pane, the comparison of changes), decoded off the
@@ -85,6 +89,12 @@ impl Kept {
         })
         .detach();
         kept
+    }
+
+    /// Whether none was drawn yet.
+    #[cfg(not(target_os = "ios"))]
+    pub fn is_empty(&self) -> bool {
+        self.held.is_empty()
     }
 
     fn get(&mut self, key: (u64, u32), bytes: Option<Weak<gpui::Image>>, start: impl FnOnce(&mut App) -> (Task<Result<Arc<RenderImage>, ImageCacheError>>, Option<mpsc::Receiver<Arc<RenderImage>>>), window: &mut Window, cx: &mut App) -> Option<Result<Arc<RenderImage>, ImageCacheError>> {
@@ -815,4 +825,10 @@ mod tests {
         let large = render(2000, 1288, 1);
         assert!(Arc::ptr_eq(&shrink(large.clone(), 0), &large));
     }
+}
+
+/// The name a picture pasted into a note is kept under.
+#[cfg(not(target_os = "ios"))]
+pub(crate) fn pasted_name(ext: &str) -> String {
+    format!("Pasted image {}.{ext}", chrono::Local::now().format("%Y%m%d%H%M%S"))
 }

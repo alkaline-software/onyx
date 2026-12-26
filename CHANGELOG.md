@@ -1,5 +1,22 @@
 # Changelog
 
+## v1.1.1
+
+1. **One editor with Sekai and Emaki.** On the Mac, notes, their source, and the files in them are written and shown by the studio's own editor, with spelling, code in color and formulas among the words.
+2. **More in a note's frames.** Word documents, decks and workbooks stand in a note beside pictures, PDFs and other notes.
+3. **Export and print** as in Sekai: PDF, Word, web page, picture and more, with a preview and the linked files if you want them.
+4. **The file browser** of the family, with pictures of your files in every view and ⌘1 to ⌘3.
+5. **One name and picture** for every Alkaline app on your Mac.
+6. **New icon, colors, icons and cursors.**
+7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
+
+**Fixes**
+
+- A note with Windows line ends keeps them.
+- Quitting from the Dock, logging out and shutting down ask about a note that could not be written, and say why.
+- One note open in the main window and the menu bar keeps every letter typed in either.
+- A window that stopped redrawing after the system's appearance changed or a panel closed.
+
 ## v1.1.0
 
 1. **A new front page.** A garden drawing, your vaults as tabs, and the open vault's folders, notes and files beside them, on the Mac, iPhone and iPad.

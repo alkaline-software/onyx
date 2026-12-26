@@ -963,20 +963,6 @@ pub fn picture_size<R: std::io::BufRead + std::io::Seek>(from: R) -> Option<(u32
     }
 }
 
-/// A JPEG turned as its camera says, for what shows a file's pixels as
-/// they are kept (Word). None when it stands upright already.
-#[cfg(not(target_os = "ios"))]
-pub(crate) fn upright(bytes: &[u8]) -> Option<Vec<u8>> {
-    use image::ImageDecoder as _;
-    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
-    let turn = decoder.orientation().ok().filter(|o| *o != image::metadata::Orientation::NoTransforms)?;
-    let mut picture = image::DynamicImage::from_decoder(decoder).ok()?;
-    picture.apply_orientation(turn);
-    let mut out = Vec::new();
-    picture.write_with_encoder(image::codecs::jpeg::JpegEncoder::new_with_quality(&mut out, 90)).ok()?;
-    Some(out)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1004,11 +990,6 @@ mod tests {
         assert_eq!(size(&photo(1)), Some((40, 30)));
         assert_eq!(size(&photo(3)), Some((40, 30)));
         assert_eq!(size(&photo(6)), Some((30, 40)));
-        assert!(upright(&photo(1)).is_none());
-        // Turned once for Word, it is measured the same and turns no more.
-        let turned = upright(&photo(6)).unwrap();
-        assert_eq!(size(&turned), Some((30, 40)));
-        assert!(upright(&turned).is_none());
     }
 
     fn markdown(p: Preview) -> (String, bool) {

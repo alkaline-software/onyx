@@ -139,7 +139,7 @@ impl Card {
         cx.spawn(async move |this, cx| {
             let (facts, cover) = cx
                 .background_spawn(async move {
-                    let _turn = crate::layout::DECODING.acquire().await;
+                    let _turn = crate::pictures::DECODING.acquire().await;
                     file_facts(&path)
                 })
                 .await;
@@ -233,7 +233,7 @@ impl Card {
             }
         } else {
             let name = self.file.as_ref().map(|f| f.name.clone()).unwrap_or_else(|| self.path.to_string_lossy().to_string());
-            crate::file_icons::picture(&name, false, false, cx.theme().mode.is_dark(), size).size(px(size)).flex_shrink_0().into_any_element()
+            crate::file_icons::of_file(&name, cx.theme().mode.is_dark(), size).flex_shrink_0().into_any_element()
         }
     }
 

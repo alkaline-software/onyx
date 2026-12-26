@@ -20,11 +20,15 @@ pub struct AppConfig {
     /// Ask for the newest release once a day and say so in Settings.
     /// Nothing is installed without the person's press.
     pub check_updates: bool,
-    /// The person's name, as the vault's page greets them and the
-    /// sidebar's foot shows them; empty, the account's first name.
+    /// What asks for files and folders: the studio's panel, or `system`
+    /// for the system's own dialog.
+    pub file_browser: String,
+    /// The person's name and picture as Onyx kept them before the studio's
+    /// apps kept them once for all (`you.rs`, which takes them over at the
+    /// next launch). Read, and never written.
+    #[serde(skip_serializing)]
     pub user_name: String,
-    /// The person's picture: the path of the copy kept under the app's
-    /// own folder, or empty for their initial on the accent.
+    #[serde(skip_serializing)]
     pub avatar: String,
     /// The colors the person made for folders, as `#rrggbb`, offered
     /// after the app's own in every vault.
@@ -37,7 +41,7 @@ pub struct AppConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self { appearance: "system".into(), accent: "moon".into(), language: "system".into(), check_updates: true, user_name: String::new(), avatar: String::new(), folder_colors: Vec::new(), container: String::new() }
+        Self { appearance: "system".into(), accent: "moon".into(), language: "system".into(), check_updates: true, file_browser: String::new(), user_name: String::new(), avatar: String::new(), folder_colors: Vec::new(), container: String::new() }
     }
 }
 
@@ -269,12 +273,9 @@ impl Config {
     }
 
     fn on_disk() -> Config {
-        let mut cfg: Config = paths::read_json(&paths::config_file()).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let mut cfg: Config = paths::read_as(&paths::config_file());
         cfg.editor.key_custom();
         cfg.pdf.settle();
-        // A picture kept in the data folder before it moved is in the
-        // moved folder now; the next change writes it there.
-        cfg.app.avatar = paths::relocate_legacy(&cfg.app.avatar);
         cfg
     }
 
@@ -285,6 +286,24 @@ impl Config {
         change(&mut cfg);
         paths::ensure_dirs()?;
         paths::write_json(&paths::config_file(), &serde_json::to_value(&cfg)?)
+    }
+}
+
+impl Config {
+    /// What Onyx kept of the person itself handed to where the studio's
+    /// apps keep them (`you::adopt`), once: the settings are written with
+    /// neither, and its own copies of the picture go. `now` gives a path
+    /// kept as it is in this launch.
+    pub fn person_moved(now: impl Fn(std::path::PathBuf) -> std::path::PathBuf) {
+        let app = Self::on_disk().app;
+        if app.user_name.is_empty() && app.avatar.is_empty() {
+            return;
+        }
+        let picture = (!app.avatar.is_empty()).then(|| now(paths::relocate_legacy(&app.avatar).into()));
+        crate::you::adopt(&app.user_name, picture.as_deref());
+        if Self::edit(|_| ()).is_ok() {
+            let _ = std::fs::remove_dir_all(paths::root().join("avatar"));
+        }
     }
 }
 

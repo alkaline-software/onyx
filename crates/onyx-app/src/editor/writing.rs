@@ -23,28 +23,13 @@ use onyx_core::check::{self, Issue, Kind, Typed};
 
 use super::Editor;
 use crate::lines::{Doc, Sel};
+use crate::note::Aids;
 use crate::markdown::LineKind;
 
 const CHECK_AFTER: Duration = Duration::from_millis(300);
 const CHECK_WORD_AFTER: Duration = Duration::from_millis(1200);
 /// Past this many bytes a note is not checked.
 const CHECK_MOST: usize = 2_000_000;
-
-/// What the settings ask of a note's writing: the language it is in,
-/// whether its spelling and grammar are marked, and whether a sentence
-/// gets its capital as it is typed.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Aids {
-    pub language: String,
-    pub check: bool,
-    pub capitals: bool,
-}
-
-impl Aids {
-    pub fn of(cfg: &onyx_core::config::EditorConfig) -> Self {
-        Self { language: cfg.writing_language.clone(), check: cfg.check_writing, capitals: cfg.auto_capitalize }
-    }
-}
 
 /// The words the person has settled: those taught and kept, the grammar
 /// ignored and kept, and the spellings ignored until the app is quit.

@@ -2,7 +2,7 @@
 
 ## What this is
 
-**Onyx** is a note-taking app: a folder of plain markdown files, a vault, shown in a sidebar, and a note drawn as it reads while you write it, as Obsidian's live preview does. Rust and GPUI, built to the Alkaline Software standards; it took the place of MiniNotes, a Swift menu bar app, at v0.5.0, and MiniNotes lives on in it as the note in the menu bar (`menubar.rs`). **Only the Mac version is published.** The code keeps the standards' Windows and Linux paths, but no release is cut for them and nothing is checked there. The same app runs on an iPhone and an iPad through gpui's backend for them (carried in `vendor/gpui_ios`), checked in simulators and on an iPhone, and sent to the App Store, where 1.0.0 is in review (`docs/ios.md`, everything of theirs in one place: setup, building, how it works there, checking, the store).
+**Onyx** is a note-taking app: a folder of plain markdown files, a vault, shown in a sidebar, and a note drawn as it reads while you write it, as Obsidian's live preview does. Rust and GPUI, built to the Alkaline Software standards; it took the place of MiniNotes, a Swift menu bar app, at v0.5.0, and MiniNotes lives on in it as the note in the menu bar (`menubar.rs`). **Only the Mac version is published.** The code keeps the standards' Windows and Linux paths, but no release is cut for them and nothing is checked there. The same app runs on an iPhone and an iPad through gpui's backend for them (carried in `vendor/gpui`), checked in simulators and on an iPhone, and sent to the App Store, where 1.0.0 is in review (`docs/ios.md`, everything of theirs in one place: setup, building, how it works there, checking, the store).
 
 This file is the map: what the product is, the rules in a line each, and which doc to read before touching what. The detail is in `docs/`, each rule's whole story in `docs/principles.md`.
 
@@ -32,7 +32,7 @@ Onyx is held to the bar of the work that wins Awwwards, the Webbys and the FWA (
 
 Each is here because breaking it loses data or brings back a fixed bug. The doc named has the story.
 
-- A note is written whole, through `onyx_core::vault::write`, a temp file and a rename, never in place and never in part. (`docs/window.md`)
+- A note is written whole, a temp file and a rename (`onyx_core::vault::write`, and the panes' own), never in place and never in part, and with nothing changed but what the person changed (`scripts/notes-bytes.R`). (`docs/window.md`, `docs/notes.md`)
 - A note that has changes is never replaced by what the disk holds. (`docs/window.md`)
 - Nothing goes straight off the disk. (`docs/window.md`)
 - A loose file in a vault goes to its assets by itself, links and all, never while it is still being written, and never unasked in a folder Onyx has kept nothing in. (`docs/window.md`, Where a file belongs)
@@ -51,7 +51,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - Every word the window shows goes through `i18n::t` and is in `locales/words.json` in every language; `cargo test -p onyx-app` fails otherwise.
 - A picture of the vault's is never handed to gpui as a path or as bytes (the app's own icons and the person's picture, few and small, may be). (`docs/optimize.md`)
 - A key is drawn on caps through `key_text`, `kbd_hint` or `tip`, named as the Mac has it and bound as `secondary-<key>` through `sys::key`, never `KeyBinding::new`, which panics on `secondary-` (`docs/platform.md`).
-- A folder or a file is asked for, and a new one named and placed, in the file panel (`panel::ask`), never the system's dialog; an iPhone and an iPad keep theirs. (`docs/window.md`, The file panel)
+- A folder or a file is asked for, and a new one named and placed, in the studio's file browser (`browser.rs`), and in the system's own dialog only where the person chose that in Settings, Files; an iPhone and an iPad keep theirs. (`docs/window.md`, The file browser)
 - Every child process starts through `onyx_core::process::command`, never `Command::new`.
 - Per-system calls live in `sys.rs`, each with a body for every system, an iPhone and an iPad among them. (`docs/platform.md`, `docs/ios.md`)
 - Nothing on the window's thread reads a file that is not on the device (`vault::at_hand`). (`docs/ios.md`, What a device showed)
@@ -60,6 +60,10 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - What floats over the page on an iPhone and an iPad stands on the system's glass (`glass.rs`). (`docs/ios.md`)
 - The window is measured by its room, never `viewport_size()` (`Shell::room`, the window less what the system keeps of it, `Shell::safe`). (`docs/window.md`)
 - One copy of gpui.
+- A window holds a `Note` and asks everything of it; no window names the editor or what is behind it. (`docs/notes.md`)
+- Onyx is offered for no kind of file: it works with the notes in its vaults, and a file forced on it is not opened and not copied. (`docs/platform.md`, macOS)
+- The crates `icons`, `cursors`, `file-browser`, `file-core` and `file-view` and the `vendor/` are the studio's, the same byte for byte in `standards/template`: a change to one goes there in the same session.
+- The person's name and picture are the studio's, in `~/.alkaline/you/`, read and written through `onyx_core::you`.
 
 (`docs/principles.md`, Rules that hold everywhere, has each in full.)
 
@@ -67,13 +71,14 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 
 | You are about to touch | Read first |
 |---|---|
-| `editor.rs`, `editor/`, `embed.rs`, `viewer.rs`, `layout.rs`, `lines.rs`, `markdown.rs`, `tables.rs`, `source.rs`, `sublime.rs`; `onyx-core/src/rhythm.rs`, `html.rs`, `check.rs`: the live preview, the source pane, spacing, the caret, the keys, tables, HTML, pictures, spelling | `docs/editor.md` |
-| `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `shell/intake.rs`, `shell/obsidian.rs`, `panel.rs`, `tabs.rs`, `menubar.rs`, `note_menu.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `browse.rs`, `intake.rs`, `shelves.rs`, `obsidian.rs`, `uses.rs`, `shortcut.rs` | `docs/window.md` |
+| `note.rs`, `note/`; the crates `file-core` and `file-view`: a note in the window on a computer, how it is drawn, written in, written down, exported and printed | `docs/notes.md`, then `crates/file-view/docs/` |
+| `editor.rs`, `editor/`, `embed.rs`, `viewer.rs`, `layout.rs`, `lines.rs`, `markdown.rs`, `tables.rs`, `source.rs`, `sublime.rs`, `note_menu.rs`; `onyx-core/src/rhythm.rs`, `html.rs`, `check.rs`: a note on an iPhone and an iPad | `docs/editor.md` |
+| `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `shell/intake.rs`, `shell/obsidian.rs`, `browser.rs`, `tabs.rs`, `menubar.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `intake.rs`, `shelves.rs`, `obsidian.rs`, `uses.rs`, `shortcut.rs` | `docs/window.md` |
 | `emaki.rs`, `vendor/gpui/crates/gpui_platform_apple/`, Emaki's panel beside the note; a new key of the window's, which the panel has to leave to it | `docs/emaki.md` |
 | `settings.rs`, `look.rs`, `fonts.rs`, `assets.rs`, `themes/onyx.json`, `scripts/icon/`; anything a person sees, new or changed | `docs/design.md`, then the doc of the part it is in |
 | `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |
 | An iPhone and an iPad: `ios/`, `glass.rs`, `editor/touch.rs`, `sys/text_touch.rs`, `export_touch.rs`, `onyx-core/src/watch.rs`, `vendor/gpui/crates/gpui_platform_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md` |
-| `export.rs`, `onyx-core/src/pdf.rs`, `docx.rs`, `web.rs`, `reading.rs`, `pdf/template.typ`: Export (PDF, image, Word, web page), printing, its sheet, how a note looks on paper | `docs/export.md` |
+| `export_touch.rs`, `onyx-core/src/pdf.rs`, `reading.rs`, `attach.rs`, `pdf/template.typ`: the PDF an iPhone and an iPad share, how a note looks on paper there | `docs/export.md` |
 | An optimization pass, or anything that runs at every frame, in a row, on a timer or in a loop, or that decodes or keeps a picture | `docs/optimize.md`, its log first |
 | Checking a change in the window from a script | `docs/probing.md` |
 | Bumping the version and cutting a release | `docs/release.md` |

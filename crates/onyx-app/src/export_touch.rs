@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use gpui::{actions, AnyElement, AppContext as _, Context, Window};
+use gpui::{AppContext as _, Context, Window};
 use onyx_core::{pdf, vault};
 
 use crate::i18n::{t, tf};
@@ -25,17 +25,6 @@ fn shared_dir() -> std::io::Result<PathBuf> {
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     Ok(dir)
-}
-
-actions!(onyx_export, [ExportNow, PagePrev, PageNext]);
-
-/// The sheet, which is never open.
-pub(crate) enum ExportSheet {}
-
-impl ExportSheet {
-    pub(crate) fn path(&self) -> &Path {
-        match *self {}
-    }
 }
 
 impl Shell {
@@ -73,7 +62,7 @@ impl Shell {
             cx.background_executor().timer(QUIET).await;
             let _ = this.update(cx, |s, cx| {
                 if s.sharing == turn {
-                    s.say_quietly(t("Making the PDF…").to_string(), "icons/file-type-pdf.svg", cx);
+                    s.say_quietly(t("Making the PDF…").to_string(), "files/light/pdf.svg", cx);
                 }
             });
         })
@@ -98,19 +87,5 @@ impl Shell {
 
     pub(crate) fn open_export(&mut self, _: PathBuf, _: &mut Window, _: &mut Context<Self>) {}
 
-    pub(crate) fn close_export(&mut self, _: &mut Window, _: &mut Context<Self>) {}
-
     pub(crate) fn print_note(&mut self, _: PathBuf, _: &mut Window, _: &mut Context<Self>) {}
-
-    pub(crate) fn pick_export(&mut self, _: &'static str, _: &str, _: &mut Window, _: &mut Context<Self>) {}
-
-    pub(crate) fn render_export(&mut self, _: &mut Window, _: &mut Context<Self>) -> Option<AnyElement> {
-        None
-    }
-
-    pub(crate) fn probe_export(&mut self, _: &str, _: &mut Context<Self>) {}
-
-    pub(crate) fn go_export_page(&mut self, _: usize, _: &mut Context<Self>) {}
-
-    pub(crate) fn export_to(&mut self, _: &Path, _: &mut Window, _: &mut Context<Self>) {}
 }

@@ -3,7 +3,7 @@
 
 use onyx_core::{config::Config, paths, update, vault};
 #[cfg(not(target_os = "ios"))]
-use onyx_core::{docx, pdf, web};
+use onyx_core::pdf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -33,8 +33,6 @@ fn main() {
         // No Typst on an iPhone or an iPad (`docs/ios.md`).
         #[cfg(not(target_os = "ios"))]
         Some("pdf") => pdf_of(&args[1..]),
-        #[cfg(not(target_os = "ios"))]
-        Some(kind @ ("docx" | "html")) => document_of(kind, &args[1..]),
         // A file or a folder put in the system's trash, as a note deleted is.
         Some("trash") => match args.get(1).map(std::path::Path::new).map(vault::trash) {
             Some(Ok(())) => 0,
@@ -102,7 +100,7 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to> [replace]] | trash <path> | pdf <note> <out> <fonts> | docx <note> <out> | html <note> <out> | --try-update <version> <bundle>");
+            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to> [replace]] | trash <path> | pdf <note> <out> <fonts> | --try-update <version> <bundle>");
             2
         }
     };
@@ -142,43 +140,6 @@ fn pdf_of(args: &[String]) -> i32 {
     match made {
         Ok((pages, size)) => {
             println!("{pages} pages, {} KB, in {:?}", size / 1024, started.elapsed());
-            0
-        }
-        Err(e) => {
-            eprintln!("onyx-core: {e}");
-            1
-        }
-    }
-}
-
-/// A note written as a Word document or a web page, with the export
-/// sheet's options as the settings keep them.
-#[cfg(not(target_os = "ios"))]
-fn document_of(kind: &str, args: &[String]) -> i32 {
-    let [note, out] = args else {
-        eprintln!("usage: onyx-core {kind} <note> <out>");
-        return 2;
-    };
-    let path = std::path::Path::new(note);
-    let Ok(text) = vault::read(path) else {
-        eprintln!("onyx-core: {note} could not be read");
-        return 1;
-    };
-    let title = vault::title(path);
-    let look = pdf::Look { words: vec!["Inter".into(), "PingFang SC".into()], code: vec!["JetBrains Mono".into(), "PingFang SC".into()], fallbacks: vec!["Apple Color Emoji".into()], accent: "#277580".into(), link: "#1F6F79".into() };
-    let mut options = Config::load().pdf;
-    if options.paper.is_empty() {
-        options.paper = "a4".into();
-    }
-    let note = pdf::Note { text: &text, title: &title, path, vault: path.parent() };
-    let started = std::time::Instant::now();
-    let made = match kind {
-        "docx" => docx::write(&note, &look, &options),
-        _ => web::write(&note, &look, &options).map(String::into_bytes),
-    };
-    match made.and_then(|bytes| paths::write_atomic(std::path::Path::new(out), &bytes).map(|_| bytes.len()).map_err(|e| e.to_string())) {
-        Ok(size) => {
-            println!("{} KB, in {:?}", size / 1024, started.elapsed());
             0
         }
         Err(e) => {

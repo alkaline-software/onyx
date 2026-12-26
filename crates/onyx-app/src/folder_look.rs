@@ -1,12 +1,16 @@
-//! A folder's look: an icon of Tabler's outline set and a color, chosen in
+//! A folder's look: an icon of Kubai's whole set and a color, chosen in
 //! the window (`Picker`) and kept in the vault, in `.onyx/folders.json`,
 //! so it goes wherever the vault goes. The main window's tree, the menu
 //! bar note's and the tabs' pills draw a folder by it; a folder with no
-//! look of its own keeps Catppuccin's icon.
+//! look of its own keeps the studio's (`file_icons`).
 //!
-//! Tabler's set is carried as one file (`assets/tabler/outline.tsv`, made
-//! by `scripts/tabler.py`): a line an icon, its name, category, tags and
-//! drawing, served as `tabler/<name>.svg` (`assets.rs`).
+//! The set is carried as one file (`assets/folder-icons/kubai.tsv`, made
+//! by `scripts/folder-icons.mjs`): a line an icon, its name, category,
+//! tags and drawing, in the hand of the window's icons, served as
+//! `folder-icons/<name>.svg` (`assets.rs`). Tabler's were offered until
+//! v1.2.0, and what a person chose is theirs: a name of Tabler's is drawn
+//! by Kubai's of the same name, by the one `SAME` gives it, or by the
+//! drawing it had (`tabler.tsv`), which the sheet no longer offers.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap};
@@ -15,7 +19,7 @@ use std::rc::Rc;
 use std::sync::OnceLock;
 use std::time::SystemTime;
 
-use gpui::prelude::FluentBuilder as _;
+use cursors::{Cursor, Pointer as _};
 use gpui::*;
 use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _};
@@ -23,9 +27,9 @@ use onyx_core::config::Config;
 use serde::{Deserialize, Serialize};
 
 use crate::i18n::t;
-use crate::widgets::{small_pill, swallow_click, Press};
+use crate::widgets::{small_pill, swallow_click, Lights as _, Press};
 
-// -- Tabler's icons ---------------------------------------------------------
+// -- the icons --------------------------------------------------------------
 
 struct Glyph {
     name: &'static str,
@@ -37,12 +41,12 @@ struct Glyph {
 fn glyphs() -> &'static [Glyph] {
     static GLYPHS: OnceLock<Vec<Glyph>> = OnceLock::new();
     GLYPHS.get_or_init(|| {
-        include_str!("../assets/tabler/outline.tsv")
+        include_str!("../assets/folder-icons/kubai.tsv")
             .lines()
             .filter_map(|line| {
-                let mut part = line.splitn(4, '\t');
-                let (name, category, tags, body) = (part.next()?, part.next()?, part.next()?, part.next()?);
-                Some(Glyph { name, words: format!("{name} {} {}", category.to_lowercase(), tags.to_lowercase()), body })
+                let mut part = line.splitn(3, '\t');
+                let (name, tags, body) = (part.next()?, part.next()?, part.next()?);
+                Some(Glyph { name, words: format!("{name} {tags}"), body })
             })
             .collect()
     })
@@ -53,24 +57,54 @@ fn by_name() -> &'static HashMap<&'static str, usize> {
     NAMES.get_or_init(|| glyphs().iter().enumerate().map(|(i, g)| (g.name, i)).collect())
 }
 
-/// The asset at `tabler/<name>.svg`: the icon drawn as Tabler draws it,
-/// strokes of two in a box of 24, in the ink it is given.
+/// Tabler's names for what Kubai has under another.
+const SAME: &[(&str, &str)] = &[
+    ("barbell", "dumbbell"), // same
+    ("books", "bookshelf"), // same
+    ("box", "package"), // same
+    ("building-bank", "landmark"), // same
+    ("bulb", "lightbulb"), // same
+    ("checklist", "list-checks"), // same
+    ("device-gamepad", "gamepad"), // same
+    ("heartbeat", "activity"), // same
+    ("math", "calculator"), // same
+    ("message", "message-square"), // same
+    ("movie", "clapperboard"), // same
+    ("news", "newspaper"), // same
+    ("notes", "notepad"), // same
+    ("photo", "image"), // same
+    ("run", "person-running"), // same
+    ("tools", "toolbox"), // same
+    ("world", "globe"), // same
+];
+
+/// The icon's name as the set has it now, for one chosen under Tabler's.
+fn now_named(name: &str) -> &str {
+    SAME.iter().find(|(was, _)| *was == name).map_or(name, |(_, is)| is)
+}
+
+/// The asset at `folder-icons/<name>.svg`, in a box of 24, in the ink it is
+/// given.
 pub fn svg(path: &str) -> Option<Vec<u8>> {
-    let name = path.strip_prefix("tabler/")?.strip_suffix(".svg")?;
-    let glyph = &glyphs()[*by_name().get(name)?];
-    Some(format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{}</svg>"#, glyph.body).into_bytes())
+    const HEAD: &str = r#"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none""#;
+    let name = now_named(path.strip_prefix("folder-icons/")?.strip_suffix(".svg")?);
+    if let Some(i) = by_name().get(name) {
+        return Some(format!("{HEAD}>{}</svg>", glyphs()[*i].body).into_bytes());
+    }
+    let body = include_str!("../assets/folder-icons/tabler.tsv").lines().find_map(|line| line.strip_prefix(name)?.strip_prefix('\t')?.rsplit('\t').next())?;
+    Some(format!(r#"{HEAD} stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#).into_bytes())
 }
 
 fn glyph_path(name: &str) -> SharedString {
-    format!("tabler/{name}.svg").into()
+    format!("folder-icons/{name}.svg").into()
 }
 
 /// The icons offered first, after the folder's default and before the
-/// rest in Tabler's order: the ones a folder of notes is most often.
-/// Tabler's own folder is not among them: the default is a folder, and
+/// rest in the set's order: the ones a folder of notes is most often.
+/// The set's own folder is not among them: the default is a folder, and
 /// takes a color as any icon does.
 const FIRST: &[&str] = &[
-    "notebook", "book", "books", "notes", "pencil", "bookmark", "star", "heart", "bulb", "briefcase", "school", "home", "user", "users", "calendar", "clock", "inbox", "archive", "box", "tag", "flag", "map", "plane", "car", "camera", "photo", "music", "movie", "palette", "brush", "code", "terminal", "database", "server", "flask", "atom", "math", "chart-bar", "coin", "shopping-cart", "gift", "tools", "settings", "lock", "world", "leaf", "plant", "sun", "moon", "cloud", "coffee", "chef-hat", "barbell", "run", "heartbeat", "pill", "paw", "rocket", "trophy", "puzzle", "device-gamepad", "message", "mail", "phone", "news", "file-text", "list-check", "checklist", "target", "compass", "anchor", "building", "building-bank", "scale", "gavel",
+    "notebook", "book", "bookshelf", "notepad", "pencil", "bookmark", "star", "heart", "lightbulb", "briefcase", "school", "home", "user", "users", "calendar", "clock", "inbox", "archive", "package", "tag", "flag", "map", "plane", "car", "camera", "image", "music", "clapperboard", "palette", "brush", "code", "terminal", "database", "server", "flask", "atom", "calculator", "chart-bar", "coin", "shopping-cart", "gift", "toolbox", "settings", "lock", "globe", "leaf", "plant", "sun", "moon", "cloud", "coffee", "chef-hat", "dumbbell", "person-running", "activity", "pill", "paw", "rocket", "trophy", "puzzle", "gamepad", "message-square", "mail", "phone", "newspaper", "file-text", "list-check", "list-checks", "target", "compass", "anchor", "building", "landmark", "scale",
 ];
 
 /// The icons a search finds, the best first: a name that is the words, then
@@ -148,7 +182,7 @@ fn rgb_to_hsv(r: f32, g: f32, b: f32) -> (f32, f32, f32) {
 
 // -- what the vault keeps ---------------------------------------------------
 
-/// A folder's icon by Tabler's name and its color as `#rrggbb`; either may
+/// A folder's icon by its name and its color as `#rrggbb`; either may
 /// be left to the default.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Look {
@@ -247,7 +281,7 @@ pub fn vault_look(root: &Path, cx: &mut App) -> Look {
     look_of(root, cx).unwrap_or_default()
 }
 
-/// A glyph by its Tabler name, for a vault's mark.
+/// A glyph by its name, for a vault's mark.
 pub fn glyph(name: &str) -> SharedString {
     glyph_path(name)
 }
@@ -377,8 +411,8 @@ pub fn put_back(taken: Taken, cx: &mut App) {
 // -- drawing a folder -------------------------------------------------------
 
 /// A folder's icon in a tree, 16 square: its own icon, or the default,
-/// Catppuccin's, in the folder's color (the muted ink for an icon with
-/// none), else Catppuccin's in its own.
+/// the studio's, in the folder's color (the muted ink for an icon with
+/// none), else the studio's in its own.
 pub fn icon(path: &Path, name: &str, open: bool, dark: bool, theme: &gpui_component::Theme, cx: &App) -> AnyElement {
     let look = look_of(path, cx).unwrap_or_default();
     drawn(look.icon.as_deref(), look.color.as_deref().and_then(parse_hex), name, open, dark, crate::widgets::hand(16.), theme)
@@ -391,13 +425,13 @@ pub fn icon_at(path: &Path, name: &str, size: f32, dark: bool, theme: &gpui_comp
 }
 
 /// An icon by its name, or the default for `None`, in `ink`; the default
-/// with no ink is Catppuccin's in its own colors, any other with none in
-/// the muted ink. Catppuccin's folder is one line, so it takes an ink as
-/// a mask, as Tabler's do.
+/// with no ink is the studio's in its own colors, any other with none in
+/// the muted ink. A folder given a color alone is the window's own folder in
+/// it, a line as every icon chosen is.
 fn drawn(glyph: Option<&str>, ink: Option<Hsla>, name: &str, open: bool, dark: bool, size: f32, theme: &gpui_component::Theme) -> AnyElement {
     match (glyph, ink) {
-        (None, None) => crate::file_icons::picture(name, true, open, dark, size).size(px(size)).flex_shrink_0().into_any_element(),
-        (None, Some(ink)) => Icon::default().path(crate::file_icons::path(name, true, open, dark)).with_size(px(size)).text_color(ink).flex_shrink_0().into_any_element(),
+        (None, None) => icons::icon(icons::files::folder(name, open, dark), px(size)).flex_shrink_0().into_any_element(),
+        (None, Some(ink)) => Icon::default().path(if open { "icons/folder-open.svg" } else { "icons/folder.svg" }).with_size(px(size)).text_color(ink).flex_shrink_0().into_any_element(),
         (Some(glyph), ink) => Icon::default().path(glyph_path(glyph)).with_size(px(size)).text_color(ink.unwrap_or(theme.muted_foreground)).flex_shrink_0().into_any_element(),
     }
 }
@@ -443,7 +477,7 @@ pub struct Dismissed;
 /// A folder's icon and color chosen: the colors as a row of swatches
 /// (none, the app's, the person's own, and a plus for a new one, made on
 /// a square of saturation and brightness over a bar of hue, or by its
-/// hex), then Tabler's icons in a grid a search narrows. A choice is the
+/// hex), then the icons in a grid a search narrows. A choice is the
 /// folder's at once.
 pub struct Picker {
     root: PathBuf,
@@ -465,6 +499,8 @@ pub struct Picker {
     /// window that ground starts: the card keeps inside the window.
     top: f32,
     inset: f32,
+    /// The corners of the card it covers, none over a whole window.
+    round: f32,
     /// The person's own colors, read as the sheet opens and kept as they
     /// are added or forgotten here: the sheet draws at every move of a
     /// color's drag.
@@ -475,7 +511,7 @@ pub struct Picker {
 impl EventEmitter<Dismissed> for Picker {}
 
 impl Picker {
-    pub fn new(root: PathBuf, folder: PathBuf, top: f32, inset: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(root: PathBuf, folder: PathBuf, top: f32, inset: f32, round: f32, window: &mut Window, cx: &mut Context<Self>) -> Self {
         ensure(&root, cx);
         let look = look_of(&folder, cx).unwrap_or_default();
         let search = cx.new(|cx| InputState::new(window, cx).placeholder(t("Search icons")));
@@ -501,7 +537,7 @@ impl Picker {
         ];
         let focus = cx.focus_handle();
         window.focus(&search.read(cx).focus_handle(cx), cx);
-        Self { root, folder, look, search, hex, found: self::search(""), making: None, dragging: None, square: Rc::default(), hue: Rc::default(), scroll: ScrollHandle::new(), focus, top, inset, own_colors: Config::load().app.folder_colors, _subs: subs }
+        Self { root, folder, look, search, hex, found: self::search(""), making: None, dragging: None, square: Rc::default(), hue: Rc::default(), scroll: ScrollHandle::new(), focus, top, inset, round, own_colors: Config::load().app.folder_colors, _subs: subs }
     }
 
     fn apply(&mut self, cx: &mut Context<Self>) {
@@ -609,7 +645,7 @@ impl Picker {
                     swallow_click(window, cx);
                     this.choose_color(None, cx);
                 }))
-                .child(ring(chosen.is_none(), div().size(px(SWATCH)).rounded_full().border_1().border_color(theme.border).flex().items_center().justify_center().child(Icon::default().path(glyph_path("ban")).with_size(px(14.)).text_color(theme.muted_foreground)).into_any_element())),
+                .child(ring(chosen.is_none(), div().size(px(SWATCH)).rounded_full().border_1().border_color(theme.border).flex().items_center().justify_center().child(Icon::default().path("icons/ban.svg").with_size(px(14.)).text_color(theme.muted_foreground)).into_any_element())),
         );
         for hex in PRESETS {
             let on = chosen.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(hex));
@@ -621,11 +657,11 @@ impl Picker {
         for hex in self.own_colors.clone() {
             let on = chosen.as_deref().is_some_and(|c| c.eq_ignore_ascii_case(&hex));
             let (pick, forget) = (hex.clone(), hex.clone());
-            let hover = theme.foreground;
+            let light = format!("look-own-{hex}");
+            let by = crate::widgets::lit(&light);
             row = row.child(
                 div()
                     .id(SharedString::from(format!("look-own-{hex}")))
-                    .group("own-color")
                     .relative()
                     .cursor_pointer()
                     .on_click(cx.listener(move |this, _, window, cx| {
@@ -633,6 +669,7 @@ impl Picker {
                         this.choose_color(Some(pick.clone()), cx);
                     }))
                     .child(ring(on, dot(&hex)))
+                    .child(crate::widgets::hover_layer(light))
                     // One's own color goes from its corner.
                     .child(
                         div()
@@ -648,14 +685,13 @@ impl Picker {
                             .flex()
                             .items_center()
                             .justify_center()
-                            .opacity(0.)
-                            .group_hover("own-color", |s| s.opacity(1.))
+                            .opacity(by)
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 swallow_click(window, cx);
                                 cx.stop_propagation();
                                 this.forget_color(forget.clone(), cx);
                             }))
-                            .child(Icon::default().path(glyph_path("x")).with_size(px(9.)).text_color(hover)),
+                            .child(Icon::default().path("icons/close.svg").with_size(px(9.)).text_color(theme.foreground)),
                     ),
             );
         }
@@ -667,7 +703,7 @@ impl Picker {
                     swallow_click(window, cx);
                     this.toggle_making(window, cx);
                 }))
-                .child(ring(self.making.is_some(), div().size(px(SWATCH)).rounded_full().border_1().border_dashed().border_color(theme.muted_foreground).flex().items_center().justify_center().child(Icon::default().path(glyph_path("plus")).with_size(px(14.)).text_color(theme.muted_foreground)).into_any_element())),
+                .child(ring(self.making.is_some(), div().size(px(SWATCH)).rounded_full().border_1().border_dashed().border_color(theme.muted_foreground).flex().items_center().justify_center().child(Icon::default().path("icons/plus.svg").with_size(px(14.)).text_color(theme.muted_foreground)).into_any_element())),
         )
         .into_any_element()
     }
@@ -685,7 +721,7 @@ impl Picker {
             .id("look-square")
             .w(px(232.))
             .h(px(116.))
-            .cursor_crosshair()
+            .pointer(Cursor::Pick)
             .on_mouse_down(MouseButton::Left, cx.listener(|this, e: &MouseDownEvent, window, cx| {
                 this.dragging = Some(Part::Square);
                 this.pick_at(Part::Square, e.position, window, cx);
@@ -760,7 +796,7 @@ impl Picker {
                         .min_w_0()
                         .gap(px(8.))
                         .child(div().h(px(36.)).rounded(px(8.)).bg(made).border_1().border_color(theme.border))
-                        .child(div().id("look-hex").track_focus(&field_focus).px(px(10.)).h(px(32.)).flex().items_center().rounded(px(8.)).bg(theme.muted).text_size(px(13.)).font_family(theme.mono_font_family.clone()).child(Input::new(&self.hex).appearance(false)))
+                        .child(div().id("look-hex").track_focus(&field_focus).px(px(10.)).h(px(32.)).flex().items_center().rounded(px(8.)).bg(theme.muted).text_size(px(13.)).font_family(theme.mono_font_family.clone()).child(Input::new(&self.hex).appearance(false).bordered(false).px_0()))
                         .child(small_pill("look-add", "icons/plus.svg", t("Add"), Press::Primary, false, theme).on_click(cx.listener(|this, _, window, cx| {
                             swallow_click(window, cx);
                             this.add_color(cx);
@@ -783,7 +819,9 @@ impl Picker {
         let last = (((top + view) / row_h).ceil() as usize + 1).min(rows);
         let cell = |id: ElementId, on: bool, child: AnyElement| {
             let (hover, lit) = (theme.foreground.opacity(0.06), theme.primary.opacity(0.14));
-            div().id(id).size(px(CELL)).flex_shrink_0().flex().items_center().justify_center().rounded(px(8.)).cursor_pointer().when(on, |d| d.bg(lit).border_1().border_color(theme.primary.opacity(0.6))).when(!on, |d| d.hover(move |s| s.bg(hover))).child(child)
+            let light = id.to_string();
+            let there = crate::widgets::chosen(&light, on);
+            div().id(id).size(px(CELL)).flex_shrink_0().flex().items_center().justify_center().rounded(px(8.)).cursor_pointer().border_1().border_color(theme.primary.opacity(0.6 * there)).lights_or(light, on, hover, lit).child(child)
         };
         let mut lines = Vec::new();
         for r in first..last {
@@ -809,7 +847,7 @@ impl Picker {
                     continue;
                 }
                 let name = self.found[i - 1];
-                let on = self.look.icon.as_deref() == Some(name);
+                let on = self.look.icon.as_deref().map(now_named) == Some(name);
                 let glyph = Icon::default().path(glyph_path(name)).with_size(px(18.)).text_color(if on || self.look.color.is_some() { ink } else { theme.foreground.opacity(0.75) }).into_any_element();
                 line = line.child(cell(ElementId::Name(SharedString::from(format!("look-icon-{name}"))), on, glyph).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -868,6 +906,7 @@ impl Render for Picker {
             crate::widgets::press_off(div().id("look-scrim"), cx.listener(|this, _, _, cx| this.dismiss(cx)))
                 .absolute()
                 .inset_0()
+                .rounded(px(self.round))
                 .bg(theme.overlay)
                 .children(crate::glass::cover("look"))
                 .children(crate::widgets::reaches(theme.overlay))
@@ -883,7 +922,8 @@ impl Render for Picker {
                         .track_focus(&self.focus)
                         .on_action(cx.listener(|this, _: &crate::shell::Escape, _, cx| this.dismiss(cx)))
                         .on_click(|_, window, cx| swallow_click(window, cx))
-                        .w(px(420.))
+                        // The card's padding and its edge, and `COLS` squares.
+                        .w(px(34. + COLS as f32 * (CELL + CELL_GAP) - CELL_GAP))
                         .max_w(relative(0.94))
                         .p(px(16.))
                         .gap(px(12.))
@@ -898,7 +938,7 @@ impl Render for Picker {
                             v_flex()
                                 .gap(px(8.))
                                 .child(label(t("Icon")))
-                                .child(div().id("look-search").track_focus(&search_focus).px(px(10.)).h(px(32.)).flex().items_center().rounded(px(8.)).bg(theme.muted).text_size(px(13.)).child(Input::new(&self.search).appearance(false)))
+                                .child(div().id("look-search").track_focus(&search_focus).px(px(10.)).h(px(32.)).flex().items_center().rounded(px(8.)).bg(theme.muted).text_size(px(13.)).child(Input::new(&self.search).appearance(false).bordered(false).px_0()))
                                 .child(grid),
                         )
                         .child(
@@ -922,20 +962,22 @@ impl Render for Picker {
 #[cfg(test)]
 mod tests {
     // Named, not `super::*`: gpui's glob carries a `test` macro of its own.
-    use super::{by_name, glyphs, hex_of, hsv_to_rgb, parse_hex, rgb_of, rgb_to_hsv, search, svg, Look, FIRST, PRESETS};
+    use super::{by_name, glyphs, hex_of, hsv_to_rgb, parse_hex, rgb_of, rgb_to_hsv, search, svg, Look, FIRST, PRESETS, SAME};
     use std::collections::BTreeMap;
 
     #[test]
-    fn tabler_icons_are_served_and_found() {
-        assert!(glyphs().len() > 4000);
-        let folder = String::from_utf8(svg("tabler/folder.svg").unwrap()).unwrap();
-        assert!(folder.contains("viewBox=\"0 0 24 24\"") && folder.contains("<path"));
-        assert!(svg("tabler/no-such-icon.svg").is_none());
+    fn the_icons_are_served_and_found() {
+        assert!(glyphs().len() > 1400);
+        for path in ["folder-icons/folder.svg", "folder-icons/bulb.svg", "folder-icons/abacus-off.svg"] {
+            let icon = String::from_utf8(svg(path).unwrap_or_else(|| panic!("{path}"))).unwrap();
+            assert!(icon.contains("viewBox=\"0 0 24 24\"") && icon.contains("<path"), "{path}: {icon}");
+        }
+        assert!(svg("folder-icons/no-such-icon.svg").is_none());
         assert_eq!(search("folder").first(), Some(&"folder"));
         assert!(search("book").contains(&"notebook"));
         assert_eq!(search("").first(), Some(&"notebook"));
-        for name in FIRST {
-            assert!(by_name().contains_key(name), "{name} is not in Tabler's set");
+        for name in FIRST.iter().chain(SAME.iter().map(|(_, is)| is)) {
+            assert!(by_name().contains_key(name), "{name} is not in the set");
         }
     }
 

@@ -49,13 +49,13 @@ pub(crate) const CONTEXT: &str = "MenuNote";
 use onyx_core::config::Config;
 use onyx_core::vault;
 
-use crate::editor::{Aids, Editor, EditorEvent, Look, Words};
+use crate::note::{self, Aids, Look, Note, Said, Set};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
 use crate::shell::{contents, Shell, ROW_BREATH};
 use crate::ui_state::UiState;
-use crate::widgets::{choice_pill, disc_pill, hand, swallow_click, tip, Fig, Motion, Press, SLIDE};
+use crate::widgets::{choice_pill, disc_pill, hand, hover_layer, swallow_click, tip, Fig, Glide, Lights as _, Motion, Press, SLIDE};
 
 /// MiniNotes' size, the card's.
 pub(crate) const NOTE_W: f32 = 620.;
@@ -107,8 +107,6 @@ const FIRST_PILL: f32 = TREE_W - (INSET + HEAD_BUTTON + HEAD_GAP);
 const COL_AT: f32 = INSET + 1. + crate::shell::library::SIDE_LEAD;
 const ROW_STEP: f32 = 15.;
 use crate::tabs::{Item, TabHost, Tabs};
-/// A note written this long after its first change, as a tab's is.
-const SAVE_AFTER: Duration = Duration::from_secs(2);
 /// In and out, as a menu comes and goes (`docs/design.md`, Timing).
 const COME: Duration = Duration::from_millis(150);
 const GO: Duration = Duration::from_millis(110);
@@ -132,8 +130,7 @@ struct Fade {
 impl Fade {
     fn now(&self) -> f32 {
         let Some(at) = self.since else { return self.from };
-        let t = (at.elapsed().as_secs_f32() / self.over.as_secs_f32()).min(1.);
-        self.from + (self.to - self.from) * (1. - (1. - t).powi(3))
+        self.from + (self.to - self.from) * crate::widgets::ease_out_cubic(crate::widgets::passed(at, self.over))
     }
 
     fn done(&self) -> bool {
@@ -141,33 +138,21 @@ impl Fade {
     }
 }
 
-/// The note in the menu bar, for the app and the main window to reach,
-/// and the files its tabs hold, which the main window reads without
-/// reading the note: the note may be the one asking it, busy until it
-/// returns.
-pub(crate) struct MenuBarNote(pub Entity<MenuNote>, pub Rc<RefCell<Vec<PathBuf>>>);
+/// The note in the menu bar, for the app and the main window to reach.
+pub(crate) struct MenuBarNote(pub Entity<MenuNote>);
 
 impl Global for MenuBarNote {}
 
-/// A tab: its file, its editor, and its writing, as the main window's tab
+/// A tab: its file and its note, as the main window's tab
 /// has them (`shell.rs`, `Tab`).
 struct Held {
     path: PathBuf,
-    editor: Entity<Editor>,
-    /// The text as last written or read, which a change on the disk is
-    /// weighed against.
-    saved: String,
-    dirty: bool,
-    save_due: Option<Task<()>>,
+    note: Note,
     _sub: Subscription,
     /// The note's name as a field over its words, as the main window's
     /// (`Shell::make_title`): made the first time the tab is drawn, which
     /// a field needs the window for.
     title: Option<(Entity<TextareaState>, Subscription)>,
-    /// The main window's tab typed in the note while this window was
-    /// closed: its editor takes the text as the window opens, not at each
-    /// key, which read and checked the whole note again for no one.
-    behind: bool,
 }
 
 /// The notes page: a vault's folders and notes, for a note to be held
@@ -246,7 +231,7 @@ pub(crate) struct MenuNote {
     /// The vault's tree beside the note, and its slide in or out: which
     /// way and since when.
     tree_open: bool,
-    tree_anim: Option<(bool, Instant)>,
+    tree_anim: Option<Glide>,
     /// Where the vault's block at the tree's foot stood when last drawn,
     /// which its list rises from.
     vault_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
@@ -271,17 +256,21 @@ pub(crate) struct MenuNote {
     /// Where the arrow's tip stands from the card's left.
     arrow_x: f32,
     menus: Menus,
-    /// What the note's menu was opened on, and the file, if any.
-    canvas: crate::note_menu::NoteMenu,
+    /// What scrolls in its notes.
+    #[cfg(not(target_os = "ios"))]
+    note_scrollers: Rc<note::Scrollers>,
+    /// Where the page was last laid out, for the wheel.
+    #[cfg(not(target_os = "ios"))]
+    page_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
+    /// What a menu was opened on.
     pressed: Option<PathBuf>,
     /// A vault's Delete asked, while its card waits for the answer.
     delete_ask: Option<PathBuf>,
+    /// Why the last write that failed did.
+    unwritten: Option<String>,
     scrollers: Rc<Scrollers>,
     focus: FocusHandle,
     look: Look,
-    words: Rc<Words>,
-    /// The files the tabs hold, shared with the global (`MenuBarNote`).
-    pub(crate) held_paths: Rc<RefCell<Vec<PathBuf>>>,
 }
 
 impl MenuNote {
@@ -297,9 +286,10 @@ impl MenuNote {
             tabs_row: Tabs::from_start(FIRST_PILL),
             folder_look: None,
             delete_ask: None,
+            unwritten: None,
             home_fig: Rc::default(),
             side_fig: Rc::default(),
-            user_name: Shell::name_of(&cfg),
+            user_name: Shell::name_of(&onyx_core::you::read()),
             tree_open: UiState::load().menu_tree.unwrap_or(true),
             tree_anim: None,
             vault_at: Rc::default(),
@@ -317,13 +307,14 @@ impl MenuNote {
             shut: None,
             arrow_x: NOTE_W / 2.,
             menus: Menus::default(),
-            canvas: Default::default(),
+            #[cfg(not(target_os = "ios"))]
+            page_at: Default::default(),
+            #[cfg(not(target_os = "ios"))]
+            note_scrollers: Default::default(),
             pressed: None,
             scrollers: Rc::new(Scrollers::default()),
             focus: cx.focus_handle(),
             look: smaller(Shell::look_of(&cfg.editor, cx)),
-            words: Rc::new(Words::load()),
-            held_paths: Rc::new(RefCell::new(Vec::new())),
             left: None,
             caret: true,
             gone: Vec::new(),
@@ -409,9 +400,8 @@ impl MenuNote {
         self.going = None;
         // From its first frame, so none of the fade is spent before it.
         self.fade = Fade { from: 0., to: 1., since: None, over: COME };
-        self.catch_up(cx);
         self.refresh_tree(cx);
-        self.user_name = Shell::name_of(&Config::load());
+        self.user_name = Shell::name_of(&onyx_core::you::read());
         crate::sys::set_menu_bar_open(true);
         let me = cx.entity();
         cx.spawn(async move |this, cx| {
@@ -462,13 +452,15 @@ impl MenuNote {
             let weak = this.clone();
             let _ = handle.update(cx, |_, window, cx| {
                 // Another window or app took the keyboard: the note goes,
-                // unless it is pinned.
+                // unless it is pinned. A script's copy never has the
+                // keyboard, and shuts it with a step of its own.
+                let scripted = std::env::var_os("ONYX_GO").is_some();
                 cx.observe_window_activation(window, move |_, window, cx| {
                     let active = window.is_window_active();
                     let _ = weak.update(cx, |this, cx| {
                         if !active {
                             this.save(cx);
-                            if !this.pinned && this.going.is_none() {
+                            if !this.pinned && !scripted && this.going.is_none() {
                                 this.shut = Some(Instant::now());
                                 this.close(cx);
                             }
@@ -560,8 +552,12 @@ impl MenuNote {
             let gone = this
                 .update(cx, |this, cx| {
                     if this.going.take().is_some() {
+                        // No iPhone has this window.
+                        #[cfg(target_os = "ios")]
+                        let _ = cx;
+                        #[cfg(not(target_os = "ios"))]
                         for h in &this.tabs {
-                            h.editor.update(cx, |e, _| e.window_gone());
+                            h.note.window_gone(cx);
                         }
                         this.window.take()
                     } else {
@@ -585,10 +581,7 @@ impl MenuNote {
             return;
         }
         match self.held() {
-            Some(h) if self.caret => {
-                let focus = h.editor.read(cx).focus_handle(cx);
-                window.focus(&focus, cx);
-            }
+            Some(h) if self.caret => h.note.focus(window, cx),
             _ => window.focus(&self.focus, cx),
         }
     }
@@ -624,29 +617,20 @@ impl MenuNote {
         self.show_tab(at, cx);
     }
 
-    /// A tab for a note: its editor set from the settings and holding what
-    /// the main window's tab of it has, typed or not, else the file.
+    /// A tab for a note, set from the settings. A note the main window has
+    /// open too is one text in both (`note.rs`).
     fn make_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Option<Held> {
         let read = match vault::read(&path) {
             Ok(text) => text,
             Err(e) => {
-                eprintln!("onyx: the menu bar note could not be read: {e}");
+                self.say(tf("The note could not be read: {why}", &[("why", &e.to_string())]), cx);
                 return None;
             }
         };
-        let text = main_text(&path, cx).unwrap_or_else(|| read.clone());
-        let editor = cx.new(Editor::new);
-        let root = vault_of(&path);
-        let (look, words) = (self.look.clone(), self.words.clone());
-        let writing = writing_aids();
-        editor.update(cx, |e, cx| {
-            e.set_look(look, cx);
-            e.set_place(path.clone(), root, cx);
-            e.set_writing(&writing, words, cx);
-            e.set_text(&text, cx);
-        });
-        let sub = cx.subscribe(&editor, |this, editor, ev: &EditorEvent, cx| this.heard(editor, ev, cx));
-        Some(Held { path, editor, saved: read, dirty: false, save_due: None, _sub: sub, title: None, behind: false })
+        let set = Set { root: vault_of(&path), look: self.look.clone(), aids: writing_aids(), reading: false };
+        let note = Note::open(&path, &read, read.clone(), set, cx);
+        let sub = note.hear(cx, Self::heard);
+        Some(Held { path, note, _sub: sub, title: None })
     }
 
     fn show_tab(&mut self, i: usize, cx: &mut Context<Self>) {
@@ -677,11 +661,16 @@ impl MenuNote {
         // A name being typed is kept first; the note's path may move with it.
         self.keep_name(i, cx);
         self.save_tab(i, cx);
+        // One that could not be written stays with its words, the reason
+        // said over it.
+        if self.tabs[i].note.dirty(cx) {
+            return;
+        }
         let h = self.tabs.remove(i);
         // Its pictures let go of on the window's GPU, as a tab closed in
         // the main window lets go of its own.
-        let editor = h.editor.clone();
-        self.with_window(move |_, window, cx| editor.update(cx, |e, cx| e.let_pictures_go(window, cx)), cx);
+        let note = h.note.clone();
+        self.with_window(move |_, window, cx| note.let_go(window, cx), cx);
         self.closed.retain(|p| *p != h.path);
         self.closed.push(h.path);
         // Reopen Closed Tab goes back this far.
@@ -723,10 +712,9 @@ impl MenuNote {
         }
     }
 
-    /// The tabs kept for the next launch, and shared with the main window.
+    /// The tabs kept for the next launch.
     fn remember(&self) {
         let paths: Vec<PathBuf> = self.tabs.iter().map(|h| h.path.clone()).collect();
-        *self.held_paths.borrow_mut() = paths.clone();
         let mut ui = UiState::load();
         ui.menu_tabs = paths;
         ui.menu_note = self.path().map(Path::to_path_buf);
@@ -787,90 +775,70 @@ impl MenuNote {
         Some((watcher, task))
     }
 
-    /// What the disk has for the note. Its own write, come back, is
-    /// nothing; while the main window has it in a tab, the tab takes it
-    /// and this note follows the tab. Otherwise as a tab: a note with no
-    /// changes takes it whole, and one with changes joins it with what was
-    /// typed (`merge::merge`), one step of undo, written at the next save.
+    /// What the disk has for the note, as a tab of the main window takes it.
     fn take_disk(&mut self, path: &Path, text: String, cx: &mut Context<Self>) {
         let Some(i) = self.tab_of(path) else { return };
-        if main_has(path, cx) {
-            self.tabs[i].saved = text;
-            return;
-        }
-        let h = &mut self.tabs[i];
-        if h.saved == text {
-            return;
-        }
-        let base = std::mem::replace(&mut h.saved, text.clone());
-        if !h.dirty {
-            h.editor.update(cx, |e, cx| e.replace_text_quietly(&text, cx));
-            return;
-        }
-        let mine = h.editor.read(cx).text();
-        let (merged, _) = onyx_core::merge::merge(&base, &mine, &text);
-        if let Some(edit) = crate::editor::one_edit(&mine, &merged) {
-            h.editor.update(cx, |e, cx| e.apply_edits(vec![edit], cx));
+        if self.tabs[i].note.disk_has(text, cx) == note::Took::Joined {
+            self.say_joined(i, cx);
         }
     }
 
-    fn heard(&mut self, editor: Entity<Editor>, ev: &EditorEvent, cx: &mut Context<Self>) {
-        match ev {
-            EditorEvent::Changed => {
-                if let Some(i) = self.tabs.iter().position(|h| h.editor == editor) {
-                    self.changed(i, cx);
-                }
-            }
-            EditorEvent::OpenLink(url) => self.open_link(url.clone(), cx),
-            EditorEvent::OpenNote(name) => self.open_note_link(name.clone(), cx),
-            EditorEvent::Menu(at, what) => self.canvas_menu(editor, *at, what.clone(), cx),
-            // The viewer is the main window's: here the picture opens with
-            // the system's app.
-            EditorEvent::View(viewing) => {
-                if let Some(seen) = viewing.pictures.get(viewing.at) {
-                    crate::sys::open(&seen.path.to_string_lossy());
-                }
-            }
-            EditorEvent::Found => cx.notify(),
-            EditorEvent::Pressed => self.caret = true,
-            // The menu bar's note has no sheet: the link is begun in place.
-            EditorEvent::AskLink(_) => editor.update(cx, |e, cx| e.make_link_inline(cx)),
-            // A file renamed from its bar: by the main window when it is
-            // open, which follows its links through the vault; else the
-            // file alone.
-            EditorEvent::Rename(file, name) => match main_shell(cx) {
-                Some(shell) => shell.update(cx, |s, cx| s.ask_rename(file.clone(), name.clone(), cx)),
-                None => {
-                    if let Err(e) = vault::rename(file, name) {
-                        eprintln!("onyx: the file was not renamed: {e}");
-                    }
-                }
-            },
-        }
+    fn say_joined(&mut self, i: usize, cx: &mut Context<Self>) {
+        let name = vault::title(&self.tabs[i].path);
+        self.say(tf("{name} changed outside Onyx; the changes are joined with yours.", &[("name", &name)]), cx);
     }
 
-    /// Typed here: while the main window has the note in a tab, the tab
-    /// takes it and writes it; otherwise this note writes it, two seconds
-    /// after its first change.
-    fn changed(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(h) = self.tabs.get_mut(i) else { return };
-        let path = h.path.clone();
-        if let Some(shell) = main_shell(cx).filter(|s| s.read(cx).has_note(&path)) {
-            let text = h.editor.read(cx).text();
-            shell.update(cx, |s, cx| s.follow_from_menu(&path, &text, cx));
-            return;
-        }
-        h.dirty = true;
-        if h.save_due.is_none() {
-            let path = path.clone();
-            h.save_due = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(SAVE_AFTER).await;
-                let _ = this.update(cx, |this, cx| {
-                    if let Some(i) = this.tab_of(&path) {
+    fn heard(&mut self, note: Note, said: Said, cx: &mut Context<Self>) {
+        match said {
+            Said::Changed => {
+                note.changed(cx, |this, note, cx| {
+                    if let Some(i) = this.tabs.iter().position(|h| h.note == note) {
                         this.save_tab(i, cx);
                     }
                 });
-            }));
+                cx.notify();
+            }
+            Said::Name(name) => self.open_note_link(name, cx),
+            #[cfg(target_os = "ios")]
+            Said::Link(_) | Said::Menu(..) | Said::FileMenu(_) | Said::View(_) | Said::AskLink(_) => {}
+            #[cfg(not(target_os = "ios"))]
+            Said::Open(file) => match vault::is_note(&file) {
+                true => self.open_tab(file, cx),
+                false => self.open_link_in_onyx(Link::File("open".into(), file), cx),
+            },
+            #[cfg(not(target_os = "ios"))]
+            Said::Choice("page-export", _) => self.open_link_in_onyx(Link::Export, cx),
+            #[cfg(not(target_os = "ios"))]
+            Said::Choice("page-print", _) => self.open_link_in_onyx(Link::Print, cx),
+            #[cfg(not(target_os = "ios"))]
+            Said::Choice(id, file) => match crate::insert::kind(id) {
+                Some(kind) => self.with_window(move |_, window, cx| crate::insert::bring(note.clone(), kind, window, cx), cx),
+                None => self.open_link_in_onyx(Link::File(id.into(), file), cx),
+            },
+            #[cfg(not(target_os = "ios"))]
+            Said::Bad(words) | Said::Done(words, _) => self.say(words, cx),
+            #[cfg(not(target_os = "ios"))]
+            Said::Joined => {
+                if let Some(i) = self.tabs.iter().position(|h| h.note == note) {
+                    self.say_joined(i, cx);
+                }
+            }
+            // The menu bar's note has no sheet: the link is begun in place.
+            #[cfg(not(target_os = "ios"))]
+            Said::AskLink(_) => note.begin_link(cx),
+            Said::Drawn => cx.notify(),
+            Said::Pressed => self.caret = true,
+            // A file renamed from its bar: by the main window when it is
+            // open, which follows its links through the vault; else the
+            // file alone.
+            Said::Rename(file, name) => match main_shell(cx) {
+                Some(shell) => shell.update(cx, |s, cx| s.ask_rename(file, name, cx)),
+                None => {
+                    if let Err(e) = vault::rename(&file, &name) {
+                        self.say(crate::shell::name_refused(&file, &name, &e), cx);
+                    }
+                }
+            },
         }
     }
 
@@ -881,67 +849,12 @@ impl MenuNote {
         }
     }
 
-    /// A tab's note written now, when it has changes. While the main
-    /// window has it in a tab, that tab is asked to write it.
+    /// A tab's note written now, when it has changes.
     fn save_tab(&mut self, i: usize, cx: &mut Context<Self>) {
-        let Some(h) = self.tabs.get_mut(i) else { return };
-        h.save_due = None;
-        let path = h.path.clone();
-        if let Some(shell) = main_shell(cx).filter(|_| !self.main_busy).filter(|s| s.read(cx).has_note(&path)) {
-            h.dirty = false;
-            shell.update(cx, |s, cx| s.save_note_now(&path, cx));
-            return;
-        }
-        if !h.dirty {
-            return;
-        }
-        let text = h.editor.read(cx).text();
-        if text == h.saved {
-            h.dirty = false;
-            return;
-        }
-        match vault::write(&h.path, &text) {
-            Ok(()) => {
-                h.dirty = false;
-                h.saved = text;
-            }
-            Err(e) => eprintln!("onyx: the menu bar note could not be written: {e}"),
-        }
-    }
-
-    /// The main window's tab of the note changed: this one follows.
-    fn follow(&mut self, path: &Path, text: &str, cx: &mut Context<Self>) {
-        let shut = self.window.is_none();
-        if let Some(h) = self.tabs.iter_mut().find(|h| h.path == path) {
-            if shut {
-                h.behind = true;
-            } else {
-                h.editor.update(cx, |e, cx| e.follow_text(text, cx));
-            }
-        }
-    }
-
-    /// The tabs the main window typed in while this window was closed take
-    /// its text, or with its tab gone, what was last written.
-    fn catch_up(&mut self, cx: &mut Context<Self>) {
-        for i in 0..self.tabs.len() {
-            if !std::mem::take(&mut self.tabs[i].behind) {
-                continue;
-            }
-            let path = self.tabs[i].path.clone();
-            let text = main_text(&path, cx).unwrap_or_else(|| self.tabs[i].saved.clone());
-            self.tabs[i].editor.update(cx, |e, cx| e.follow_text(&text, cx));
-        }
-    }
-
-    /// The main window's tab wrote the note.
-    fn written(&mut self, path: &Path, text: &str, cx: &mut Context<Self>) {
-        if let Some(h) = self.tabs.iter_mut().find(|h| h.path == path) {
-            h.saved = text.to_string();
-            if h.editor.read(cx).text() == text {
-                h.dirty = false;
-                h.save_due = None;
-            }
+        let Some(note) = self.tabs.get(i).map(|h| h.note.clone()) else { return };
+        if let Err(why) = note.write(cx) {
+            self.say(tf("The note could not be written: {why}", &[("why", &why)]), cx);
+            self.unwritten = Some(why);
         }
     }
 
@@ -1006,7 +919,7 @@ impl MenuNote {
 
     /// A failure said over the note for a few seconds, as the main window says it.
     fn say(&mut self, words: String, cx: &mut Context<Self>) {
-        let words: SharedString = words.into();
+        let words: SharedString = crate::sys::why(words).into();
         self.last_notice = Some(words.clone());
         self.notice = Some((words, Instant::now()));
         cx.spawn(async move |this, cx| {
@@ -1079,8 +992,7 @@ impl MenuNote {
             }
             any = true;
             let root = vault_of(&to);
-            let place = to.clone();
-            self.tabs[i].editor.update(cx, |e, cx| e.set_place(place, root, cx));
+            self.tabs[i].note.moved(to.clone(), root, cx);
             let h = &mut self.tabs[i];
             h.path = to;
             h.title = None;
@@ -1113,14 +1025,7 @@ impl MenuNote {
         let look = smaller(look);
         self.look = look.clone();
         for h in &self.tabs {
-            h.editor.update(cx, |e, cx| e.set_look(look.clone(), cx));
-        }
-    }
-
-    pub(crate) fn set_writing(&mut self, writing: Aids, words: Rc<Words>, cx: &mut Context<Self>) {
-        self.words = words.clone();
-        for h in &self.tabs {
-            h.editor.update(cx, |e, cx| e.set_writing(&writing, words.clone(), cx));
+            h.note.set_look(&look, cx);
         }
     }
 
@@ -1212,8 +1117,8 @@ impl MenuNote {
         let paths = [path];
         self.let_go(&paths, cx);
         let (_, failed) = crate::file_undo::remove(&paths, cx);
-        if let Some(e) = failed {
-            eprintln!("onyx: the note was not moved to the trash: {e}");
+        if let Some(why) = failed {
+            self.say(tf("It was not moved to the trash: {why}", &[("why", &why.to_string())]), cx);
         }
         self.read_tree(cx);
         cx.notify();
@@ -1244,7 +1149,7 @@ impl MenuNote {
                 self.came_back(&here, cx);
             }
             Ok(()) => self.follow_moves(&moves, cx),
-            Err(e) => eprintln!("onyx: the step was not run: {e}"),
+            Err(e) => self.say(e.to_string(), cx),
         }
         self.read_tree(cx);
         cx.notify();
@@ -1327,12 +1232,9 @@ impl MenuNote {
     /// still running had got, so a second press turns it back without a
     /// jump (`Shell::toggle_sidebar`). Kept for the next time.
     fn toggle_tree(&mut self, cx: &mut Context<Self>) {
-        let begun = match self.tree_anim {
-            Some((_, at)) if at.elapsed() < SLIDE => Instant::now() - (SLIDE - at.elapsed()),
-            _ => Instant::now(),
-        };
+        let from = self.tree_t();
         self.tree_open = !self.tree_open;
-        self.tree_anim = Some((self.tree_open, begun));
+        self.tree_anim = Some(Glide::going(from, if self.tree_open { 1. } else { 0. }, SLIDE));
         if !self.tree_open && self.browse.naming.take().is_some() {
             self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
         }
@@ -1344,14 +1246,8 @@ impl MenuNote {
 
     /// How much of the tree is beside the note, 0 to 1, eased.
     fn tree_t(&self) -> f32 {
-        match self.tree_anim {
-            Some((coming, at)) if at.elapsed() < SLIDE => {
-                let t = ease_out_quint()(at.elapsed().as_secs_f32() / SLIDE.as_secs_f32());
-                if coming { t } else { 1. - t }
-            }
-            _ if self.tree_open => 1.,
-            _ => 0.,
-        }
+        let to = if self.tree_open { 1. } else { 0. };
+        self.tree_anim.filter(|g| !g.done()).map_or(to, |g| g.now())
     }
 
     fn toggle_folder(&mut self, path: PathBuf, cx: &mut Context<Self>) {
@@ -1526,7 +1422,7 @@ impl MenuNote {
     /// A folder's menu: what is made in it, and its icon and color.
     fn show_folder_menu(&mut self, folder: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.pressed = Some(folder);
-        let items = vec![Entry::choice("new-note", "icons/file-plus.svg", t("New Note")), Entry::choice("new-folder", "icons/folder-plus.svg", t("New Folder")), Entry::choice("folder-look", "tabler/palette.svg", t("Icon and Color…"))];
+        let items = vec![Entry::choice("new-note", "icons/file-plus.svg", t("New Note")), Entry::choice("new-folder", "icons/folder-plus.svg", t("New Folder")), Entry::choice("folder-look", "icons/palette.svg", t("Icon and Color…"))];
         self.menus.show("folder", at, items);
         cx.notify();
     }
@@ -1581,8 +1477,7 @@ impl MenuNote {
         for i in (0..self.tabs.len()).rev() {
             if self.tabs[i].path.starts_with(root) {
                 if !write {
-                    self.tabs[i].dirty = false;
-                    self.tabs[i].save_due = None;
+                    self.tabs[i].note.no_changes(cx);
                 }
                 self.close_tab(i, cx);
             }
@@ -1652,7 +1547,7 @@ impl MenuNote {
     fn open_look(&mut self, root: PathBuf, folder: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         // The window is the card and the room for its shadow under it,
         // which the sheet is not to count as its own.
-        let picker = cx.new(|cx| crate::folder_look::Picker::new(root, folder, 14., ARROW_H + SHADE, window, cx));
+        let picker = cx.new(|cx| crate::folder_look::Picker::new(root, folder, 14., ARROW_H + SHADE, RADIUS - 1., window, cx));
         let sub = cx.subscribe(&picker, |this, _, _: &crate::folder_look::Dismissed, cx| {
             this.folder_look = None;
             this.with_window(|this, window, cx| this.focus_in(window, cx), cx);
@@ -1684,14 +1579,6 @@ impl MenuNote {
         cx.defer(move |cx| crate::show_in_main(path, None, cx));
     }
 
-    fn open_link(&mut self, url: String, cx: &mut Context<Self>) {
-        if url.contains("://") || url.starts_with("mailto:") {
-            crate::sys::open(&url);
-            return;
-        }
-        self.open_link_in_onyx(Link::Path(url), cx);
-    }
-
     /// A wikilink: the note it finds, in a tab here; one it does not find
     /// is the main window's to make or say.
     fn open_note_link(&mut self, name: String, cx: &mut Context<Self>) {
@@ -1712,19 +1599,9 @@ impl MenuNote {
         cx.defer(move |cx| crate::show_in_main(Some(path), Some(link), cx));
     }
 
-    // -- the note's menu ------------------------------------------------------
-
-    /// A right click in the note: the main window's menu for it
-    /// (`note_menu.rs`).
-    fn canvas_menu(&mut self, editor: Entity<Editor>, at: Point<Pixels>, what: crate::editor::MenuAt, cx: &mut Context<Self>) {
-        let (items, file) = self.canvas.entries(editor, what, true, cx);
-        self.pressed = file;
-        self.menus.show("canvas", at, items);
-        cx.notify();
-    }
+    // -- its menus ----------------------------------------------------------------
 
     fn menu_pick(&mut self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
-        use crate::note_menu::Asked;
         self.menus.close(cx);
         if what == "folder" {
             if let Some(folder) = self.pressed.take() {
@@ -1760,57 +1637,8 @@ impl MenuNote {
             }
             return;
         }
-        let pressed = self.pressed.take();
-        match self.canvas.pick(&id, window, cx) {
-            Asked::Done => {}
-            Asked::Link(link) => match (link.url, link.note) {
-                (Some(url), _) => self.open_link(url, cx),
-                (None, Some(note)) => self.open_note_link(note, cx),
-                _ => {}
-            },
-            // What the system does is done here; a rename, or the file in
-            // a tab, is the main window's.
-            Asked::File(what) => {
-                if let Some(file) = pressed {
-                    match what.as_str() {
-                        "open-app" => crate::sys::open(&file.to_string_lossy()),
-                        "reveal" => crate::sys::reveal(&file),
-                        "copy-path" => cx.write_to_clipboard(ClipboardItem::new_string(file.to_string_lossy().to_string())),
-                        _ => self.open_link_in_onyx(Link::File(what, file), cx),
-                    }
-                }
-            }
-            Asked::Export => self.open_link_in_onyx(Link::Export, cx),
-            Asked::Print => self.open_link_in_onyx(Link::Print, cx),
-            Asked::Learn(issue) => self.settle(issue, true, cx),
-            Asked::Ignore(issue) => self.settle(issue, false, cx),
-            Asked::Insert(kind, editor) => crate::insert::bring(editor, kind, window, cx),
-        }
+        self.pressed = None;
         cx.notify();
-    }
-
-    /// A marked word settled: by the main window when it is open, which
-    /// tells every note, this one with them; else here.
-    fn settle(&mut self, issue: crate::editor::MenuIssue, learn: bool, cx: &mut Context<Self>) {
-        if let Some(shell) = main_shell(cx) {
-            shell.update(cx, |s, cx| s.settle_issue(issue, learn, cx));
-            return;
-        }
-        let mut words = (*self.words).clone();
-        if learn {
-            if let Err(e) = onyx_core::check::learn(&issue.words) {
-                eprintln!("onyx: the word was not kept: {e}");
-            }
-            words.learned = onyx_core::check::learned();
-        } else if issue.spelling {
-            words.passed.insert(issue.words.to_lowercase());
-        } else {
-            if let Err(e) = onyx_core::check::ignore(&issue.rule, &issue.words) {
-                eprintln!("onyx: the word was not kept: {e}");
-            }
-            words.ignored = onyx_core::check::ignored();
-        }
-        self.set_writing(writing_aids(), Rc::new(words), cx);
     }
 
     // -- drawing --------------------------------------------------------------
@@ -1833,7 +1661,7 @@ impl MenuNote {
                 .justify_center()
                 .rounded(px(hand(crate::tabs::PILL_RADIUS)))
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .lights(id, hover)
                 .managed_tooltip(move |window, cx| tip(label.clone(), window, cx))
                 .child(Icon::default().path(icon).with_size(px(hand(14.))).text_color(ink))
         };
@@ -2247,6 +2075,7 @@ impl MenuNote {
                 }))
                 .absolute()
                 .inset_0()
+                .rounded(px(RADIUS - 1.))
                 .bg(theme.overlay)
                 .flex()
                 .items_center()
@@ -2272,8 +2101,11 @@ impl MenuNote {
         let Some(tree) = self.browse.tree.clone() else { return div().flex_1().into_any_element() };
         let nothing = tree.children.is_empty().then(nothing);
         let mut rows = Vec::new();
-        self.tree_rows(&root, &tree.children, 0, &theme, window, cx, &mut rows);
         let scroll = self.browse.scroll.clone();
+        // The rows in sight alone are made, as the sidebar's.
+        let mut seen = crate::scroll::Seen::of(&scroll, 4., crate::shell::TREE_OVER);
+        self.tree_rows(&root, &tree.children, 0, &mut seen, &theme, window, cx, &mut rows);
+        seen.end(&mut rows);
         self.scrollers.name(&scroll);
         div()
             .flex_1()
@@ -2314,17 +2146,17 @@ impl MenuNote {
     /// sidebar's (`Shell::tree_pieces`): a folder first in `dir`, a note
     /// after the folders there.
     #[allow(clippy::too_many_arguments)]
-    fn tree_rows(&self, dir: &Path, entries: &[vault::Entry], depth: usize, theme: &gpui_component::Theme, window: &Window, cx: &mut Context<Self>, out: &mut Vec<AnyElement>) {
+    fn tree_rows(&self, dir: &Path, entries: &[vault::Entry], depth: usize, seen: &mut crate::scroll::Seen, theme: &gpui_component::Theme, window: &Window, cx: &mut Context<Self>, out: &mut Vec<AnyElement>) {
         let mut naming = self.browse.naming.as_ref().filter(|n| n.dir == dir).map(|n| n.folder);
         if naming == Some(true) {
-            out.push(self.naming_row(depth, theme));
+            seen.row(ROW_H, out, || self.naming_row(depth, theme));
             naming = None;
         }
         for e in entries {
             if !e.dir && naming.take().is_some() {
-                out.push(self.naming_row(depth, theme));
+                seen.row(ROW_H, out, || self.naming_row(depth, theme));
             }
-            out.push(self.tree_row(e, depth, theme, window, cx));
+            seen.row(ROW_H, out, || self.tree_row(e, depth, theme, window, cx));
             if !e.dir {
                 continue;
             }
@@ -2334,19 +2166,20 @@ impl MenuNote {
             if !open && moving.is_none() {
                 continue;
             }
-            let mut inside = Vec::new();
-            self.tree_rows(&e.path, &e.children, depth + 1, theme, window, cx, &mut inside);
             match moving {
                 // No id on the box: the rows in it keep theirs when it goes.
                 Some(at) => {
                     let full = self.rows_in(e) as f32 * ROW_H;
-                    out.push(v_flex().flex_shrink_0().overflow_hidden().h(px(full * at)).opacity(at).child(v_flex().flex_shrink_0().children(inside)).child(crate::widgets::next_frame()).into_any_element());
+                    let (mut inside, mut within) = (Vec::new(), seen.within());
+                    self.tree_rows(&e.path, &e.children, depth + 1, &mut within, theme, window, cx, &mut inside);
+                    within.end(&mut inside);
+                    seen.row(full * at, out, || v_flex().flex_shrink_0().overflow_hidden().h(px(full * at)).opacity(at).child(v_flex().flex_shrink_0().children(inside)).child(crate::widgets::next_frame()).into_any_element());
                 }
-                None => out.extend(inside),
+                None => self.tree_rows(&e.path, &e.children, depth + 1, seen, theme, window, cx, out),
             }
         }
         if naming.is_some() {
-            out.push(self.naming_row(depth, theme));
+            seen.row(ROW_H, out, || self.naming_row(depth, theme));
         }
     }
 
@@ -2357,7 +2190,7 @@ impl MenuNote {
         naming + folder.children.iter().map(|c| 1 + if c.dir && self.browse.open.contains(&c.path) { self.rows_in(c) } else { 0 }).sum::<usize>()
     }
 
-    /// A row of the tree: the chevron (a folder), Catppuccin's icon, the
+    /// A row of the tree: the chevron (a folder), its icon, the
     /// name, lit while it is the note held; a folder offers a new note in
     /// it under the pointer.
     fn tree_row(&self, e: &vault::Entry, depth: usize, theme: &gpui_component::Theme, window: &Window, cx: &mut Context<Self>) -> AnyElement {
@@ -2366,7 +2199,7 @@ impl MenuNote {
         let file = e.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| e.name.clone());
         // A folder's icon; a note has none, as in the main window's tree.
         let icon = e.dir.then(|| crate::folder_look::icon(&e.path, &file, open, theme.mode.is_dark(), theme, cx));
-        let hover_bg = theme.foreground.opacity(0.07);
+        let light = format!("menu-row-{}", e.path.display());
         let path = e.path.clone();
         let dir = e.dir;
         // A name the tree's width cuts short says itself whole under the
@@ -2387,8 +2220,7 @@ impl MenuNote {
             .gap(px(6.))
             .items_center()
             .rounded(px(7.))
-            .when(lit, |d| d.bg(theme.foreground.opacity(0.13)))
-            .when(!lit, |d| d.group_hover("menu-row", move |s| s.bg(hover_bg)))
+            .bg(crate::widgets::ground(&light, lit, theme.foreground.opacity(0.07), theme.foreground.opacity(0.13)))
             .child(div().w(px(hand(crate::shell::library::SIDE_COL))).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground))))
             .children(icon)
             .child(div().flex_1().min_w_0().truncate().child(e.name.clone()))
@@ -2428,7 +2260,7 @@ impl MenuNote {
             });
         div()
             .id(ElementId::Name(format!("menu-entry-{}", e.path.display()).into()))
-            .group("menu-row")
+            .child(hover_layer(light))
             .h(px(ROW_H))
             .flex_shrink_0()
             .py(px(ROW_BREATH))
@@ -2571,7 +2403,11 @@ impl Render for MenuNote {
         // The router is this window's while it draws (`scroll.rs`).
         // Everything built here is in the card's own, smaller measures.
         let _small = crate::widgets::small();
+        crate::widgets::set_in_hand(false);
+        crate::widgets::drawing(window, cx);
         self.scrollers.begin();
+        #[cfg(not(target_os = "ios"))]
+        note::begin(&self.note_scrollers, window, cx);
         cx.set_global(crate::scroll::Router(self.scrollers.clone()));
         // Under the folder's sheet nothing scrolls but its grid.
         if let Some((picker, _)) = &self.folder_look {
@@ -2592,24 +2428,23 @@ impl Render for MenuNote {
         // The tree beside the note, run open or shut on the slide's clock.
         let shown = self.tree_t();
         let tree_w = TREE_W;
-        if self.tree_anim.is_some_and(|(_, at)| at.elapsed() < SLIDE) {
+        if self.tree_anim.is_some_and(|g| !g.done()) {
             window.request_animation_frame();
         }
         // The card's foot is rounded; a fade over it rounds the corners
         // that are the card's: the note's left one only with no tree.
         let corner = px(RADIUS - 1.);
         let title = self.title_field(window, cx);
-        let note = match self.held().map(|h| (h.editor.clone(), h.path.clone())) {
-            Some((editor, path)) => {
-                let scroll = editor.read(cx).scroll.clone();
-                self.scrollers.name(&scroll);
+        let page_h = px(NOTE_H - 2. - HEAD_H);
+        let page = match self.held().map(|h| (h.note.clone(), h.path.clone())) {
+            Some((note, path)) => {
                 let line = (self.look.text_px * onyx_core::rhythm::LINE).round();
                 // The note's name over its words, as the main window draws
                 // it (`Shell::render_note`): in the words' face, bold, a
                 // soft line under it that says it is the name.
                 let title_font = Font { family: self.look.text_family.clone(), features: FontFeatures::default(), fallbacks: self.look.text_fallbacks.clone(), weight: FontWeight::BOLD, style: FontStyle::Normal };
                 let title_px = px(self.look.text_px * onyx_core::rhythm::TITLE);
-                let title_el = match title.filter(|_| !editor.read(cx).locked()) {
+                let title_el = match title.filter(|_| !note.locked(cx)) {
                     Some(field) => div()
                         .id("menu-note-title")
                         .key_context(crate::shell::TITLE_CONTEXT)
@@ -2628,40 +2463,39 @@ impl Render for MenuNote {
                 // press under the words is its own and puts the caret at
                 // their end, as a page of paper is written on; one beside
                 // them keeps the keyboard in the note and moves nothing.
-                editor.update(cx, |e, _| e.fill_page((line * 3. - GUTTER).max(0.)));
-                div()
+                let press = cx.listener({
+                    let note = note.clone();
+                    move |this, _: &MouseDownEvent, window, cx| {
+                        this.browse.naming = None;
+                        note.focus(window, cx);
+                    }
+                });
+                note.page(
+                    note::Page {
+                        id: "menu-note-scroll",
+                        over: note::named(title_el, line, &theme),
+                        gap: px((line * 0.4).round()),
+                        sides: px(GUTTER),
+                        top: px((line * 0.6).round()),
+                        foot: px(GUTTER),
+                        fill: (line * 3. - GUTTER).max(0.),
+                        covered: 0.,
+                        beside: 0.,
+                        ground,
+                        head: Corners::default(),
+                        round: Corners { bottom_right: corner, bottom_left: if shown > 0. { px(0.) } else { corner }, ..Default::default() },
+                        bar: px(0.),
+                        pulled: px(0.),
+                        room: size(px(NOTE_W - if shown > 0. { tree_w * shown } else { 0. } - 2.), page_h),
+                        under: self.menus.open.is_some() || self.delete_ask.is_some() || self.folder_look.is_some(),
+                        press: Some(Box::new(press)),
+                    },
+                    window,
+                    cx,
+                )
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .relative()
-                    .child(
-                        div()
-                            .id("menu-note-scroll")
-                            .size_full()
-                            .overflow_y_scroll()
-                            .track_scroll(&scroll)
-                            .on_mouse_down(MouseButton::Left, cx.listener(|this, _, window, cx| {
-                                this.browse.naming = None;
-                                if let Some(h) = this.held() {
-                                    let focus = h.editor.read(cx).focus_handle(cx);
-                                    window.focus(&focus, cx);
-                                }
-                            }))
-                            .child(
-                                v_flex()
-                                    .min_h_full()
-                                    .px(px(GUTTER))
-                                    .pt(px((line * 0.6).round()))
-                                    .pb(px(GUTTER))
-                                    .gap(px((line * 0.4).round()))
-                                    .child(title_el)
-                                    .child(div().w_full().h(px(1.)).flex_shrink_0().mb(px((line * 0.25).round())).bg(theme.border.opacity(0.7)))
-                                    .child(editor),
-                            ),
-                    )
-                    .child(crate::shell::edge_fade(&scroll, ground, true, px(0.)))
-                    .child(crate::shell::edge_fade_at(&scroll, ground, false, Corners { bottom_right: corner, bottom_left: if shown > 0. { px(0.) } else { corner }, ..Default::default() }))
-                    .vertical_scrollbar(&scroll)
                     .children(self.render_notice(&theme, cx))
                     .into_any_element()
             }
@@ -2686,15 +2520,21 @@ impl Render for MenuNote {
                 .border_color(rim.opacity(shown))
                 .child(v_flex().w(px(tree_w)).h_full().bg(side).rounded_bl(corner).opacity(shown).relative().child(head).child(rows).children(foot).children(why))
         });
-        let body = h_flex().flex_1().min_h_0().children(tree).child(note);
+        #[cfg(not(target_os = "ios"))]
+        let page = {
+            let at = self.page_at.clone();
+            div().relative().flex_1().min_w_0().h_full().flex().child(canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0()).child(page)
+        };
+        let body = h_flex().flex_1().min_h_0().children(tree).child(page);
         let pick: Rc<dyn Fn(&mut Self, &'static str, SharedString, &mut Window, &mut Context<Self>)> = Rc::new(|this, what, id, window, cx| this.menu_pick(what, id, window, cx));
         let close: Rc<dyn Fn(&mut Self, &mut Context<Self>)> = Rc::new(|this, cx| {
             this.menus.close(cx);
             cx.notify();
         });
         let menu = self.menus.render(pick, close, window, cx);
+        #[cfg(not(target_os = "ios"))]
+        let over = note::over(window, cx);
         let head = self.render_head(window, cx);
-        let router = cx.entity().downgrade();
         // The card's own shadow, a popover's: a soft wide one a little
         // under it and a close one that holds its edge, both light; deeper
         // in the dark, where a light one is lost.
@@ -2735,7 +2575,11 @@ impl Render for MenuNote {
             .on_action(cx.listener(|this, _: &gpui_component::input::Undo, window, cx| if this.focus.is_focused(window) { this.files_step(false, cx) } else { cx.propagate() }))
             .on_action(cx.listener(|this, _: &gpui_component::input::Redo, window, cx| if this.focus.is_focused(window) { this.files_step(true, cx) } else { cx.propagate() }))
             // Escape: the menu goes, then a name being given.
-            .on_action(cx.listener(|this, _: &crate::shell::Escape, _, cx| {
+            .on_action(cx.listener(|this, _: &crate::shell::Escape, _window, cx| {
+                #[cfg(not(target_os = "ios"))]
+                if note::escape(_window, cx) {
+                    return cx.notify();
+                }
                 if this.menus.open.is_some() {
                     this.menus.close(cx);
                 } else if this.delete_ask.take().is_some() {
@@ -2804,38 +2648,23 @@ impl Render for MenuNote {
                     .child(arrow)
                     .children(menu),
             )
-            .child(
-                canvas(
-                    |_, _, _| (),
-                    move |_, _, window, _| {
-                        window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Capture {
-                                match router.update(cx, |s, _| s.scrollers.route(e, false)) {
-                                    Ok(crate::scroll::Route::Stop) => {
-                                        cx.stop_propagation();
-                                        let _ = router.update(cx, |_, cx| cx.notify());
-                                    }
-                                    Ok(crate::scroll::Route::Give(wheel)) => {
-                                        cx.stop_propagation();
-                                        wheel(e, window, cx);
-                                    }
-                                    _ => {}
-                                }
-                            }
-                        });
-                    },
-                )
-                .absolute()
-                .size_0(),
-            )
+            .map(|d| {
+                #[cfg(target_os = "ios")]
+                return d.child(crate::scroll::router(&self.scrollers, cx.entity_id()));
+                #[cfg(not(target_os = "ios"))]
+                {
+                    let at = self.page_at.clone();
+                    note::serve(d, window).children(over).child(note::router(&self.scrollers, move |p| at.get().contains(p), cx.entity_id()))
+                }
+            })
     }
 }
 
 /// What the menu bar note asks of the main window, once the note is in a
-/// tab there: a link followed, a file's choice (`rename`, `open`), Export
+/// tab there: a name followed, a file's choice (`rename`, `open`), Export
 /// or Print.
+#[cfg_attr(target_os = "ios", allow(dead_code))]
 pub(crate) enum Link {
-    Path(String),
     Note(String),
     File(String, PathBuf),
     Export,
@@ -2855,15 +2684,6 @@ fn main_window(f: impl FnOnce(&mut Shell, &mut Window, &mut Context<Shell>) + 's
         let _ = cx.update_window(handle, |_, window, cx| shell.update(cx, |s, cx| f(s, window, cx)));
     });
     true
-}
-
-fn main_has(path: &Path, cx: &App) -> bool {
-    main_shell(cx).is_some_and(|s| s.read(cx).has_note(path))
-}
-
-/// What the main window's tab of the note holds, typed or not.
-fn main_text(path: &Path, cx: &App) -> Option<String> {
-    main_shell(cx).and_then(|s| s.read(cx).text_of_tab(path, cx))
 }
 
 /// The vault a note is in: the folder at the top of the container
@@ -2899,30 +2719,6 @@ fn vault_name(path: &Path) -> String {
 
 // -- reached from the main window ------------------------------------------------
 
-/// The main window's tab of a note changed: the menu bar note follows,
-/// when it is the same. A moment on, since the main window may have been
-/// asked by this note, which is busy then.
-pub(crate) fn follow(path: &Path, text: String, cx: &mut App) {
-    if !holds(path, cx) {
-        return;
-    }
-    let Some(note) = cx.try_global::<MenuBarNote>().map(|n| n.0.clone()) else { return };
-    let path = path.to_path_buf();
-    cx.defer(move |cx| note.update(cx, |n, cx| n.follow(&path, &text, cx)));
-}
-
-/// The main window wrote a note: the menu bar note, when it is the same,
-/// knows what the disk has.
-pub(crate) fn written(path: &Path, text: String, cx: &mut App) {
-    if !holds(path, cx) {
-        return;
-    }
-    let Some(note) = cx.try_global::<MenuBarNote>().map(|n| n.0.clone()) else { return };
-    let path = path.to_path_buf();
-    cx.defer(move |cx| note.update(cx, |n, cx| n.written(&path, &text, cx)));
-}
-
-/// Whether the menu bar note is this one.
 /// Notes renamed or moved in the main window: the menu bar note's tabs
 /// follow, a moment on, outside whatever update moved them.
 pub(crate) fn moved(moves: &[(PathBuf, PathBuf)], cx: &mut App) {
@@ -2989,18 +2785,29 @@ pub(crate) fn write_all(cx: &mut App) {
     });
 }
 
-pub(crate) fn holds(path: &Path, cx: &App) -> bool {
-    cx.try_global::<MenuBarNote>().is_some_and(|n| n.1.borrow().iter().any(|p| p == path))
+/// A note with changes only the menu bar note has, which could not be
+/// written, and why: asked as the app is about to end.
+pub(crate) fn unwritten(cx: &mut App) -> Option<(PathBuf, String)> {
+    let note = cx.try_global::<MenuBarNote>()?.0.clone();
+    note.update(cx, |n, cx| {
+        n.main_busy = true;
+        n.unwritten = None;
+        n.save(cx);
+        n.main_busy = false;
+        let path = n.tabs.iter().find(|h| h.note.dirty(cx))?.path.clone();
+        Some((path, n.unwritten.clone()?))
+    })
+}
+
+/// The app ends without them.
+pub(crate) fn leave_unwritten(cx: &mut App) {
+    let Some(note) = cx.try_global::<MenuBarNote>().map(|g| g.0.clone()) else { return };
+    note.update(cx, |n, cx| n.tabs.iter().for_each(|h| h.note.no_changes(cx)));
 }
 
 pub(crate) fn push_look(look: Look, cx: &mut App) {
     let Some(note) = cx.try_global::<MenuBarNote>().map(|n| n.0.clone()) else { return };
     cx.defer(move |cx| note.update(cx, |n, cx| n.set_look(look, cx)));
-}
-
-pub(crate) fn push_writing(writing: Aids, words: Rc<Words>, cx: &mut App) {
-    let Some(note) = cx.try_global::<MenuBarNote>().map(|n| n.0.clone()) else { return };
-    cx.defer(move |cx| note.update(cx, |n, cx| n.set_writing(writing, words, cx)));
 }
 
 /// A drawing of the window for a probe (`ONYX_GO=menunote`), written as
@@ -3036,8 +2843,8 @@ pub(crate) fn probe(step: &str, cx: &mut App) {
         ":files" => {
             let handle = note.read(cx).window;
             let keys = handle.and_then(|h| {
-                let (own, editor) = (note.read(cx).focus.clone(), note.read(cx).held().map(|h| h.editor.clone()));
-                h.update(cx, |_, w, cx| if own.is_focused(w) { "window" } else if editor.is_some_and(|e| e.read(cx).focus_handle(cx).is_focused(w)) { "words" } else { "elsewhere" }).ok()
+                let (own, held) = (note.read(cx).focus.clone(), note.read(cx).held().map(|h| h.note.clone()));
+                h.update(cx, |_, w, cx| if own.is_focused(w) { "window" } else if held.is_some_and(|n| n.focused(w, cx)) { "words" } else { "elsewhere" }).ok()
             });
             let n = note.read(cx);
             let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
@@ -3048,7 +2855,7 @@ pub(crate) fn probe(step: &str, cx: &mut App) {
         ":main" => {
             let shown = main_shell(cx).map(|s| {
                 let s = s.read(cx);
-                (s.vault_root().map(Path::to_path_buf), s.shown_editor().map(|e| e.read(cx).text()))
+                (s.vault_root().map(Path::to_path_buf), s.shown_file().map(|n| n.text(cx)))
             });
             eprintln!("main {shown:?}");
         }
@@ -3160,10 +2967,12 @@ pub(crate) fn probe(step: &str, cx: &mut App) {
         ":reopen" => note.update(cx, |n, cx| n.reopen_tab(cx)),
         r if r.starts_with(":tab=") => note.update(cx, |n, cx| n.go_tab(r[":tab=".len()..].parse().unwrap_or(1), cx)),
         r if r.starts_with(":type=") => {
-            let words = r[":type=".len()..].to_string();
-            if let Some(editor) = note.read(cx).held().map(|h| h.editor.clone()) {
-                editor.update(cx, |e, cx| e.type_text(&words, cx));
-            }
+            let step = r[1..].to_string();
+            note.update(cx, |n, cx| n.with_window(move |n, window, cx| {
+                if let Some(held) = n.held().map(|h| h.note.clone()) {
+                    held.probe(&step, window, cx);
+                }
+            }, cx));
         }
         _ => eprintln!("onyx: no such step: {step}"),
     }
@@ -3177,12 +2986,12 @@ fn probe_say(cx: &mut App) {
     // Whether the window has the keyboard, and whether the note's editor does.
     let key = handle.and_then(|h| h.update(cx, |_, w, _| w.is_window_active()).ok());
     let focused = handle.and_then(|h| {
-        let editor = note.read(cx).held().map(|h| h.editor.clone());
-        h.update(cx, |_, w, cx| editor.is_some_and(|e| e.read(cx).focus_handle(cx).is_focused(w))).ok()
+        let held = note.read(cx).held().map(|h| h.note.clone());
+        h.update(cx, |_, w, cx| held.is_some_and(|n| n.focused(w, cx))).ok()
     });
     let n = note.read(cx);
-    let text = n.held().map(|h| h.editor.read(cx).text()).unwrap_or_default();
+    let text = n.held().map(|h| h.note.text(cx)).unwrap_or_default();
     let disk = n.path().and_then(|p| vault::read(p).ok()).unwrap_or_default();
     let naming = n.browse.naming.as_ref().map(|m| (m.dir.clone(), m.input.read(cx).value().to_string(), m.why.clone()));
-    eprintln!("menunote tabs={:?} shown={:?} key={key:?} editor_focused={focused:?} open={} pinned={} note={:?} dirty={} text={:?} disk={:?} bounds={:?} arrow={} tree={} vault={:?} open={:?} naming={naming:?}", n.tabs.iter().map(|h| vault::title(&h.path)).collect::<Vec<_>>(), n.shown, n.is_open(), n.pinned, n.path(), n.held().is_some_and(|h| h.dirty), text, disk, bounds, n.arrow_x, n.tree_open, n.browse.vault, n.browse.open);
+    eprintln!("menunote tabs={:?} shown={:?} key={key:?} editor_focused={focused:?} open={} pinned={} note={:?} dirty={} text={:?} disk={:?} bounds={:?} arrow={} tree={} vault={:?} open={:?} naming={naming:?}", n.tabs.iter().map(|h| vault::title(&h.path)).collect::<Vec<_>>(), n.shown, n.is_open(), n.pinned, n.path(), n.held().is_some_and(|h| h.note.dirty(cx)), text, disk, bounds, n.arrow_x, n.tree_open, n.browse.vault, n.browse.open);
 }

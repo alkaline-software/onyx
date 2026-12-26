@@ -7,7 +7,7 @@ Where it stands: the same app as the Mac's, drawn by gpui's own backend for them
 ## Rules
 
 - **On an iPhone and an iPad no face of the system's is asked for by name** as a run's family or the wordmark's. gpui there cannot read the traits Core Text gives the system's named faces (Optima, Helvetica, Arial, PingFang SC on iOS 26): it skips each such face, falls back to its own last faces (`.ZedSans`, which is IBM Plex Sans, carried for that, `fonts::FACES`), and where one passes its check core-text unwraps a trait that is not a number and panics. The faces named behind a run (`fonts::cjk_behind`) are a cascade Core Text reads itself, and are safe. Taking IBM Plex Sans out of the carried faces made every launch there panic at the first word.
-- **What an iPhone and an iPad cannot do is gated with what happens instead**, as for the other systems (`docs/platform.md`): no Emaki beside the note, no menu bar note, no second window (the settings are a sheet of the main one), no file panel of Onyx's (a container is chosen in the system's picker of Files, Files, iCloud and the system's services, below), no file manager to show a file in (their choices are left out of every menu, `menu::NOT_HERE`), Share in the place of Export and of printing (`export_touch.rs`), and no update of its own (`update::from_store`).
+- **What an iPhone and an iPad cannot do is gated with what happens instead**, as for the other systems (`docs/platform.md`): no Emaki beside the note, no menu bar note, no second window (the settings are a sheet of the main one), no file browser of Onyx's (a container is chosen in the system's picker of Files, Files, iCloud and the system's services, below), no file manager to show a file in (their choices are left out of every menu, `menu::NOT_HERE`), Share in the place of Export and of printing (`export_touch.rs`), and no update of its own (`update::from_store`).
 - **Every per-system call in `sys.rs` has a body for an iPhone and an iPad**, and `scripts/release-check.sh` type-checks `aarch64-apple-ios` with everything else, so a line that builds only on a Mac is found before a tag.
 - **Changes to gpui's backend go in `vendor/gpui/crates/gpui_platform_ios/`**, the standards' copy, each marked `(Studio addition.)` and listed in `vendor/gpui/UPSTREAM.md` under The iPhone and the iPad.
 - **Nothing on the window's thread reads a file that is not on the device** (`vault::at_hand`, What a device showed, below).
@@ -144,7 +144,7 @@ What each part looks like in a compact window, and the sizes for a hand, are in 
 
 ### Left out for now
 
-Export's sheet, with its choices of paper, face and format (it is laid out for a wide window and ends in the file panel; Share makes the PDF by its defaults), Word's and the web page's writers, and a picture pasted from the clipboard (gpui's clipboard there is text).
+Export's sheet, with its choices of paper, face and format (it is laid out for a wide window and ends in the file browser; Share makes the PDF by its defaults), Word's and the web page's writers, and a picture pasted from the clipboard (gpui's clipboard there is text).
 
 ### What a device showed
 

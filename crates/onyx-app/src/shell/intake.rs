@@ -145,7 +145,7 @@ impl Shell {
         self.intake.places.clear();
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return pending };
         // What is typed and not written yet is the note too.
-        let held: HashMap<PathBuf, String> = self.tabs.iter().filter(|t| t.asset.is_none() && t.dirty).map(|t| (t.path.clone(), t.editor.read(cx).text())).collect();
+        let held: HashMap<PathBuf, String> = self.tabs.iter().filter(|t| t.note.is_note() && t.note.dirty(cx)).map(|t| (t.path.clone(), t.note.text(cx))).collect();
         let file = file.to_path_buf();
         let looked = cx.background_spawn({
             let (root, file) = (root.clone(), file.clone());
@@ -196,22 +196,22 @@ impl Shell {
         let Some(to) = self.intake.places.get(ix).cloned() else { return };
         self.open_note(to.note.clone(), window, cx);
         self.page_forward(window, cx);
-        let Some(tab) = self.tabs.iter().find(|t| t.path == to.note && t.asset.is_none()) else { return };
-        tab.editor.clone().update(cx, |e, cx| e.show_place(to.at, window, cx));
+        if let Some(note) = self.note_at(&to.note) {
+            note.show_place(to.at, window, cx);
+        }
     }
 
     /// An asset put in the note showing, at its caret, as a drop puts it
     /// where it falls: the way where there is no drag, on an iPhone.
     pub(super) fn insert_asset(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(editor) = self.shown_note_editor(cx) else { return };
+        let Some(note) = self.shown_to_write(cx) else { return };
         self.page_forward(window, cx);
-        editor.update(cx, |e, cx| e.attach_at_caret(file, cx));
+        note.put_asset(file, cx);
     }
 
-    /// The editor of the note showing, while it takes changes.
-    pub(super) fn shown_note_editor(&self, cx: &App) -> Option<Entity<crate::editor::Editor>> {
-        let tab = self.shown_tab().filter(|t| t.asset.is_none())?;
-        (!tab.editor.read(cx).locked()).then(|| tab.editor.clone())
+    /// The note showing, while it takes changes.
+    pub(super) fn shown_to_write(&self, cx: &App) -> Option<crate::note::Note> {
+        self.shown_file().filter(|n| n.is_note() && !n.locked(cx))
     }
 
     // -- files loose in a vault -------------------------------------------------
@@ -386,7 +386,7 @@ impl Shell {
     /// open through its editors, what they hold among it. False when the
     /// window is gone.
     async fn put_in_place(this: &WeakEntity<Self>, root: &Path, files: Vec<PathBuf>, cx: &mut AsyncApp) -> bool {
-        let Ok(open) = this.update(cx, |s, _| (s.vault_root() == Some(root)).then(|| s.tabs.iter().filter(|t| t.asset.is_none()).map(|t| t.path.clone()).collect::<Vec<_>>())) else { return false };
+        let Ok(open) = this.update(cx, |s, _| (s.vault_root() == Some(root)).then(|| s.tabs.iter().filter(|t| t.note.is_note()).map(|t| t.path.clone()).collect::<Vec<_>>())) else { return false };
         let here = root.to_path_buf();
         let done = match open {
             None => cx.background_executor().spawn(async move { intake::tidy_closed(&here, &files) }).await,
@@ -428,13 +428,13 @@ impl Shell {
             .tabs
             .iter()
             .enumerate()
-            .filter(|(_, t)| t.asset.is_none())
-            .map(|(i, t)| (i, intake::relink_open(root, &t.path, &t.editor.read(cx).text(), &plan.moves)))
+            .filter(|(_, t)| t.note.is_note())
+            .map(|(i, t)| (i, intake::relink_open(root, &t.path, &t.note.text(cx), &plan.moves)))
             .filter(|(_, e)| !e.is_empty())
             .collect();
         let done = intake::tidy(plan);
         for (i, e) in edits {
-            self.tabs[i].editor.update(cx, |ed, cx| ed.apply_edits(e, cx));
+            self.tabs[i].note.edit(e, cx);
         }
         self.follow_moves(&done.moves, window, cx);
         self.reread_assets(cx);
@@ -472,7 +472,7 @@ impl Shell {
                     }
                     tries = 0;
                 }
-                crate::editor::stamp("assets looked over");
+                crate::trace::stamp("assets looked over");
                 let Some(soon) = Self::put_on_shelves(&this, &root, linked.clone(), cx).await else { return };
                 let Ok(now) = asked(cx) else { return };
                 if now == seen {
@@ -516,7 +516,7 @@ impl Shell {
     pub(super) fn trash_unused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
         crate::menubar::write_all(cx);
-        let held: HashMap<PathBuf, String> = self.tabs.iter().filter(|t| t.asset.is_none() && t.dirty).map(|t| (t.path.clone(), t.editor.read(cx).text())).collect();
+        let held: HashMap<PathBuf, String> = self.tabs.iter().filter(|t| t.note.is_note() && t.note.dirty(cx)).map(|t| (t.path.clone(), t.note.text(cx))).collect();
         let linked = self.intake.arranged.entry(root.clone()).or_default().linked.clone();
         let here = root.clone();
         let found = cx.background_spawn(async move { shelves::unused(&here, &held, &mut linked.lock().unwrap_or_else(|e| e.into_inner())) });
@@ -544,8 +544,8 @@ impl Shell {
                 let open = (s.vault_root() == Some(root)).then(|| {
                     // What the menu bar note holds unwritten is written first.
                     crate::menubar::write_all(cx);
-                    let notes = || s.tabs.iter().filter(|t| t.asset.is_none());
-                    let held: HashMap<PathBuf, String> = notes().filter(|t| t.dirty).map(|t| (t.path.clone(), t.editor.read(cx).text())).collect();
+                    let notes = || s.tabs.iter().filter(|t| t.note.is_note());
+                    let held: HashMap<PathBuf, String> = notes().filter(|t| t.note.dirty(cx)).map(|t| (t.path.clone(), t.note.text(cx))).collect();
                     (notes().map(|t| t.path.clone()).collect::<Vec<_>>(), held)
                 });
                 (open, s.intake.failed.clone())
@@ -749,7 +749,9 @@ impl Shell {
     /// Files let go on the sidebar.
     pub(super) fn files_dropped(&mut self, paths: &ExternalPaths, window: &mut Window, cx: &mut Context<Self>) {
         let over = self.intake.over.take();
-        let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
+        let Some(root) = self.vault_root().map(Path::to_path_buf) else {
+            return self.say(t("Files go into a vault. Open or make one first.").to_string(), cx);
+        };
         let into = over.map(|o| o.into).or_else(|| self.folder_at(window.mouse_position())).unwrap_or(root);
         self.bring_files(paths.paths().to_vec(), into, window, cx);
     }

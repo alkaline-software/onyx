@@ -29,8 +29,7 @@ use onyx_core::vault;
 use super::library::{vault_badge, vault_name};
 use super::{CloseTab, Shell};
 use crate::i18n::{count, phrase, t, tf};
-use crate::panel::{self, Ask, For};
-use crate::widgets::{choice_pill, kbd_hint, Gem, Press};
+use crate::widgets::{choice_pill, hover_layer, kbd_hint, mix, Gem, Lights as _, Press};
 
 /// The bar is read this often while it moves.
 const LOOK: Duration = Duration::from_millis(40);
@@ -134,6 +133,8 @@ struct View {
 
 impl Render for View {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::widgets::set_in_hand(false);
+        crate::widgets::drawing(window, cx);
         let focus = self.focus.clone();
         match self.shell.upgrade() {
             Some(s) => s.update(cx, |s, cx| s.render_from_obsidian(focus, window, cx)),
@@ -194,7 +195,7 @@ fn open(shell: WeakEntity<Shell>, cx: &mut App) {
     );
     match opened {
         Ok(handle) => {
-            cx.activate(true);
+            crate::sys::to_front(cx);
             let _ = shell.update(cx, |s, _| {
                 if let Some(o) = s.obsidian.as_mut() {
                     o.window = Some(handle.into());
@@ -266,13 +267,12 @@ impl Shell {
 
     fn obsidian_choose(&mut self, end: End, cx: &mut Context<Self>) {
         let o = self.obsidian.as_ref();
-        let ask = match end {
-            End::From => Ask::new(For::Obsidian).beside(o.and_then(|o| o.from.clone())),
-            End::To => Ask::new(For::Convert).beside(o.and_then(|o| o.to.clone())),
+        let rx = match end {
+            End::From => crate::browser::obsidian("obsidian", o.and_then(|o| o.from.clone()), cx),
+            End::To => crate::browser::obsidian("convert", o.and_then(|o| o.to.clone()), cx),
         };
-        let rx = panel::ask(ask, cx);
         cx.spawn(async move |this, cx| {
-            let Some(dir) = rx.await.ok().and_then(|p| p.into_iter().next()) else { return };
+            let Some(dir) = rx.await else { return };
             let _ = this.update(cx, |s, cx| s.obsidian_set(end, dir, cx));
         })
         .detach();
@@ -519,7 +519,7 @@ impl Shell {
             None => (self.render_obsidian_ends(o, cx), self.render_obsidian_foot(o, cx)),
         };
         let title = o.left.is_none().then(|| div().text_size(px(15.)).font_weight(FontWeight::SEMIBOLD).child(t("From Obsidian")));
-        let bar = panel::drag_region(h_flex().h(px(BAR_H)).flex_shrink_0().justify_center().items_center()).children(title);
+        let bar = crate::widgets::drag_region(h_flex().h(px(BAR_H)).flex_shrink_0().justify_center().items_center()).children(title);
         v_flex()
             .id("obsidian-window")
             .key_context("FilePanel")
@@ -638,7 +638,7 @@ impl Shell {
         let theme = cx.theme().clone();
         let choice = |id: &'static str, icon: &'static str, words: &'static str, of: Meet, ink: Hsla, cx: &mut Context<Self>| {
             let chosen = meet == of;
-            let wash = if chosen { ink.opacity(0.1) } else { theme.foreground.opacity(0.05) };
+            let there = crate::widgets::chosen(id, chosen);
             h_flex()
                 .id(id)
                 .h(px(34.))
@@ -648,12 +648,12 @@ impl Shell {
                 .items_center()
                 .rounded(px(10.))
                 .border_1()
-                .border_color(if chosen { ink.opacity(0.6) } else { theme.border })
-                .when(chosen, |d| d.bg(wash))
-                .text_color(if chosen { theme.foreground } else { theme.muted_foreground })
-                .when(!off, |d| d.cursor_pointer().hover(move |s| s.bg(wash)).on_click(cx.listener(move |this, _, _, cx| this.obsidian_meets(of, cx))))
-                .child(Icon::default().path(icon).with_size(px(15.)).flex_shrink_0().text_color(if chosen { ink } else { theme.muted_foreground }))
-                .child(div().min_w_0().truncate().font_weight(if chosen { FontWeight::MEDIUM } else { FontWeight::NORMAL }).child(t(words)))
+                .border_color(mix(theme.border, ink.opacity(0.6), there))
+                .bg(crate::widgets::ground(id, chosen, theme.foreground.opacity(if off { 0. } else { 0.05 }), ink.opacity(0.1)))
+                .text_color(mix(theme.muted_foreground, theme.foreground, there))
+                .when(!off, |d| d.cursor_pointer().child(hover_layer(id)).on_click(cx.listener(move |this, _, _, cx| this.obsidian_meets(of, cx))))
+                .child(Icon::default().path(icon).with_size(px(15.)).flex_shrink_0().text_color(mix(theme.muted_foreground, ink, there)))
+                .child(crate::widgets::weighted(t(words), there, theme.foreground, theme.muted_foreground))
         };
         v_flex()
             .w(px(MEET_W))
@@ -713,7 +713,7 @@ impl Shell {
             .pb(px(12.))
             .px(px(16.))
             .rounded_t(px(CARD_R - 1.))
-            .when(!off, |d| d.cursor_pointer().hover(move |s| s.bg(lit)).on_click(cx.listener(move |this, _, _, cx| this.obsidian_choose(end, cx))))
+            .when(!off, |d| d.cursor_pointer().lights(if from { "obsidian-from" } else { "obsidian-to" }, lit).on_click(cx.listener(move |this, _, _, cx| this.obsidian_choose(end, cx))))
             .child(art)
             .child(div().h(px(8.)))
             .child(

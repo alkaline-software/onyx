@@ -316,18 +316,18 @@ mod pdf {
 
     fn carried() {
         static FACES: &[&[u8]] = &[
-            include_bytes!("../../onyx-app/assets/fonts/Inter-Regular.ttf"),
-            include_bytes!("../../onyx-app/assets/fonts/Inter-Bold.ttf"),
-            include_bytes!("../../onyx-app/assets/fonts/Inter-SemiBold.ttf"),
-            include_bytes!("../../onyx-app/assets/fonts/Inter-Italic.ttf"),
+            include_bytes!("../../onyx-app/assets/fonts/IBMPlexSans-Regular.ttf"),
+            include_bytes!("../../onyx-app/assets/fonts/IBMPlexSans-Bold.ttf"),
+            include_bytes!("../../onyx-app/assets/fonts/IBMPlexSans-SemiBold.ttf"),
+            include_bytes!("../../onyx-app/assets/fonts/IBMPlexSans-Italic.ttf"),
             include_bytes!("../../onyx-app/assets/fonts/JetBrainsMono-Regular.ttf"),
-            include_bytes!("../../onyx-app/assets/fonts/NotoSansSC-Regular.otf"),
+            include_bytes!("../../onyx-app/assets/fonts/NotoSerifSC-Regular.otf"),
         ];
         pdf::carry(FACES);
     }
 
     fn look() -> Look {
-        Look { words: vec!["Inter".into(), "Noto Sans SC".into()], code: vec!["JetBrains Mono".into(), "Noto Sans SC".into()], fallbacks: vec![], accent: "#277580".into(), link: "#1F6F79".into() }
+        Look { words: vec!["IBM Plex Sans".into(), "Noto Serif SC".into()], code: vec!["JetBrains Mono".into(), "Noto Serif SC".into()], fallbacks: vec![], accent: "#277580".into(), link: "#1F6F79".into() }
     }
 
     fn laid_in(dir: &Path, text: &str, o: &PdfConfig) -> Result<std::sync::Arc<Laid>, String> {
@@ -461,16 +461,6 @@ mod pdf {
         assert_eq!(picture.rgba.len(), 595 * 842 * 4);
         assert!(picture.rgba[..4] == [255, 255, 255, 255], "the paper is white");
     }
-
-    #[test]
-    fn a_name_the_panel_never_asked_about_is_not_overwritten() {
-        let dir = tempfile::tempdir().expect("a temp folder");
-        let asked = dir.path().join("Asked.pdf");
-        assert_eq!(pdf::output_path(&asked), asked);
-        std::fs::write(dir.path().join("Plain.pdf"), b"keep").expect("written");
-        assert_eq!(pdf::output_path(&dir.path().join("Plain")), dir.path().join("Plain 1.pdf"));
-        assert_eq!(pdf::output_path(&dir.path().join("v1.2")), dir.path().join("v1.2.pdf"));
-    }
 }
 
 mod html_on_paper {
@@ -481,7 +471,7 @@ mod html_on_paper {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("n.md");
         let note = Note { text, title: "n", path: &path, vault: None };
-        let look = Look { words: vec!["Inter".into()], code: vec!["JetBrains Mono".into()], fallbacks: vec![], accent: "#0d9488".into(), link: "#0f766e".into() };
+        let look = Look { words: vec!["IBM Plex Sans".into()], code: vec!["JetBrains Mono".into()], fallbacks: vec![], accent: "#0d9488".into(), link: "#0f766e".into() };
         pdf::lay_out(&note, &look, &PdfConfig::default(), "a4")
     }
 
@@ -675,140 +665,6 @@ fn moving_notes_and_folders_keeps_every_link_going_where_it_went() {
     assert_eq!(vault::apply_edits(text, &edits), "[plan](Plan.md) typed and not saved\n");
 }
 
-mod documents {
-    use std::io::Read as _;
-    use std::path::Path;
-
-    use onyx_core::config::PdfConfig;
-    use onyx_core::pdf::{Look, Note};
-    use onyx_core::{docx, web};
-
-    const EVERYTHING: &str = "---\ntags: [a]\n---\n# Field Notes\n\nWords, **bold**, *italic*, ~~gone~~, ==marked==, `code`, [a link](https://example.com), [[A Note|words]], <u>under</u> & <b>\"quoted\"</b>.\nA second line.[^1]\n\n## Two\n\n$e^{i\\pi}$\n\n$$\n\\frac{a}{b}\n$$\n\n- [ ] open\n- [x] done\n  - under it\n\n3. third\n4. fourth\n\n> A quote.\n\n| Name | N |\n|:---|--:|\n| a | 1 |\n\n```rust\nfn main() {}\n```\n\n---\n\n![A dot](dot.png)\n\n<p align=\"center\"><img src=\"dot.png\" alt=\"Half\" width=\"50%\"></p>\n\n![Gone](missing.png)\n\n<script>alert(1)</script>\n\n[^1]: A note at the end.\n";
-
-    /// A one-pixel PNG.
-    const DOT: &[u8] = &[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0, 0, 0, 0x0D, 0x49, 0x48, 0x44, 0x52, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0, 0, 0x1F, 0x15, 0xC4, 0x89, 0, 0, 0, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0xF8, 0xCF, 0xC0, 0xF0, 0x1F, 0, 0x05, 0, 0x01, 0xFF, 0x89, 0x99, 0x3D, 0x1D, 0, 0, 0, 0, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82];
-
-    fn look() -> Look {
-        Look { words: vec!["Inter".into(), "Noto Sans SC".into()], code: vec!["JetBrains Mono".into()], fallbacks: vec![], accent: "#277580".into(), link: "#1F6F79".into() }
-    }
-
-    fn with_note<T>(text: &str, f: impl FnOnce(&Note) -> T) -> T {
-        let dir = tempfile::tempdir().expect("a temp folder");
-        std::fs::write(dir.path().join("dot.png"), DOT).expect("written");
-        let path = dir.path().join("Field Notes.md");
-        f(&Note { text, title: "Field Notes", path: &path, vault: Some(dir.path()) })
-    }
-
-    fn bytes_of(zip: &[u8], name: &str) -> Option<Vec<u8>> {
-        let mut archive = zip::ZipArchive::new(std::io::Cursor::new(zip)).expect("a zip");
-        let mut file = archive.by_name(name).ok()?;
-        let mut out = Vec::new();
-        file.read_to_end(&mut out).expect("read");
-        Some(out)
-    }
-
-    fn part(zip: &[u8], name: &str) -> Option<String> {
-        bytes_of(zip, name).map(|b| String::from_utf8(b).expect("text"))
-    }
-
-    #[test]
-    fn a_word_document_holds_the_note_and_its_picture() {
-        let o = PdfConfig { contents: true, ..PdfConfig::default() };
-        let bytes = with_note(EVERYTHING, |note| docx::write(note, &look(), &o)).expect("written");
-        let document = part(&bytes, "word/document.xml").expect("the document");
-        for words in ["Field Notes", "bold", "A second line.", "fn main() {}", "\\frac{a}{b}", "&amp; ", "&quot;quoted&quot;"] {
-            assert!(document.contains(words), "{words} is in the document");
-        }
-        // The name is the note's own heading, not printed twice; the
-        // script and the YAML header are left out.
-        assert!(!document.contains("w:val=\"Title\""));
-        assert!(!document.contains("alert") && !document.contains("tags:"));
-        assert!(document.contains("<w:footnoteReference w:id=\"1\"/>"));
-        assert!(part(&bytes, "word/footnotes.xml").expect("the footnotes").contains("A note at the end."));
-        assert!(document.contains("TOC \\o"));
-        // The picture goes in once though named twice; the missing one is
-        // its words.
-        assert_eq!(bytes_of(&bytes, "word/media/image1.png").as_deref(), Some(DOT));
-        assert!(bytes_of(&bytes, "word/media/image2.png").is_none());
-        // The two formulas are set as the PDF sets them, each a picture
-        // of its own, its LaTeX the picture's words.
-        assert!(bytes_of(&bytes, "word/media/math1.png").is_some() && bytes_of(&bytes, "word/media/math2.png").is_some());
-        assert_eq!(document.matches("<w:drawing>").count(), 4);
-        assert!(document.contains(">Gone<"));
-        assert!(part(&bytes, "word/numbering.xml").expect("the numbering").contains("<w:start w:val=\"3\"/>"));
-    }
-
-    #[test]
-    fn a_bullet_is_a_quiet_dash_in_word_and_a_hairline_on_the_web() {
-        let text = "- one\n  - under it\n\n1. first\n   - under a number\n\n- [ ] a task\n- plain among tasks\n";
-        let bytes = with_note(text, |note| docx::write(note, &look(), &PdfConfig::default())).expect("written");
-        let numbering = part(&bytes, "word/numbering.xml").expect("the numbering");
-        assert!(numbering.contains("<w:numFmt w:val=\"bullet\"/><w:lvlText w:val=\"–\"/>"));
-        assert!(numbering.contains("<w:rPr><w:color w:val=\"77746B\"/></w:rPr>"));
-        assert!(!numbering.contains('•') && !numbering.contains('◦') && !numbering.contains('▪'));
-        let page = with_note(text, |note| web::write(note, &look(), &PdfConfig::default())).expect("written");
-        assert!(!page.contains("disc"));
-        assert!(page.contains("ul:not(.tasks) > li::before, li.plain::before { content: \"\"; position: absolute; left: -0.95em; top: calc(0.864em - 0.5px); width: 0.55em; border-top: 1px solid #77746B; }"));
-        assert!(page.contains("li ul:not(.tasks) > li::before, li li.plain::before { width: 0.35em; }"));
-        assert!(page.contains("<li class=\"plain\">plain among tasks"));
-    }
-
-    #[test]
-    fn a_word_document_is_set_on_the_chosen_paper() {
-        let o = PdfConfig { paper: "letter".into(), landscape: true, numbers: true, ..PdfConfig::default() };
-        let bytes = with_note("Words.", |note| docx::write(note, &look(), &o)).expect("written");
-        let document = part(&bytes, "word/document.xml").expect("the document");
-        assert!(document.contains("<w:pgSz w:w=\"15840\" w:h=\"12240\" w:orient=\"landscape\"/>"));
-        assert!(part(&bytes, "word/footer1.xml").is_some());
-        // The note opens without its name, so the name stands on top.
-        assert!(document.contains("w:val=\"Title\""));
-    }
-
-    #[test]
-    fn a_web_page_holds_the_note_and_its_picture() {
-        let o = PdfConfig { contents: true, color: false, ..PdfConfig::default() };
-        let page = with_note(EVERYTHING, |note| web::write(note, &look(), &o)).expect("written");
-        assert!(page.starts_with("<!doctype html>"));
-        assert!(page.contains("<title>Field Notes</title>"));
-        assert!(page.contains("<strong>bold</strong>") && page.contains("<mark>marked</mark>") && page.contains("<s>gone</s>"));
-        assert!(page.contains("<a href=\"https://example.com\">a link</a>"));
-        assert!(page.contains("&amp; <strong>&quot;quoted&quot;</strong>"));
-        assert!(page.contains("A second line.") && page.contains("<br>"));
-        assert!(page.contains("<ol start=\"3\">"));
-        assert!(page.contains("<input type=\"checkbox\" disabled checked>"));
-        assert!(page.contains("src=\"data:image/png;base64,iVBORw0KGgo"));
-        assert!(page.contains("style=\"width: 50%\"") && page.contains("text-align: center"));
-        assert!(page.contains("<nav class=\"contents\">") && page.contains("href=\"#two\""));
-        assert!(page.contains("id=\"note-1\"") && page.contains("href=\"#ref-1\""));
-        assert!(!page.contains("alert(1)") && !page.contains("tags:"));
-        // The formulas are set as the PDF sets them, on the words' line,
-        // their LaTeX the pictures' words.
-        assert!(page.contains("<img class=\"math\"") && page.contains("alt=\"\\frac{a}{b}\"") && page.contains("vertical-align: -"));
-        assert!(!page.contains("<code class=\"math"));
-        // The note opens with its name, which is not printed twice.
-        assert!(!page.contains("class=\"title\""));
-    }
-
-    #[test]
-    fn a_picture_right_under_words_stands_on_its_own() {
-        // As Insert puts one in: on the line under the words.
-        let page = with_note("Words over.\n![A dot](dot.png)\nand words under.\n", |note| web::write(note, &look(), &PdfConfig::default())).expect("written");
-        let at = |s: &str| page.find(s).unwrap_or_else(|| panic!("{s}"));
-        let (over, dot, under) = (at("<p>Words over.</p>"), at("data:image/png"), at("<p>and words under.</p>"));
-        assert!(over < dot && dot < under);
-    }
-
-    #[test]
-    fn a_name_without_its_extension_gets_it() {
-        let dir = tempfile::tempdir().expect("a temp folder");
-        let chosen = dir.path().join("Notes");
-        assert_eq!(docx::output_path(&chosen), dir.path().join("Notes.docx"));
-        std::fs::write(dir.path().join("Notes.html"), "").expect("written");
-        assert_eq!(web::output_path(&chosen), dir.path().join("Notes 1.html"));
-        assert_eq!(web::output_path(Path::new("/x/Asked.html")), Path::new("/x/Asked.html"));
-    }
-}
-
 // -- the files a note names, set after it ---------------------------------
 
 mod attached {
@@ -817,20 +673,19 @@ mod attached {
     use onyx_core::attach::{self, Body};
     use onyx_core::config::PdfConfig;
     use onyx_core::pdf::{self, Look, Note};
-    use onyx_core::{docx, web};
 
     fn carried() {
         static FACES: &[&[u8]] = &[
-            include_bytes!("../../onyx-app/assets/fonts/Inter-Regular.ttf"),
-            include_bytes!("../../onyx-app/assets/fonts/Inter-Bold.ttf"),
-            include_bytes!("../../onyx-app/assets/fonts/Inter-SemiBold.ttf"),
+            include_bytes!("../../onyx-app/assets/fonts/IBMPlexSans-Regular.ttf"),
+            include_bytes!("../../onyx-app/assets/fonts/IBMPlexSans-Bold.ttf"),
+            include_bytes!("../../onyx-app/assets/fonts/IBMPlexSans-SemiBold.ttf"),
             include_bytes!("../../onyx-app/assets/fonts/JetBrainsMono-Regular.ttf"),
         ];
         pdf::carry(FACES);
     }
 
     fn look() -> Look {
-        Look { words: vec!["Inter".into()], code: vec!["JetBrains Mono".into()], fallbacks: vec![], accent: "#277580".into(), link: "#1F6F79".into() }
+        Look { words: vec!["IBM Plex Sans".into()], code: vec!["JetBrains Mono".into()], fallbacks: vec![], accent: "#277580".into(), link: "#1F6F79".into() }
     }
 
     const MAIN: &str = "# Main\n\nSee [[Other]] and ![](files/two.pdf).\n\n![](files/dot.png)\n\nThe [code](files/run.py), [[Other|again]], a [gone](Gone.md) one, ![](files/song.mp3), and [me](Main.md).\n";
@@ -891,34 +746,6 @@ mod attached {
             // A long page holds them all too.
             let long = pdf::lay_out(note, &look(), &PdfConfig { format: "image".into(), ..PdfConfig::default() }, "a4").expect("set");
             assert_eq!(long.pages(), 1);
-        });
-    }
-
-    #[test]
-    fn word_and_the_web_set_them_too() {
-        with_main(|note| {
-            let bytes = docx::write(note, &look(), &PdfConfig::default()).expect("written");
-            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(&bytes)).expect("a zip");
-            let mut document = String::new();
-            std::io::Read::read_to_string(&mut zip.by_name("word/document.xml").expect("the document"), &mut document).expect("read");
-            for n in 0..3 {
-                assert!(document.contains(&format!("w:name=\"_OnyxPart{n}\"")) && document.contains(&format!("w:anchor=\"_OnyxPart{n}\"")));
-                assert!(document.contains(&format!("w:name=\"_OnyxFrom{n}\"")) && document.contains(&format!("w:anchor=\"_OnyxFrom{n}\"")));
-            }
-            // The PDF's two pages are pictures, after the dot.
-            assert_eq!(document.matches("<w:drawing>").count(), 3);
-            assert!(zip.by_name("word/media/image3.png").is_ok());
-
-            let page = web::write(note, &look(), &PdfConfig::default()).expect("written");
-            for n in 0..3 {
-                assert!(page.contains(&format!("id=\"part-{n}\"")) && page.contains(&format!("href=\"#part-{n}\"")));
-                assert!(page.contains(&format!("id=\"from-{n}\"")) && page.contains(&format!("href=\"#from-{n}\"")));
-            }
-            assert_eq!(page.matches("class=\"leaf\"").count(), 2);
-            assert!(page.contains("print(&#39;hi&#39;)") || page.contains("print('hi')"));
-            // Off, nothing is set after the note.
-            let page = web::write(note, &look(), &PdfConfig { attached: false, ..PdfConfig::default() }).expect("written");
-            assert!(!page.contains("class=\"part\""));
         });
     }
 }

@@ -15,6 +15,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 
 use futures::StreamExt as _;
+use cursors::Cursor;
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{v_flex, ActiveTheme as _};
@@ -102,7 +103,7 @@ pub(crate) struct EmakiPanel {
     seen: bool,
     keys: bool,
     caret: Caret,
-    cursor: CursorStyle,
+    cursor: Cursor,
     /// The pointer is over it, and the button held that was pressed there.
     inside: bool,
     held: Option<MouseButton>,
@@ -155,7 +156,7 @@ impl EmakiPanel {
             seen: false,
             keys: false,
             caret: Caret::default(),
-            cursor: CursorStyle::Arrow,
+            cursor: Cursor::Arrow,
             inside: false,
             held: None,
             files_over: false,
@@ -306,9 +307,9 @@ impl EmakiPanel {
                 cx.notify();
             }
             "choose" => {
-                let chosen = crate::panel::ask(crate::panel::Ask::new(crate::panel::For::Attach), cx);
+                let chosen = crate::browser::attach(cx);
                 cx.spawn(async move |this, cx| {
-                    let Ok(paths) = chosen.await else { return };
+                    let paths = chosen.await;
                     let _ = this.update(cx, |this, _| this.tell(json!({ "chosen": paths })));
                 })
                 .detach();
@@ -523,7 +524,7 @@ impl Render for EmakiPanel {
                             let r = px(SHEET_R - 1.);
                             window.paint_quad(quad(bounds.dilate(r), r * 2., transparent_black(), r, crate::shell::page_ground(cx.theme()), BorderStyle::default()));
                         });
-                        window.set_cursor_style(shape, &hitbox);
+                        window.set_cursor_style(shape.style(), &hitbox);
                         if typing {
                             window.handle_input(&focus, ElementInputHandler::new(bounds, me.clone()), cx);
                         }
@@ -647,26 +648,26 @@ fn button(b: MouseButton) -> Option<&'static str> {
     }
 }
 
-/// The pointer's shape by CSS's name for it.
-fn cursor(name: &str) -> CursorStyle {
+/// The pointer over Emaki's panel by CSS's name for it.
+fn cursor(name: &str) -> Cursor {
     match name {
-        "text" => CursorStyle::IBeam,
-        "vertical-text" => CursorStyle::IBeamCursorForVerticalLayout,
-        "crosshair" => CursorStyle::Crosshair,
-        "grabbing" => CursorStyle::ClosedHand,
-        "grab" => CursorStyle::OpenHand,
-        "pointer" => CursorStyle::PointingHand,
-        "ew-resize" => CursorStyle::ResizeLeftRight,
-        "ns-resize" => CursorStyle::ResizeUpDown,
-        "nwse-resize" => CursorStyle::ResizeUpLeftDownRight,
-        "nesw-resize" => CursorStyle::ResizeUpRightDownLeft,
-        "col-resize" => CursorStyle::ResizeColumn,
-        "row-resize" => CursorStyle::ResizeRow,
-        "not-allowed" => CursorStyle::OperationNotAllowed,
-        "alias" => CursorStyle::DragLink,
-        "copy" => CursorStyle::DragCopy,
-        "context-menu" => CursorStyle::ContextualMenu,
-        _ => CursorStyle::Arrow,
+        "text" => Cursor::Text,
+        "vertical-text" => Cursor::TextDown,
+        "crosshair" => Cursor::Draw,
+        "grabbing" => Cursor::Grabbing,
+        "grab" => Cursor::Grab,
+        "pointer" => Cursor::Press,
+        "ew-resize" => Cursor::Width,
+        "ns-resize" => Cursor::Height,
+        "nwse-resize" => Cursor::CornerDown,
+        "nesw-resize" => Cursor::CornerUp,
+        "col-resize" => Cursor::ColumnWidth,
+        "row-resize" => Cursor::RowHeight,
+        "not-allowed" => Cursor::Refused,
+        "alias" => Cursor::Copy,
+        "copy" => Cursor::Copy,
+        "context-menu" => Cursor::Arrow,
+        _ => Cursor::Arrow,
     }
 }
 
@@ -744,7 +745,8 @@ mod link {
 #[cfg(test)]
 mod tests {
     use super::{cursor, mods, types, WINDOWS};
-    use gpui::{CursorStyle, Keystroke, Modifiers, OperatingSystem};
+    use gpui::{Keystroke, Modifiers, OperatingSystem};
+    use cursors::Cursor;
 
     #[test]
     fn a_letter_is_typed_and_a_command_is_not() {
@@ -768,7 +770,7 @@ mod tests {
     fn modifiers_and_the_pointer_go_by_name() {
         assert_eq!(mods(&Modifiers { platform: true, shift: true, ..Default::default() }), "shift-cmd");
         assert_eq!(mods(&Modifiers::default()), "");
-        assert_eq!(cursor("text"), CursorStyle::IBeam);
-        assert_eq!(cursor("a-newer-one"), CursorStyle::Arrow);
+        assert_eq!(cursor("text"), Cursor::Text);
+        assert_eq!(cursor("a-newer-one"), Cursor::Arrow);
     }
 }

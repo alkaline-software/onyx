@@ -433,7 +433,7 @@ pub(crate) enum Row {
     /// height whether what stands there shows or not. On a hidden opening
     /// fence, the language's mark: its name shaped, its icon and color.
     /// `blank`: a blank line, which a selection across it marks.
-    Pad { lang: Option<(ShapedLine, &'static str, Hsla)>, h: f32, blank: bool },
+    Pad { lang: Option<(ShapedLine, SharedString, Hsla)>, h: f32, blank: bool },
     /// A line drawn as part of another, of no height.
     Hidden,
     Rule { inset: f32, line_h: f32 },
@@ -543,11 +543,6 @@ pub(crate) fn read_picture(path: &Path) -> Option<Arc<RenderImage>> {
     let (w, h, rgba) = crate::sys::picture_at_most(path, MOST)?;
     bgra(w, h, rgba)
 }
-
-/// Two pictures decoded at a time, wherever they are read: a vault's
-/// assets or a note of photos, each read at once, left a peak of hundreds
-/// of megabytes the allocator gave back only over minutes.
-pub(crate) static DECODING: async_lock::Semaphore = async_lock::Semaphore::new(2);
 
 impl Pictures {
     /// What a layout reads of the pictures, for its key: which sources
@@ -886,12 +881,12 @@ impl<'a> Reader<'a> {
         if cache.entries.len() != n {
             spare = std::mem::take(&mut cache.entries).into_iter().map(|e| (e.key, e)).collect();
         }
-        let probe = crate::editor::tracing().then(std::time::Instant::now);
+        let probe = crate::trace::on().then(std::time::Instant::now);
         self.color_code(cache, theme);
         if let Some(at) = probe {
             eprintln!("trace code colors {:.2}ms", at.elapsed().as_secs_f64() * 1000.);
         }
-        let probe = crate::editor::tracing().then(std::time::Instant::now);
+        let probe = crate::trace::on().then(std::time::Instant::now);
         self.make_grids(&mut cache.grids, &mut cache.asks, width, theme, window);
         if let Some(at) = probe {
             eprintln!("trace grids {:.2}ms", at.elapsed().as_secs_f64() * 1000.);
@@ -961,7 +956,7 @@ impl<'a> Reader<'a> {
                 let entry = match spare.remove(&key) {
                     Some(kept) => kept,
                     None => {
-                        let probe = crate::editor::tracing().then(std::time::Instant::now);
+                        let probe = crate::trace::on().then(std::time::Instant::now);
                         // The row that stood here, for a table's row on a new
                         // grid to keep its cells from.
                         let was = cache.entries.get(line).map(|e| e.row.clone());

@@ -12,7 +12,7 @@ use gpui_component::{h_flex, ActiveTheme as _};
 
 use crate::editor::{Seen, Viewing};
 use crate::shell::Shell;
-use crate::widgets::{swallow_click, SLIDE};
+use crate::widgets::{hover_layer, lit, swallow_click, SLIDE};
 
 actions!(onyx_viewer, [ViewerPrev, ViewerNext, ViewerClose]);
 
@@ -38,8 +38,7 @@ pub(crate) struct Viewer {
 }
 
 fn eased(since: Instant) -> f32 {
-    let t = (since.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.);
-    ease_out_quint()(t)
+    crate::widgets::run(since, SLIDE).0
 }
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -48,10 +47,9 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 
 impl Shell {
     /// The viewer over the window. It takes the keyboard as it is drawn.
-    pub(crate) fn open_viewer(&mut self, viewing: &Viewing, cx: &mut Context<Self>) {
-        let pictures = viewing.pictures.iter().map(|s| Seen { path: s.path.clone(), size: s.size, drawn: s.drawn.clone() }).collect();
+    pub(crate) fn open_viewer(&mut self, viewing: Viewing, cx: &mut Context<Self>) {
         let kept = crate::pictures::Kept::new(cx);
-        self.viewer = Some(Viewer { pictures, at: viewing.at, first: viewing.at, from: viewing.from, opened: Instant::now(), closing: None, turned: None, kept });
+        self.viewer = Some(Viewer { pictures: viewing.pictures, at: viewing.at, first: viewing.at, from: viewing.from, opened: Instant::now(), closing: None, turned: None, kept });
         cx.notify();
     }
 
@@ -149,7 +147,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .when(!glass, |d| d.bg(white.opacity(0.12)).hover(|s| s.bg(white.opacity(0.22))).when(dim, |d| d.opacity(0.35)))
+                .when(!glass, |d| d.bg(white.opacity(0.12 + 0.1 * lit(id))).child(hover_layer(id)).when(dim, |d| d.opacity(0.35)))
                 .children(crate::glass::plate_as(id, 999., Some(true)))
                 .children(crate::widgets::press_light(999.))
                 .child(crate::glass::icon(icon, if glass { 19. } else { 16. }, white.opacity(if dim && glass { 0.35 } else { 1. })))

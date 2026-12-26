@@ -33,11 +33,10 @@ use onyx_core::vault;
 
 use super::{edge_fade, page_ground, tree_row_h, Shell, Tab, ROW_BREATH};
 use crate::widgets::hand;
-use crate::editor::{AssetDrag, Editor, Mode, Seen, Viewing};
-use crate::embed::{Embed, TabAsk};
+use crate::note::{AssetDrag, Note};
 use crate::i18n::t;
 use crate::menu::Entry;
-use crate::widgets::{small_pill, swallow_click, Press, FOLD_ANIM};
+use crate::widgets::{chosen, hover_layer, lit, mix, swallow_click, FOLD_ANIM, Glide, Lights as _};
 
 /// A picture's row: taller than a file's, so its small square is large
 /// enough to tell one picture from another.
@@ -45,11 +44,6 @@ pub(crate) const PICTURE_ROW_H: f32 = 47.;
 const THUMB: f32 = 34.;
 /// The pixels a square is drawn from: three times its size, for a Retina screen and a little more.
 const THUMB_PX: u32 = 102;
-/// How long the player waits to show: the page's fade, which the
-/// system's view, drawn over the window, cannot take part in.
-const PLAYER_WAIT: std::time::Duration = std::time::Duration::from_millis(200);
-/// The room an asset keeps from the page's edges.
-const ASSET_PAD: f32 = 24.;
 
 /// Which card the sidebar has open.
 #[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
@@ -98,6 +92,15 @@ pub(crate) struct Library {
     pub gathering: bool,
 }
 
+/// A file on its way from iCloud: a cloud that breathes on the window's
+/// clock until it is here.
+pub(crate) fn coming(size: f32, ink: Hsla) -> impl IntoElement {
+    crate::ambient::live(move |_, _| {
+        let breath = crate::ambient::pulse(0.35, 0.9, crate::ambient::phase(std::time::Duration::from_millis(1400)));
+        Icon::default().path("icons/cloud.svg").with_size(px(size)).flex_shrink_0().text_color(ink.opacity(breath))
+    })
+}
+
 /// A category's name in the list.
 pub(crate) fn shelf_title(shelf: Shelf) -> &'static str {
     match shelf {
@@ -109,7 +112,7 @@ pub(crate) fn shelf_title(shelf: Shelf) -> &'static str {
 /// Its icon: a type's in color, the unused ones' in the muted ink.
 pub(crate) fn shelf_icon(shelf: Shelf, dark: bool, size: f32, theme: &gpui_component::Theme) -> AnyElement {
     match shelf {
-        Shelf::Of(of) => crate::file_icons::of_type(of, dark, size).size(px(size)).flex_shrink_0().into_any_element(),
+        Shelf::Of(of) => crate::file_icons::of_type(of, dark, size).flex_shrink_0().into_any_element(),
         Shelf::Unused => Icon::default().path("icons/link-off.svg").with_size(px(size)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element(),
     }
 }
@@ -155,67 +158,26 @@ impl Library {
 /// each is open, and since when. One never pressed is shut. The Assets card
 /// and the vault's page have one each.
 #[derive(Default)]
-pub(crate) struct Folds(RefCell<HashMap<(PathBuf, Shelf), (bool, Instant)>>);
+pub(crate) struct Folds(RefCell<HashMap<(PathBuf, Shelf), Glide>>);
 
 impl Folds {
     /// A category opened, or shut.
     pub fn turn(&self, vault: &Path, of: Shelf) {
         let mut all = self.0.borrow_mut();
-        let at = all.entry((vault.to_path_buf(), of)).or_insert((false, Instant::now()));
-        *at = (!at.0, Instant::now());
+        let at = all.entry((vault.to_path_buf(), of)).or_insert(Glide::rest(0., FOLD_ANIM));
+        at.head(1. - at.to());
     }
 
     /// A category open at once, with no fold drawn.
     fn open(&self, vault: &Path, of: Shelf) {
-        let then = Instant::now().checked_sub(FOLD_ANIM * 2).unwrap_or_else(Instant::now);
-        self.0.borrow_mut().entry((vault.to_path_buf(), of)).and_modify(|at| at.0 = true).or_insert((true, then));
+        self.0.borrow_mut().insert((vault.to_path_buf(), of), Glide::rest(1., FOLD_ANIM));
     }
 
     /// Whether a category is open, and how much of its files shows: 1 open, 0
     /// shut, between the two on its way.
     pub fn at(&self, vault: &Path, of: Shelf) -> (bool, f32) {
-        let Some((open, since)) = self.0.borrow().get(&(vault.to_path_buf(), of)).copied() else { return (false, 0.) };
-        let t = ease_out_quint()((since.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()).min(1.));
-        (open, if open { t } else { 1. - t })
+        self.0.borrow().get(&(vault.to_path_buf(), of)).map_or((false, 0.), |at| (at.to() > 0., at.now()))
     }
-}
-
-/// What a tab of an asset holds besides its editor.
-pub(crate) struct Asset {
-    body: Body,
-    /// When it was opened: the player waits for the page's fade.
-    opened: Instant,
-    /// What its frame asks of the window, heard.
-    _sub: Option<Subscription>,
-}
-
-impl Asset {
-    /// Whether the tab's editor draws it, as a note's page does.
-    pub(crate) fn reads_as_words(&self) -> bool {
-        matches!(self.body, Body::Words)
-    }
-
-    /// Its file renamed or moved: the frame follows.
-    pub(crate) fn moved_to(&self, to: PathBuf, cx: &mut App) {
-        if let Body::Frame(frame) = &self.body {
-            frame.update(cx, |m, cx| m.moved_to(to, cx));
-        }
-    }
-}
-
-enum Body {
-    /// Still being read off the main thread.
-    Reading,
-    /// Read as markdown, in the tab's editor.
-    Words,
-    /// A picture or a PDF, in the frame a note shows it in, with its bar
-    /// over it (`embed.rs`, `Embed::for_tab`): the bar's zoom, View or the
-    /// sidebar, and the file's menu.
-    Frame(Entity<Embed>),
-    /// A video or a sound in the system's player.
-    Play(crate::media::Player),
-    /// What is not drawn here, and why, in the window's words.
-    Not(String),
 }
 
 /// Pixels in RGBA as the window paints them: gpui's images are BGRA.
@@ -296,6 +258,8 @@ impl Shell {
     /// The assets read again, off the main thread; the squares of
     /// pictures still there are kept.
     pub(crate) fn reread_assets(&mut self, cx: &mut Context<Self>) {
+        #[cfg(not(target_os = "ios"))]
+        crate::note::library_changed(cx);
         if self.library.kept.is_none() {
             self.library.kept = Some(crate::pictures::Kept::new(cx));
         }
@@ -337,7 +301,7 @@ impl Shell {
         let moves: Vec<(PathBuf, PathBuf)> = self
             .tabs
             .iter()
-            .filter(|t| t.asset.is_some() && t.path.parent() == Some(Shelf::Unused.dir(root).as_path()) && !t.path.exists())
+            .filter(|t| !t.note.is_note() && t.path.parent() == Some(Shelf::Unused.dir(root).as_path()) && !t.path.exists())
             .filter_map(|t| Some((t.path.clone(), Shelf::of_type(&t.path).dir(root).join(t.path.file_name()?))))
             .filter(|(_, to)| to.is_file())
             .collect();
@@ -410,7 +374,7 @@ impl Shell {
     }
 
     /// Each picture's square not drawn yet, drawn off the main thread, two
-    /// at a time (`layout::DECODING`), and only while the Assets card or the
+    /// at a time (`pictures::DECODING`), and only while the Assets card or the
     /// vault's page is open with its pictures: a vault opened on its notes
     /// reads none.
     pub(crate) fn draw_thumbs(&mut self, cx: &mut Context<Self>) {
@@ -422,7 +386,7 @@ impl Shell {
             let task = cx.background_spawn({
                 let path = path.clone();
                 async move {
-                    let _turn = crate::layout::DECODING.acquire().await;
+                    let _turn = crate::pictures::DECODING.acquire().await;
                     thumb(&path)
                 }
             });
@@ -475,8 +439,9 @@ impl Shell {
 
     pub(crate) fn set_side_view(&mut self, view: SideView, window: &mut Window, cx: &mut Context<Self>) {
         if self.side_view != view {
-            self.side_moved = Some((self.side_view, Instant::now()));
+            self.side_moved = Some(Instant::now());
             self.side_view = view;
+            self.side_at.head(if view == SideView::Assets { 1. } else { 0. });
             if view == SideView::Assets {
                 self.reread_assets(cx);
             }
@@ -504,16 +469,13 @@ impl Shell {
     /// Each motion is placed by the time since the press (`side_moved`)
     /// on a box with no id (`docs/design.md`, A motion keeps no id).
     pub(crate) fn render_side_stack(&self, content: Div, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
-        let moved = self.side_moved.filter(|(_, at)| at.elapsed() < FOLD_ANIM);
         // How far the change has come, eased, while it runs.
-        let run = moved.map(|(_, at)| ease_out_quint()(at.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()));
+        let run = self.side_moved.map(|at| crate::widgets::run(at, FOLD_ANIM)).filter(|(_, moving)| *moving).map(|(k, _)| k);
         let notes = self.side_view == SideView::Notes;
         // Where a view's value stands now: at the open one's, or on its
         // way there from the other's.
-        let now = |of: &dyn Fn(SideView) -> f32| match (moved, run) {
-            (Some((from, _)), Some(k)) => of(from) + (of(self.side_view) - of(from)) * k,
-            _ => of(self.side_view),
-        };
+        let at = self.side_at.now();
+        let now = |of: &dyn Fn(SideView) -> f32| of(SideView::Notes) + (of(SideView::Assets) - of(SideView::Notes)) * at;
         // Beside New Note and New Folder the tabs have so much room, and where
         // their icons do not fit in it, as in a long language under a finger,
         // they are the words alone.
@@ -529,10 +491,11 @@ impl Shell {
         let tab = |view: SideView, w: Option<f32>| {
             let (name, icon) = if view == SideView::Notes { (t("Notes"), "icons/file-text.svg") } else { (t("Assets"), "icons/image.svg") };
             let open = view == self.side_view;
-            let ink = if open { theme.foreground } else { theme.muted_foreground };
-            let hover = theme.foreground;
+            let light = format!("side-tab-{}", view.key());
+            let there = chosen(&light, open);
+            let quiet = mix(theme.muted_foreground, theme.foreground, lit(&light));
             h_flex()
-                .id(ElementId::Name(format!("side-tab-{}", view.key()).into()))
+                .id(ElementId::Name(light.clone().into()))
                 .map(|d| match w {
                     Some(w) => d.w(px(w)).flex_shrink_0(),
                     None => d.flex_1().min_w_0(),
@@ -542,9 +505,9 @@ impl Shell {
                 .items_center()
                 .gap(px(if w.is_some() { SIDE_GAP } else { hand(5.) }))
                 .text_size(px(hand(12.)))
-                .font_weight(if open { FontWeight::SEMIBOLD } else { FontWeight::MEDIUM })
-                .text_color(ink)
-                .when(!open, |d| d.cursor_pointer().hover(move |s| s.text_color(hover)))
+                .text_color(mix(quiet, theme.foreground, there))
+                .child(hover_layer(light))
+                .when(!open, |d| d.cursor_pointer())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -555,7 +518,7 @@ impl Shell {
                     Some(_) => div().w(px(col)).flex_shrink_0().flex().justify_center().child(Icon::default().path(icon).with_size(px(13.))).into_any_element(),
                     None => Icon::default().path(icon).with_size(px(hand(13.))).into_any_element(),
                 })
-                .child(div().min_w_0().truncate().child(name))
+                .child(crate::widgets::weighted_of(name, there, theme.foreground, quiet, FontWeight::SEMIBOLD, FontWeight::MEDIUM))
         };
         // The content fades up from a little under itself as it comes.
         let content = content.flex_1().min_h_0().when_some(run, |d, k| d.opacity(0.35 + 0.65 * k));
@@ -652,7 +615,7 @@ impl Shell {
                 .justify_center()
                 .rounded_full()
                 .text_color(muted)
-                .when(!quiet, |d| d.cursor_pointer().hover(move |s| s.bg(wash).text_color(lit)).children(crate::widgets::press_light(999.)).active(move |s| s.bg(wash).text_color(lit)))
+                .when(!quiet, |d| d.cursor_pointer().children(crate::widgets::press_light(999.)).active(move |s| s.bg(wash).text_color(lit)))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(quiet && !crate::glass::on(), |d| d.opacity(0.35));
             crate::widgets::glass_button(d, id, icon, 22., if quiet { muted.opacity(0.35) } else { muted }, None, theme.mode.is_dark())
@@ -895,12 +858,11 @@ impl Shell {
     /// them and puts them away.
     fn type_row(&self, of: Shelf, open: bool, count: usize, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         let cols = super::tree_cols();
-        let hover_bg = theme.foreground.opacity(0.07);
+        let light = format!("asset-type-{of:?}");
         let dir = of.dir(&self.library.root);
         let held = self.pressed.as_ref() == Some(&dir);
         div()
             .id(ElementId::Name(format!("asset-type-{of:?}").into()))
-            .group("asset-row")
             .h(px(tree_row_h()))
             .flex_shrink_0()
             .py(px(ROW_BREATH))
@@ -920,6 +882,7 @@ impl Shell {
                 swallow_click(window, cx);
                 this.show_shelf_menu(dir.clone(), ev.position, cx);
             }))
+            .child(hover_layer(light.clone()))
             .child(
                 h_flex()
                     .size_full()
@@ -928,8 +891,7 @@ impl Shell {
                     .gap(px(hand(6.)))
                     .items_center()
                     .rounded(px(hand(7.)))
-                    .group_hover("asset-row", move |s| s.bg(hover_bg))
-                    .when(held, |d| d.bg(theme.foreground.opacity(0.1)))
+                    .bg(crate::widgets::ground(&light, held, theme.foreground.opacity(0.07), theme.foreground.opacity(0.1)))
                     .children(crate::widgets::press_light(hand(7.)))
                     .child(div().w(px(cols.col)).flex_shrink_0().flex().justify_center().child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground)))
                     .child(shelf_icon(of, true, hand(16.), theme))
@@ -949,7 +911,7 @@ impl Shell {
             match self.library.thumbs.get(path).cloned().flatten() {
                 Some(drawn) => fade_keyed(format!("thumb-{}", path.display()), img(drawn).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
                 // A HEIC photo, which only a Mac's system reads here.
-                None if !cfg!(target_os = "macos") && preview::kind(path) != preview::Kind::Picture => div().size_full().flex().items_center().justify_center().child(crate::file_icons::of_type(FileType::Picture, true, 16.).size(px(16.))).into_any_element(),
+                None if !cfg!(target_os = "macos") && preview::kind(path) != preview::Kind::Picture => div().size_full().flex().items_center().justify_center().child(crate::file_icons::of_type(FileType::Picture, true, 16.)).into_any_element(),
                 None => div().into_any_element(),
             }
         };
@@ -969,14 +931,15 @@ impl Shell {
             many => many.iter().any(|m| m == path),
         };
         let mark: AnyElement = if !picture {
-            crate::file_icons::of_file(&name, true, hand(16.)).size(px(hand(16.))).flex_shrink_0().into_any_element()
+            crate::file_icons::of_file(&name, true, hand(16.)).flex_shrink_0().into_any_element()
         } else {
             self.square(path, theme)
         };
         let (open, menu) = (path.to_path_buf(), path.to_path_buf());
         // As the tree's rows: the row takes the press, its plate is lit a
         // little in from its top and foot.
-        let hover_bg = theme.foreground.opacity(0.07);
+        let light = format!("asset-row-{}", path.display());
+        let held = self.pressed.as_deref() == Some(path);
         // A level under its type's row, as a folder's in the tree.
         let cols = super::tree_cols();
         let plate = h_flex()
@@ -986,9 +949,7 @@ impl Shell {
             .gap(px(if picture { 8. } else { hand(6.) }))
             .items_center()
             .rounded(px(7.))
-            .when(chosen, |d| d.bg(theme.foreground.opacity(0.13)))
-            .when(!chosen, |d| d.group_hover("asset-row", move |s| s.bg(hover_bg)))
-            .when(self.pressed.as_deref() == Some(path), |d| d.bg(theme.foreground.opacity(0.1)))
+            .bg(crate::widgets::ground(&light, chosen || held, theme.foreground.opacity(0.07), theme.foreground.opacity(if held && !chosen { 0.1 } else { 0.13 })))
             .child(mark)
             .child(match self.naming_at(path, super::NameAt::Row, hand(13.), cx) {
                 Some(field) => field,
@@ -996,7 +957,7 @@ impl Shell {
             });
         div()
             .id(ElementId::Name(format!("asset-row-{}", path.display()).into()))
-            .group("asset-row")
+            .child(hover_layer(light))
             .h(px(if picture { PICTURE_ROW_H } else { tree_row_h() }))
             .flex_shrink_0()
             .py(px(ROW_BREATH))
@@ -1037,7 +998,7 @@ impl Shell {
         let mut entries = vec![Entry::choice("rename", "icons/pencil-simple.svg", t("Rename")), Entry::Rule];
         self.pressed = Some(path.clone());
         entries.push(self.uses_entry(&path, cx));
-        if !in_tab && self.shown_note_editor(cx).is_some() {
+        if !in_tab && self.shown_to_write(cx).is_some() {
             entries.push(Entry::choice("insert", "icons/insert-file.svg", t("Insert in Note")));
         }
         entries.push(Entry::Rule);
@@ -1066,7 +1027,7 @@ impl Shell {
             "open" => self.open_asset(path, window, cx),
             "insert" => self.insert_asset(path, window, cx),
             id if id.starts_with("use") => self.show_use(id, window, cx),
-            "open-app" => self.open_outside(&path.to_string_lossy()),
+            "open-app" => self.open_outside(&path.to_string_lossy(), cx),
             "reveal" => crate::sys::reveal(&path),
             #[cfg(target_os = "ios")]
             "share" => self.share(path, window, cx),
@@ -1093,201 +1054,43 @@ impl Shell {
             self.show_tab(&path, window, cx);
             return;
         }
-        // Its editor draws it when it reads as markdown: as it reads,
-        // with nothing to type in, its links followed as a note's are.
-        let editor = cx.new(Editor::new);
-        let (look, root) = (self.look.clone(), self.vault_root().map(Path::to_path_buf));
-        editor.update(cx, |e, cx| {
-            e.set_look(look, cx);
-            e.set_mode(Mode::Reading, cx);
-            e.set_place(path.clone(), root, cx);
-        });
-        let sub = Self::listen(&editor, path.clone(), cx);
+        let ground = page_ground(cx.theme());
+        let note = Note::open_file(&path, self.set_of(), ground, window, cx);
+        let sub = Self::listen(&note, cx);
         let (title, title_sub) = self.make_title(&path, window, cx);
         if let Some(note) = self.shown.clone().filter(|s| vault::is_note(s)) {
             self.opened_from.insert(path.clone(), note);
         }
-        let asset = Asset { body: Body::Reading, opened: Instant::now(), _sub: None };
-        self.tabs.push(Tab { path: path.clone(), editor, title, dirty: false, saved: String::new(), save_due: None, _sub: sub, _title_sub: title_sub, asset: Some(asset), source: None });
+        self.tabs.push(Tab { path: path.clone(), note, title, _sub: sub, _title_sub: title_sub });
         self.closed_tabs.retain(|c| *c != path);
         self.sort_tabs();
         self.show_tab(&path, window, cx);
-        let read = cx.background_spawn({
-            let path = path.clone();
-            async move {
-                let read = preview::read(&path);
-                let size = matches!(read, preview::Preview::Picture).then(|| crate::sys::picture_size(&path)).flatten();
-                let sizes = if matches!(read, preview::Preview::Pdf { .. }) { preview::pdf_sizes(&path).unwrap_or_default() } else { Vec::new() };
-                (read, size, sizes)
-            }
-        });
-        cx.spawn_in(window, async move |this, cx| {
-            let (read, size, sizes) = read.await;
-            let _ = this.update_in(cx, |s, window, cx| {
-                let Some(ix) = s.tabs.iter().position(|t| t.path == path && t.asset.is_some()) else { return };
-                let mut sub = None;
-                let body = match read {
-                    preview::Preview::Markdown { text, cut } => {
-                        let text = if cut { format!("{text}\n\n*{}*\n", t("Only the start of the file is shown.")) } else { text };
-                        s.tabs[ix].editor.update(cx, |e, cx| e.set_text(&text, cx));
-                        Body::Words
-                    }
-                    preview::Preview::Picture => {
-                        let (frame, heard) = s.asset_frame(ix, None, size, cx);
-                        sub = Some(heard);
-                        Body::Frame(frame)
-                    }
-                    preview::Preview::Pdf { .. } if !sizes.is_empty() => {
-                        let (frame, heard) = s.asset_frame(ix, Some(sizes), None, cx);
-                        sub = Some(heard);
-                        Body::Frame(frame)
-                    }
-                    preview::Preview::Pdf { .. } => Body::Not(t(preview::REASONS[6]).to_string()),
-                    preview::Preview::Media { video } => {
-                        let ground = gpui::Rgba::from(page_ground(cx.theme()));
-                        let hex = format!("{:02x}{:02x}{:02x}", (ground.r * 255.).round() as u8, (ground.g * 255.).round() as u8, (ground.b * 255.).round() as u8);
-                        match crate::media::Player::open(window, &path, video, &hex) {
-                            Some(player) => {
-                                // Shown once the page has faded in.
-                                cx.spawn(async move |this, cx| {
-                                    cx.background_executor().timer(PLAYER_WAIT).await;
-                                    let _ = this.update(cx, |_, cx| cx.notify());
-                                })
-                                .detach();
-                                Body::Play(player)
-                            }
-                            None => Body::Not(t("Video and sound play in their own app.").to_string()),
-                        }
-                    }
-                    preview::Preview::None(why) => Body::Not(t(&why).to_string()),
-                };
-                if let Some(a) = s.tabs[ix].asset.as_mut() {
-                    a.body = body;
-                    a._sub = sub;
-                }
-                cx.notify();
-            });
-        })
-        .detach();
-    }
-
-    /// The frame a tab's picture or PDF stands in, made over the tab's
-    /// editor and its store (a PDF's page sizes put there first, as a
-    /// note's layout puts them), and what it asks heard: the file's menu
-    /// as the assets card has it, and the viewer for a picture.
-    fn asset_frame(&mut self, ix: usize, pdf: Option<Vec<(f32, f32)>>, picture: Option<(u32, u32)>, cx: &mut Context<Self>) -> (Entity<Embed>, Subscription) {
-        let (path, editor) = (self.tabs[ix].path.clone(), self.tabs[ix].editor.clone());
-        let store = editor.read(cx).store();
-        if let Some(sizes) = pdf {
-            store.borrow_mut().pdfs.insert(path.clone(), crate::layout::PdfFile { sizes, ..Default::default() });
-        }
-        let look = self.look.clone();
-        let frame = cx.new(|cx| Embed::for_tab(path, picture, editor.downgrade(), store, look, cx));
-        let heard = cx.subscribe(&frame, |this, frame, ev: &TabAsk, cx| {
-            let path = frame.read(cx).path().to_path_buf();
-            match ev {
-                TabAsk::Menu(at) => {
-                    this.menu_at = if crate::sys::one_file() { super::NameAt::Title } else { super::NameAt::Tab };
-                    this.show_asset_menu(path, *at, true, cx)
-                }
-                TabAsk::View(from) => {
-                    let size = frame.read(cx).picture_size().unwrap_or((1, 1));
-                    this.open_viewer(&Viewing { pictures: vec![Seen { path, size, drawn: None }], at: 0, from: *from }, cx);
-                }
-            }
-        });
-        (frame, heard)
-    }
-
-    /// The shown tab's frame, while it shows a picture or a PDF.
-    fn shown_frame(&self) -> Option<Entity<Embed>> {
-        let shown = self.shown.as_deref()?;
-        match self.tabs.iter().find(|t| t.path == shown).and_then(|t| t.asset.as_ref()).map(|a| &a.body) {
-            Some(Body::Frame(frame)) => Some(frame.clone()),
-            _ => None,
-        }
     }
 
     /// ⌘+ and ⌘- step the shown picture or PDF through its frame's zooms;
     /// ⌘0 puts it back to 100% or the room's width.
-    pub(crate) fn zoom_shown(&mut self, step: Option<bool>, cx: &mut Context<Self>) {
-        if let Some(frame) = self.shown_frame() {
-            frame.update(cx, |m, cx| m.zoom_step(step, cx));
-        }
-    }
-
-    /// What a closed asset's tab held, let go: the pages' pixels, and the
-    /// player, with the keyboard back to the window.
-    pub(crate) fn let_asset_go(asset: Option<Asset>, window: &mut Window, cx: &mut Context<Self>) {
-        match asset.map(|a| a.body) {
-            Some(Body::Frame(frame)) => frame.update(cx, |m, cx| m.let_go(window, cx)),
-            Some(Body::Play(player)) => {
-                drop(player);
-                crate::sys::keys_to_window(window);
-            }
-            _ => {}
+    pub(crate) fn zoom_shown(&mut self, step: Option<bool>, window: &Window, cx: &mut Context<Self>) {
+        if let Some(file) = self.shown_file() {
+            file.zoom(step, window, cx);
         }
     }
 
     /// Each tab's player shown only while its tab shows with nothing of
     /// the window's over it, and once the page has faded in: the system's
     /// view is drawn over the window's drawing.
+    #[cfg(target_os = "ios")]
     pub(crate) fn sync_players(&mut self, window: &mut Window) {
-        let over = self.menus.open.is_some() || self.search_open || self.export.is_some() || self.rail_fly.is_some();
+        let over = self.menus.open.is_some() || self.search_open || self.rail_fly.is_some();
         let shown = self.shown.clone();
         // The keyboard back to the window as a player goes from sight, not
         // at every frame one stays hidden: a call into the system a frame.
         let mut hid = false;
-        for tab in &mut self.tabs {
-            let Some(asset) = tab.asset.as_mut() else { continue };
-            let waited = asset.opened.elapsed() >= PLAYER_WAIT;
-            if let Body::Play(player) = &mut asset.body {
-                let on = shown.as_deref() == Some(tab.path.as_path()) && !over && waited && player.is_placed();
-                let first = player.first_sync();
-                hid |= (player.show(on) || first) && !on;
-            }
+        for tab in &self.tabs {
+            hid |= tab.note.sync_player(shown.as_deref() == Some(tab.path.as_path()) && !over);
         }
         if hid {
             crate::sys::keys_to_window(window);
         }
-    }
-
-    /// An asset's own page, for what is not words: a picture or a PDF in
-    /// its frame, a video or a sound in the system's player, or why
-    /// nothing is shown.
-    pub(crate) fn render_asset(&mut self, path: &Path, _: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let Some(asset) = self.tabs.iter().find(|t| t.path == path).and_then(|t| t.asset.as_ref()) else { return div().into_any_element() };
-        let icon = crate::file_icons::of_file(&name_of(path), theme.mode.is_dark(), 48.);
-        let body: AnyElement = match &asset.body {
-            Body::Reading | Body::Words => div().into_any_element(),
-            Body::Frame(frame) => div().size_full().p(px(ASSET_PAD)).child(frame.clone()).into_any_element(),
-            // The system's view is put over this room as it is laid out,
-            // so it moves in the frame the page does.
-            Body::Play(player) => {
-                let place = player.placer();
-                div().size_full().p(px(ASSET_PAD)).child(canvas(move |bounds, _, _| place(bounds), |_, _, _, _| {}).size_full()).into_any_element()
-            }
-            Body::Not(why) => v_flex()
-                .size_full()
-                .items_center()
-                .justify_center()
-                .gap(px(14.))
-                .child(icon.size(px(48.)))
-                .child(div().text_size(px(13.)).text_color(theme.muted_foreground).child(why.clone()))
-                // Not on an iPhone or an iPad, where a file is no other app's to open.
-                .when(cfg!(not(target_os = "ios")), |d| {
-                    d.child(small_pill("asset-open-app", "icons/external-link.svg", t("Open with Default App"), Press::Primary, false, &theme).on_click(cx.listener({
-                        let path = path.to_path_buf();
-                        move |this, _, window, cx| {
-                            swallow_click(window, cx);
-                            this.open_outside(&path.to_string_lossy())
-                        }
-                    })))
-                })
-                .into_any_element(),
-        };
-        div().size_full().child(body).into_any_element()
     }
 
     /// An asset renamed, and the notes' links to it with it: an open
@@ -1301,11 +1104,11 @@ impl Shell {
         if new == path {
             return Ok(new);
         }
-        let open: Vec<(usize, PathBuf)> = self.tabs.iter().enumerate().filter(|(_, t)| t.asset.is_none()).map(|(i, t)| (i, t.path.clone())).collect();
+        let open: Vec<(usize, PathBuf)> = self.tabs.iter().enumerate().filter(|(_, t)| t.note.is_note()).map(|(i, t)| (i, t.path.clone())).collect();
         let edits: Vec<(usize, Vec<(std::ops::Range<usize>, String)>)> = open
             .iter()
             .map(|(i, note)| {
-                let text = self.tabs[*i].editor.read(cx).text();
+                let text = self.tabs[*i].note.text(cx);
                 (*i, vault::relink(&root, note, &text, path, &new))
             })
             .filter(|(_, e)| !e.is_empty())
@@ -1313,18 +1116,17 @@ impl Shell {
         let open_paths: Vec<PathBuf> = open.into_iter().map(|(_, p)| p).collect();
         vault::rename_asset(&root, path, &new, &open_paths)?;
         for (i, e) in edits {
-            self.tabs[i].editor.update(cx, |ed, cx| ed.apply_edits(e, cx));
+            self.tabs[i].note.edit(e, cx);
         }
         self.reread_assets(cx);
         Ok(new)
     }
 
     /// For a probe: what the shown asset's player has read.
+    #[cfg(target_os = "ios")]
     pub(crate) fn print_player(&self) {
-        let shown = self.shown.as_deref();
-        match self.tabs.iter().find(|t| Some(t.path.as_path()) == shown).and_then(|t| t.asset.as_ref()).map(|a| &a.body) {
-            Some(Body::Play(player)) => player.print_state(),
-            _ => eprintln!("media no player"),
+        if let Some(file) = self.shown_file() {
+            file.print_player();
         }
     }
 }
@@ -1549,7 +1351,10 @@ const SWITCH_ROW_H: f32 = 35.;
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn vault_switch(id: impl Into<ElementId>, root: &Path, name: &str, field: Option<AnyElement>, face: Hsla, listed: bool, theme: &gpui_component::Theme, cx: &mut App) -> Stateful<Div> {
     let mark = vault_badge(root, name, hand(16.), theme, cx);
-    let (lit, fg, muted) = (theme.sidebar_accent, theme.foreground, theme.muted_foreground);
+    let id: ElementId = id.into();
+    let light = format!("vault-switch-{id}");
+    let by = lit(&light).max(chosen(&light, listed));
+    let (accent, fg, muted) = (theme.sidebar_accent, theme.foreground, theme.muted_foreground);
     let row = h_flex()
         .relative()
         .h(px(hand(SWITCH_ROW_H)))
@@ -1567,23 +1372,22 @@ pub(crate) fn vault_switch(id: impl Into<ElementId>, root: &Path, name: &str, fi
                 .bottom(px(ROW_BREATH))
                 .rounded(px(7.))
                 .id("vault-switch-plate")
-                .map(|d| if listed { d.bg(lit) } else { d.group_hover("vault-switch", move |s| s.bg(lit.opacity(0.6))).group_active("vault-switch", move |s| s.bg(lit)) }),
+                .bg(crate::widgets::ground(&light, listed, accent.opacity(0.6), accent)),
         )
         .child(div().w(px(hand(22.))).flex_shrink_0().flex().justify_center().child(mark))
         .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(name.to_string()).into_any_element()))
         .child(div().w(px(hand(22.))).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(hand(13.)))));
     div()
-        .id(id.into())
-        .group("vault-switch")
+        .id(id)
         .relative()
+        .child(hover_layer(light))
         .flex_shrink_0()
         .px(px(2.))
         .rounded(px(10.))
         .border_1()
         .border_color(theme.foreground.opacity(0.1))
         .bg(face)
-        .text_color(if listed { fg } else { muted })
-        .hover(move |s| s.text_color(fg))
+        .text_color(mix(muted, fg, by))
         .cursor_pointer()
         .children(crate::widgets::press_light(10.))
         .child(row)
@@ -1613,7 +1417,7 @@ pub(crate) const SIDE_INSET: f32 = 4.;
 pub(crate) fn vault_menu() -> Vec<Entry> {
     vec![
         Entry::choice("rename", "icons/pencil-simple.svg", t("Rename")),
-        Entry::choice("look", "tabler/palette.svg", t("Icon and Color…")),
+        Entry::choice("look", "icons/palette.svg", t("Icon and Color…")),
         Entry::Rule,
         Entry::choice("copy-path", "icons/link.svg", t("Copy Path")),
         Entry::Rule,
@@ -1642,7 +1446,8 @@ fn band_tool_w() -> f32 {
 /// while it can do nothing (`on` false) pale at 0.45, taking no press and
 /// no hover, its tip there either way. The caller gives it its press.
 pub(crate) fn band_tool(key: &'static str, icon: &'static str, words: SharedString, on: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
-    let (lit, fg, muted) = (theme.sidebar_accent, theme.foreground, theme.muted_foreground);
+    let (accent, fg, muted) = (theme.sidebar_accent, theme.foreground, theme.muted_foreground);
+    let by = if on { lit(key) } else { 0. };
     let d = div()
         .id(key)
         .size(px(band_tool_w()))
@@ -1651,8 +1456,8 @@ pub(crate) fn band_tool(key: &'static str, icon: &'static str, words: SharedStri
         .items_center()
         .justify_center()
         .rounded(px(6.))
-        .text_color(muted)
-        .when(on, |d| d.cursor_pointer().hover(move |s| s.bg(lit).text_color(fg)).children(crate::widgets::press_light(6.)))
+        .text_color(mix(muted, fg, by))
+        .when(on, |d| d.cursor_pointer().lights(key, accent).children(crate::widgets::press_light(6.)))
         .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
     // On glass the plate stays and its icon is pale; the plate, the
@@ -1710,18 +1515,19 @@ fn vault_tint(root: &Path, cx: &mut App) -> Option<Hsla> {
 /// it, and no plate of its own. The row under it lights already, and a
 /// plate lit on a plate lit read as a hover inside a hover.
 pub(crate) fn row_tool(id: impl Into<ElementId>, icon: &'static str, words: SharedString, theme: &gpui_component::Theme) -> Stateful<Div> {
-    let (lit, muted) = (theme.foreground, theme.muted_foreground);
+    let id: ElementId = id.into();
+    let light = id.to_string();
     div()
-        .id(id.into())
+        .id(id)
         .size(px(if crate::widgets::in_hand() { 32. } else { 22. }))
         .flex_shrink_0()
         .flex()
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .text_color(muted)
-        .hover(move |s| s.text_color(lit))
-        .active(move |s| s.text_color(lit).opacity(0.7))
+        .text_color(mix(theme.muted_foreground, theme.foreground, lit(&light)))
+        .child(hover_layer(light))
+        .active(|s| s.opacity(0.7))
         .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(Icon::default().path(icon).with_size(px(hand(14.))))
@@ -1736,11 +1542,13 @@ pub(crate) fn head_tool(key: &'static str, icon: &'static str, words: SharedStri
 }
 
 fn tool_base(id: impl Into<ElementId>, words: SharedString, theme: &gpui_component::Theme) -> Stateful<Div> {
-    let (lit, wash, muted) = (theme.foreground, theme.foreground.opacity(0.1), theme.muted_foreground);
+    let id: ElementId = id.into();
+    let light = id.to_string();
+    let pressed = theme.foreground.opacity(0.14);
     // A little smaller than the icon buttons on a head, the icon theirs;
     // in a compact window as large as its row lets a finger have.
     div()
-        .id(id.into())
+        .id(id)
         .size(px(if crate::widgets::in_hand() { 32. } else { 22. }))
         .flex_shrink_0()
         .flex()
@@ -1748,9 +1556,10 @@ fn tool_base(id: impl Into<ElementId>, words: SharedString, theme: &gpui_compone
         .justify_center()
         .rounded(px(6.))
         .cursor_pointer()
-        .text_color(muted)
-        .hover(move |s| s.bg(wash).text_color(lit))
-        .active(move |s| s.bg(lit.opacity(0.14)))
+        .text_color(mix(theme.muted_foreground, theme.foreground, lit(&light)))
+        .bg(theme.foreground.opacity(0.1 * lit(&light)))
+        .child(hover_layer(light))
+        .active(move |s| s.bg(pressed))
         .children(crate::widgets::press_light(6.))
         .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

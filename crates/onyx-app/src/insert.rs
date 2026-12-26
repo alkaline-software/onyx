@@ -19,7 +19,7 @@ use futures::future::LocalBoxFuture;
 use futures::FutureExt as _;
 use gpui::*;
 
-use crate::editor::Editor;
+use crate::note::Note;
 use crate::i18n::t;
 use crate::menu::Entry;
 
@@ -59,27 +59,26 @@ pub(crate) fn kind(id: &str) -> Option<Kind> {
 /// and an iPad only for a table, to be typed in: there the keyboard
 /// coming out while a picker was shown kept the picker from showing, and
 /// a picture or a file needs no keyboard.
-pub(crate) fn bring(editor: Entity<Editor>, kind: Kind, window: &mut Window, cx: &mut App) {
-    if editor.read(cx).locked() {
+pub(crate) fn bring(note: Note, kind: Kind, window: &mut Window, cx: &mut App) {
+    if note.locked(cx) {
         return;
     }
     if kind == Kind::Table || cfg!(not(target_os = "ios")) {
-        let focus = editor.read(cx).focus_handle(cx);
-        window.focus(&focus, cx);
+        note.focus(window, cx);
     }
     if kind == Kind::Table {
-        editor.update(cx, |e, cx| e.insert_table(cx));
+        note.make(crate::note::Make::Table, window, cx);
         return;
     }
     let chosen = choose(kind, cx);
-    let editor = editor.downgrade();
+    let note = note.downgrade();
     cx.spawn(async move |cx| {
         let files = chosen.await;
         if files.is_empty() {
             return;
         }
-        let Ok(kept) = editor.update(cx, |e, cx| e.attach_files(files.clone(), cx)) else { return };
-        kept.await;
+        let Some(note) = note.upgrade() else { return };
+        cx.update(|cx| note.put_files(files.clone(), cx)).await;
         // A picker's answers are the app's own copies, made for this.
         if cfg!(target_os = "ios") {
             for file in &files {
@@ -107,6 +106,5 @@ fn choose(kind: Kind, _: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
 
 #[cfg(not(target_os = "ios"))]
 fn choose(_: Kind, cx: &mut App) -> LocalBoxFuture<'static, Vec<PathBuf>> {
-    let rx = crate::panel::ask(crate::panel::Ask::new(crate::panel::For::Insert), cx);
-    async move { rx.await.unwrap_or_default() }.boxed_local()
+    crate::browser::insert(cx).boxed_local()
 }

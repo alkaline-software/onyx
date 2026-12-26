@@ -1,18 +1,21 @@
-//! The packs on the `fonts` release, each with its size and SHA-256.
-//! Written by `scripts/font-packs.R` with the zips: edit that, not this.
+//! The faces this product fetches, each pack with its size and SHA-256,
+//! and the release they are on. Written by the studio's standards
+//! (`scripts/font-packs.R --rust`): run that again, edit nothing here.
 
 use crate::faces::Pack;
 
+pub const RELEASE: &str = "https://github.com/alkaline-software/standards/releases/download/fonts-v1";
+
 pub const PACKS: &[Pack] = &[
-    Pack { key: "literata", bytes: 330434, sha256: "1ae68b905626328553a42c10a2ada231cdc6b18c372dbc13c0474250de1e99a4" },
-    Pack { key: "newsreader", bytes: 246192, sha256: "50ad089cf7a56abaeef757523df75ed40c85d61c5fc999fec7a034ff2b6bd6d5" },
-    Pack { key: "lora", bytes: 271614, sha256: "e77b6b1ce89a946762f199f562180b9412419c0b200c61e38162422d38d48862" },
-    Pack { key: "source-sans", bytes: 414453, sha256: "18197966e383ef7fc5d168222e7513862614180255d81731f3fc565720ee2926" },
-    Pack { key: "inter", bytes: 637462, sha256: "10cfe3da8fe9225ec16a69d48d8a56706dc33ce4518724a634c799dd7a9ed787" },
-    Pack { key: "geist", bytes: 152674, sha256: "2173a2f29d458d0a1161e5e0b753841ef168ff6c019cad3149b93f78b44bb188" },
-    Pack { key: "geist-mono", bytes: 184145, sha256: "0642b9631286db3766dc89bf9af3934c115d8918eab9976cf1c9bab0b87cd8a0" },
-    Pack { key: "plex-mono", bytes: 171307, sha256: "735d6d5a405cb3b0846f5ad9dab5a7d2b8f46e7a8a6a57bfd470e7ee3f52fb1e" },
-    Pack { key: "maple", bytes: 548500, sha256: "9b81c3d2dd678b46acca4cdcc82f900d274f1840854e6c9ee3942a962b004020" },
-    Pack { key: "noto-sans-sc", bytes: 14652522, sha256: "46a5e0b16faa35b52ebb5e7957c977c8bf5fde660cd45426b1dd1694f8105c58" },
-    Pack { key: "wenkai", bytes: 26174320, sha256: "7fe3ed76f56f5f58ae136341ca321aac1420f68f577b56602020b633d627b4e0" },
+    Pack { key: "literata", bytes: 330416, sha256: "9dbb1ac0c0fba0d88ed557d1c46c46d44c858c22342bf57c6de44ced4bafa2de" },
+    Pack { key: "newsreader", bytes: 246170, sha256: "e802e7c64c0347a80b305bce3d77b615f4684c754f1333d048b58eb8989fcf83" },
+    Pack { key: "lora", bytes: 271604, sha256: "d7fae96e03a7135fc940eaed76083db04e4abbe0857d84c92607f99058f096d6" },
+    Pack { key: "source-sans", bytes: 414429, sha256: "9cc9bcbddc564a6cb2577e45cfe24457eb0668d411d4150e284fda397af0fa88" },
+    Pack { key: "inter", bytes: 637450, sha256: "0544297443182d9416e9c456ad55583fcaae53231a3003e0ce6e154f0d47ce15" },
+    Pack { key: "geist", bytes: 152662, sha256: "350f4c0e4a0dadecd3d16b187c7db78aaa0fe8d084b3e8714ff244874ba8497c" },
+    Pack { key: "geist-mono", bytes: 251607, sha256: "cf08cd9c93923bd6b6d185597342871d02cbf6de037c925cae5cae41e005ca5d" },
+    Pack { key: "plex-mono", bytes: 227825, sha256: "3f610dcb935ff7dfd8686c4c9068291714a458f76997cecfa1eba1ac1d1d0ee3" },
+    Pack { key: "maple", bytes: 655716, sha256: "27be13b9d6d0cd233dbd240be0abfc3894185ee56c2a5136bba913f3d7923be1" },
+    Pack { key: "noto-sans-sc", bytes: 14652506, sha256: "df645c5b6f2a3336349f44f44278c1eb1858abe629dd7b259fabfecb951145ec" },
+    Pack { key: "wenkai", bytes: 26174298, sha256: "5b17df3bd91f7de9743295cd96e3356f9cd0d12ffd682627b8e3b9a18688b118" },
 ];

@@ -267,14 +267,6 @@ pub fn forget() {
     READ.lock().unwrap_or_else(|e| e.into_inner()).clear();
 }
 
-/// A PDF's pages as PNG pictures `width` pixels wide, for the writers
-/// that cannot hold a PDF's page (Word and the web page): each with its
-/// size in pixels. Read once for all its pages. A page that cannot be
-/// drawn is left out.
-pub fn pages_as_pictures(bytes: &Bytes, width: u32) -> Vec<(Vec<u8>, (u32, u32))> {
-    pages_drawn(bytes, width, usize::MAX)
-}
-
 /// A PDF's first page as a PNG picture, for its card.
 pub fn first_page(bytes: &Bytes, width: u32) -> Option<(Vec<u8>, (u32, u32))> {
     pages_drawn(bytes, width, 1).into_iter().next()

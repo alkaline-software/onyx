@@ -18,6 +18,9 @@ async-lock = "3"
 gif = "0.14"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
 onyx-core = { path = "../onyx-core" }
+# The studio's icons and cursors, the same crates in every product (docs/components.md of the standards).
+icons = { path = "../icons" }
+cursors = { path = "../cursors" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -26,8 +29,6 @@ gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c", features = ["tree-sitter-languages"] }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
-# R's grammar and queries, which the toolkit does not carry (`look::install_languages`).
-tree-sitter-r = "1.3"
 # The window's text selection layer, to end a drag a swallowed click would leave open.
 gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 # The icons and the app's own pictures, built into the binary.
@@ -48,6 +49,13 @@ unicode-segmentation = "1"
 memmap2 = "0.9"
 # The hour, for the vault page's greeting.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+# The studio's panel for a folder, a file or a place to save; an iPhone and an iPad ask in the system's own.
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+file-browser = { path = "../file-browser" }
+# What a note and every other file is shown, written in and exported with (`note/`); an iPhone and an iPad keep the editor of their own.
+file-core = { path = "../file-core" }
+file-view = { path = "../file-view" }
 # The account's name, for the greeting.
 whoami = "1"
 
@@ -72,7 +80,7 @@ objc2-app-kit = { version = "0.3", features = ["NSView", "NSWindow", "NSResponde
 objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 # The menu bar item's pictures, drawn from the window's SVGs by the resvg
 # gpui already builds.
-resvg = "0.46"
+resvg = "0.49"
 objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSFileManager", "NSURL", "NSRange", "NSGeometry", "NSOrthography", "NSTextCheckingResult", "NSError", "NSValue"] }
 # The frames Emaki's panel is shown by (`sys::Frame`), as gpui paints them.
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
@@ -88,6 +96,8 @@ foreign-types = "0.5"
 # to set, and the rest is asked of UIKit and Foundation, at the versions
 # gpui already builds.
 [target.'cfg(target_os = "ios")'.dependencies]
+# R's grammar and queries, which the toolkit does not carry (`look::install_languages`).
+tree-sitter-r = "1.3"
 gpui_platform_ios = "0.3.0"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSFileManager", "NSDictionary", "NSData", "NSArray", "NSMetadata", "NSMetadataAttributes", "NSNotification", "NSPredicate", "NSDate", "NSRange"] }

@@ -134,15 +134,6 @@
     "de": "Petrol",
     "es": "Verde azulado"
   },
-  "As in the note": {
-    "zh-Hans": "与笔记相同",
-    "zh-Hant": "與筆記相同",
-    "ja": "ノートと同じ",
-    "ko": "노트와 같게",
-    "fr": "Comme la note",
-    "de": "Wie in der Notiz",
-    "es": "Como en la nota"
-  },
   "Assets": {
     "zh-Hans": "资源",
     "zh-Hant": "資源",
@@ -305,15 +296,6 @@
     "de": "Alle Ordner einklappen",
     "es": "Contraer todas las carpetas"
   },
-  "Contents": {
-    "zh-Hans": "目录",
-    "zh-Hant": "目錄",
-    "ja": "目次",
-    "ko": "목차",
-    "fr": "Sommaire",
-    "de": "Inhalt",
-    "es": "Índice"
-  },
   "Copy": {
     "zh-Hans": "拷贝",
     "zh-Hant": "拷貝",
@@ -382,9 +364,9 @@
     "zh-Hant": "自訂",
     "ja": "カスタム",
     "ko": "사용자 지정",
-    "fr": "Personnalisée",
+    "fr": "Autre",
     "de": "Eigene",
-    "es": "Personalizado"
+    "es": "Otra"
   },
   "Cut": {
     "zh-Hans": "剪切",
@@ -494,24 +476,6 @@
     "de": "Englisch (USA)",
     "es": "Inglés (EE. UU.)"
   },
-  "Export": {
-    "zh-Hans": "导出",
-    "zh-Hant": "匯出",
-    "ja": "書き出す",
-    "ko": "내보내기",
-    "fr": "Exporter",
-    "de": "Exportieren",
-    "es": "Exportar"
-  },
-  "Exported {name}": {
-    "zh-Hans": "已导出 {name}",
-    "zh-Hant": "已匯出 {name}",
-    "ja": "{name} を書き出しました",
-    "ko": "{name} 내보냄",
-    "fr": "{name} exporté",
-    "de": "{name} exportiert",
-    "es": "{name} exportado"
-  },
   "Export…": {
     "zh-Hans": "导出…",
     "zh-Hant": "匯出…",
@@ -593,15 +557,6 @@
     "de": "Schrift",
     "es": "Fuente"
   },
-  "Font size": {
-    "zh-Hans": "字号",
-    "zh-Hant": "字級",
-    "ja": "フォントサイズ",
-    "ko": "글꼴 크기",
-    "fr": "Taille",
-    "de": "Schriftgröße",
-    "es": "Tamaño de fuente"
-  },
   "French": {
     "zh-Hans": "法语",
     "zh-Hant": "法文",
@@ -682,24 +637,6 @@
     "fr": "Ignorer",
     "de": "Ignorieren",
     "es": "Ignorar"
-  },
-  "Image": {
-    "zh-Hans": "图片",
-    "zh-Hant": "圖片",
-    "ja": "画像",
-    "ko": "이미지",
-    "fr": "Image",
-    "de": "Bild",
-    "es": "Imagen"
-  },
-  "Include": {
-    "zh-Hans": "包含",
-    "zh-Hant": "包含",
-    "ja": "含める",
-    "ko": "포함",
-    "fr": "Inclure",
-    "de": "Einschließen",
-    "es": "Incluir"
   },
   "Insert Column Left": {
     "zh-Hans": "在左侧插入列",
@@ -827,24 +764,6 @@
     "de": "Kursiv",
     "es": "Cursiva"
   },
-  "Landscape": {
-    "zh-Hans": "横向",
-    "zh-Hant": "橫向",
-    "ja": "横",
-    "ko": "가로",
-    "fr": "Paysage",
-    "de": "Querformat",
-    "es": "Horizontal"
-  },
-  "Large": {
-    "zh-Hans": "大",
-    "zh-Hant": "大",
-    "ja": "大",
-    "ko": "크게",
-    "fr": "Grand",
-    "de": "Groß",
-    "es": "Grande"
-  },
   "Large Card": {
     "zh-Hans": "大卡片",
     "zh-Hant": "大卡片",
@@ -863,24 +782,6 @@
     "de": "Schreibweise lernen",
     "es": "Aprender ortografía"
   },
-  "Legal": {
-    "zh-Hans": "Legal",
-    "zh-Hant": "Legal",
-    "ja": "Legal",
-    "ko": "Legal",
-    "fr": "Légal US",
-    "de": "Legal",
-    "es": "Legal"
-  },
-  "Letter": {
-    "zh-Hans": "Letter",
-    "zh-Hant": "Letter",
-    "ja": "Letter",
-    "ko": "Letter",
-    "fr": "Lettre US",
-    "de": "Letter",
-    "es": "Carta"
-  },
   "Light": {
     "zh-Hans": "浅色",
     "zh-Hant": "淺色",
@@ -898,15 +799,6 @@
     "fr": "Lien",
     "de": "Link",
     "es": "Enlace"
-  },
-  "Margins": {
-    "zh-Hans": "页边距",
-    "zh-Hant": "邊界",
-    "ja": "余白",
-    "ko": "여백",
-    "fr": "Marges",
-    "de": "Ränder",
-    "es": "Márgenes"
   },
   "Medium Card": {
     "zh-Hans": "中卡片",
@@ -1079,24 +971,6 @@
     "de": "Keine Vorschläge gefunden",
     "es": "No se han encontrado sugerencias"
   },
-  "Normal": {
-    "zh-Hans": "标准",
-    "zh-Hant": "標準",
-    "ja": "標準",
-    "ko": "보통",
-    "fr": "Normale",
-    "de": "Normal",
-    "es": "Normal"
-  },
-  "Note's name": {
-    "zh-Hans": "笔记名称",
-    "zh-Hant": "筆記名稱",
-    "ja": "ノートの名前",
-    "ko": "노트 이름",
-    "fr": "Nom de la note",
-    "de": "Name der Notiz",
-    "es": "Nombre de la nota"
-  },
   "Notes": {
     "zh-Hans": "笔记",
     "zh-Hant": "筆記",
@@ -1132,15 +1006,6 @@
     "fr": "Sur mon iPhone",
     "de": "Auf meinem iPhone",
     "es": "En mi iPhone"
-  },
-  "On the page": {
-    "zh-Hans": "页面内容",
-    "zh-Hant": "頁面內容",
-    "ja": "ページの内容",
-    "ko": "페이지 구성",
-    "fr": "Sur la page",
-    "de": "Auf der Seite",
-    "es": "En la página"
   },
   "Only the start of the file is shown.": {
     "zh-Hans": "只显示了文件的开头。",
@@ -1223,24 +1088,6 @@
     "de": "Im Finder öffnen",
     "es": "Abrir en el Finder"
   },
-  "Open with Default App": {
-    "zh-Hans": "用默认应用打开",
-    "zh-Hant": "用預設 App 打開",
-    "ja": "デフォルトのアプリで開く",
-    "ko": "기본 앱으로 열기",
-    "fr": "Ouvrir avec l’app par défaut",
-    "de": "Mit Standard-App öffnen",
-    "es": "Abrir con la app predeterminada"
-  },
-  "Orientation": {
-    "zh-Hans": "方向",
-    "zh-Hant": "方向",
-    "ja": "向き",
-    "ko": "방향",
-    "fr": "Orientation",
-    "de": "Ausrichtung",
-    "es": "Orientación"
-  },
   "Original Size": {
     "zh-Hans": "原始大小",
     "zh-Hant": "原始大小",
@@ -1267,42 +1114,6 @@
     "fr": "Signets",
     "de": "Gliederung",
     "es": "Esquema"
-  },
-  "Page": {
-    "zh-Hans": "页面",
-    "zh-Hant": "頁面",
-    "ja": "ページ",
-    "ko": "페이지",
-    "fr": "Page",
-    "de": "Seite",
-    "es": "Página"
-  },
-  "Page numbers": {
-    "zh-Hans": "页码",
-    "zh-Hant": "頁碼",
-    "ja": "ページ番号",
-    "ko": "페이지 번호",
-    "fr": "Numéros de page",
-    "de": "Seitenzahlen",
-    "es": "Números de página"
-  },
-  "Page size": {
-    "zh-Hans": "页面大小",
-    "zh-Hant": "頁面大小",
-    "ja": "用紙サイズ",
-    "ko": "용지 크기",
-    "fr": "Format",
-    "de": "Seitengröße",
-    "es": "Tamaño de página"
-  },
-  "Page {page} of {pages}": {
-    "zh-Hans": "第 {page} 页，共 {pages} 页",
-    "zh-Hant": "第 {page} 頁，共 {pages} 頁",
-    "ja": "{page} / {pages} ページ",
-    "ko": "{page} / {pages}쪽",
-    "fr": "Page {page} sur {pages}",
-    "de": "Seite {page} von {pages}",
-    "es": "Página {page} de {pages}"
   },
   "Paste": {
     "zh-Hans": "粘贴",
@@ -1646,15 +1457,6 @@
     "de": "Bilder",
     "es": "Imágenes"
   },
-  "Portrait": {
-    "zh-Hans": "纵向",
-    "zh-Hant": "直向",
-    "ja": "縦",
-    "ko": "세로",
-    "fr": "Portrait",
-    "de": "Hochformat",
-    "es": "Vertical"
-  },
   "Preview": {
     "zh-Hans": "预览",
     "zh-Hant": "預覽",
@@ -1781,15 +1583,6 @@
     "de": "Auf {size} pt zurücksetzen",
     "es": "Restablecer a {size} pt"
   },
-  "Reveal in Finder": {
-    "zh-Hans": "在访达中显示",
-    "zh-Hant": "在 Finder 中顯示",
-    "ja": "Finder に表示",
-    "ko": "Finder에서 보기",
-    "fr": "Afficher dans le Finder",
-    "de": "Im Finder zeigen",
-    "es": "Mostrar en el Finder"
-  },
   "Sans serif": {
     "zh-Hans": "无衬线",
     "zh-Hant": "無襯線",
@@ -1898,15 +1691,6 @@
     "de": "Im Explorer anzeigen",
     "es": "Mostrar en el Explorador"
   },
-  "Show in folder": {
-    "zh-Hans": "在文件夹中显示",
-    "zh-Hant": "在資料夾中顯示",
-    "ja": "フォルダで表示",
-    "ko": "폴더에서 보기",
-    "fr": "Afficher dans le dossier",
-    "de": "Im Ordner anzeigen",
-    "es": "Mostrar en la carpeta"
-  },
   "Sidebar (⌘⇧B)": {
     "zh-Hans": "边栏 (⌘⇧B)",
     "zh-Hant": "側邊欄 (⌘⇧B)",
@@ -1924,15 +1708,6 @@
     "fr": "Taille",
     "de": "Größe",
     "es": "Tamaño"
-  },
-  "Small": {
-    "zh-Hans": "小",
-    "zh-Hant": "小",
-    "ja": "小",
-    "ko": "작게",
-    "fr": "Petit",
-    "de": "Klein",
-    "es": "Pequeño"
   },
   "Small Card": {
     "zh-Hans": "小卡片",
@@ -1988,15 +1763,6 @@
     "de": "System",
     "es": "Sistema"
   },
-  "Tabloid": {
-    "zh-Hans": "Tabloid",
-    "zh-Hant": "Tabloid",
-    "ja": "タブロイド",
-    "ko": "타블로이드",
-    "fr": "Tabloïd",
-    "de": "Tabloid",
-    "es": "Tabloide"
-  },
   "Text": {
     "zh-Hans": "正文",
     "zh-Hant": "正文",
@@ -2014,15 +1780,6 @@
     "fr": "La vérification a échoué : {why}",
     "de": "Die Prüfung ist fehlgeschlagen: {why}",
     "es": "La comprobación no se completó: {why}"
-  },
-  "The file was not made: {why}": {
-    "zh-Hans": "未能生成文件：{why}",
-    "zh-Hant": "未能產生檔案：{why}",
-    "ja": "ファイルを作成できませんでした：{why}",
-    "ko": "파일을 만들지 못했습니다: {why}",
-    "fr": "Le fichier n’a pas été créé : {why}",
-    "de": "Die Datei wurde nicht erstellt: {why}",
-    "es": "No se creó el archivo: {why}"
   },
   "The folder could not be made: {why}": {
     "zh-Hans": "无法新建文件夹：{why}",
@@ -2050,15 +1807,6 @@
     "fr": "La note n’a pas pu être créée : {why}",
     "de": "Die Notiz konnte nicht angelegt werden: {why}",
     "es": "No se pudo crear la nota: {why}"
-  },
-  "The note could not be printed: {why}": {
-    "zh-Hans": "无法打印这篇笔记：{why}",
-    "zh-Hant": "無法列印這篇筆記：{why}",
-    "ja": "ノートをプリントできませんでした: {why}",
-    "ko": "노트를 인쇄할 수 없습니다: {why}",
-    "fr": "La note n’a pas pu être imprimée : {why}",
-    "de": "Die Notiz konnte nicht gedruckt werden: {why}",
-    "es": "No se pudo imprimir la nota: {why}"
   },
   "The note could not be read: {why}": {
     "zh-Hans": "无法读取笔记：{why}",
@@ -3635,78 +3383,6 @@
     "de": "Der Container ist {place}.",
     "es": "El contenedor es {place}."
   },
-  "This computer": {
-    "zh-Hans": "本机",
-    "zh-Hant": "本機",
-    "ja": "このコンピュータ",
-    "ko": "이 컴퓨터",
-    "fr": "Cet ordinateur",
-    "de": "Dieser Computer",
-    "es": "Este ordenador"
-  },
-  "Pinned": {
-    "zh-Hans": "已置顶",
-    "zh-Hant": "已釘選",
-    "ja": "ピン留め",
-    "ko": "고정됨",
-    "fr": "Épinglés",
-    "de": "Angeheftet",
-    "es": "Fijados"
-  },
-  "Recent": {
-    "zh-Hans": "最近",
-    "zh-Hant": "最近",
-    "ja": "最近",
-    "ko": "최근",
-    "fr": "Récentes",
-    "de": "Neueste",
-    "es": "Recientes"
-  },
-  "Pin": {
-    "zh-Hans": "置顶",
-    "zh-Hant": "釘選",
-    "ja": "ピン留め",
-    "ko": "고정",
-    "fr": "Épingler",
-    "de": "Anheften",
-    "es": "Fijar"
-  },
-  "Unpin": {
-    "zh-Hans": "取消置顶",
-    "zh-Hant": "取消釘選",
-    "ja": "ピン留めを解除",
-    "ko": "고정 해제",
-    "fr": "Désépingler",
-    "de": "Loslösen",
-    "es": "Dejar de fijar"
-  },
-  "Date Modified": {
-    "zh-Hans": "修改日期",
-    "zh-Hant": "修改日期",
-    "ja": "変更日",
-    "ko": "수정일",
-    "fr": "Date de modification",
-    "de": "Änderungsdatum",
-    "es": "Fecha de modificación"
-  },
-  "Search": {
-    "zh-Hans": "搜索",
-    "zh-Hant": "搜尋",
-    "ja": "検索",
-    "ko": "검색",
-    "fr": "Rechercher",
-    "de": "Suchen",
-    "es": "Buscar"
-  },
-  "Untitled Folder": {
-    "zh-Hans": "未命名文件夹",
-    "zh-Hant": "未命名檔案夾",
-    "ja": "名称未設定フォルダ",
-    "ko": "제목 없는 폴더",
-    "fr": "Nouveau dossier",
-    "de": "Neuer Ordner",
-    "es": "Carpeta sin título"
-  },
   "Attach": {
     "zh-Hans": "附加",
     "zh-Hant": "附加",
@@ -3715,204 +3391,6 @@
     "fr": "Joindre",
     "de": "Anhängen",
     "es": "Adjuntar"
-  },
-  "Duplicate": {
-    "zh-Hans": "复制",
-    "zh-Hant": "複製",
-    "ja": "複製",
-    "ko": "복제",
-    "fr": "Dupliquer",
-    "de": "Duplizieren",
-    "es": "Duplicar"
-  },
-  "Desktop": {
-    "zh-Hans": "桌面",
-    "zh-Hant": "桌面",
-    "ja": "デスクトップ",
-    "ko": "데스크탑",
-    "fr": "Bureau",
-    "de": "Schreibtisch",
-    "es": "Escritorio"
-  },
-  "Documents": {
-    "zh-Hans": "文稿",
-    "zh-Hant": "文件",
-    "ja": "書類",
-    "ko": "문서",
-    "fr": "Documents",
-    "de": "Dokumente",
-    "es": "Documentos"
-  },
-  "Downloads": {
-    "zh-Hans": "下载",
-    "zh-Hant": "下載",
-    "ja": "ダウンロード",
-    "ko": "다운로드",
-    "fr": "Téléchargements",
-    "de": "Downloads",
-    "es": "Descargas"
-  },
-  "Movies": {
-    "zh-Hans": "影片",
-    "zh-Hant": "影片",
-    "ja": "ムービー",
-    "ko": "동영상",
-    "fr": "Vidéos",
-    "de": "Filme",
-    "es": "Películas"
-  },
-  "Music": {
-    "zh-Hans": "音乐",
-    "zh-Hant": "音樂",
-    "ja": "ミュージック",
-    "ko": "음악",
-    "fr": "Musique",
-    "de": "Musik",
-    "es": "Música"
-  },
-  "Public": {
-    "zh-Hans": "公共",
-    "zh-Hant": "公共",
-    "ja": "パブリック",
-    "ko": "공개",
-    "fr": "Public",
-    "de": "Öffentlich",
-    "es": "Público"
-  },
-  "Applications": {
-    "zh-Hans": "应用程序",
-    "zh-Hant": "應用程式",
-    "ja": "アプリケーション",
-    "ko": "응용 프로그램",
-    "fr": "Applications",
-    "de": "Programme",
-    "es": "Aplicaciones"
-  },
-  "Library": {
-    "zh-Hans": "资源库",
-    "zh-Hant": "資源庫",
-    "ja": "ライブラリ",
-    "ko": "라이브러리",
-    "fr": "Bibliothèque",
-    "de": "Library",
-    "es": "Librería"
-  },
-  "iCloud Drive": {
-    "zh-Hans": "iCloud 云盘",
-    "zh-Hant": "iCloud 雲碟",
-    "ja": "iCloud Drive",
-    "ko": "iCloud Drive",
-    "fr": "iCloud Drive",
-    "de": "iCloud Drive",
-    "es": "iCloud Drive"
-  },
-  "{what} removed. {key} puts it back": {
-    "zh-Hans": "已移除 {what}。按 {key} 可放回",
-    "zh-Hant": "已移除 {what}。按 {key} 可放回",
-    "ja": "{what} を削除しました。{key} で元に戻せます",
-    "ko": "{what} 제거됨. {key}을(를) 눌러 되돌릴 수 있음",
-    "fr": "{what} supprimé. {key} pour le remettre",
-    "de": "{what} entfernt. {key} legt es zurück",
-    "es": "{what} eliminado. {key} lo restaura"
-  },
-  "{name} cannot be moved into itself": {
-    "zh-Hans": "无法将 {name} 移到其自身中",
-    "zh-Hant": "無法將 {name} 移到其自身中",
-    "ja": "{name} をそれ自身の中に移動することはできません",
-    "ko": "{name}을(를) 자기 자신 안으로 이동할 수 없습니다",
-    "fr": "impossible de déplacer {name} dans lui-même",
-    "de": "{name} kann nicht in sich selbst bewegt werden",
-    "es": "no se puede mover {name} dentro de sí mismo"
-  },
-  "{name} was not copied: {why}": {
-    "zh-Hans": "未能拷贝 {name}：{why}",
-    "zh-Hant": "無法拷貝 {name}：{why}",
-    "ja": "{name} をコピーできませんでした: {why}",
-    "ko": "{name}을(를) 복사하지 못함: {why}",
-    "fr": "{name} n’a pas été copié : {why}",
-    "de": "{name} wurde nicht kopiert: {why}",
-    "es": "no se copió {name}: {why}"
-  },
-  "copied as {name}": {
-    "zh-Hans": "已拷贝为 {name}",
-    "zh-Hant": "已拷貝為 {name}",
-    "ja": "{name} としてコピーしました",
-    "ko": "{name}(으)로 복사됨",
-    "fr": "copié sous le nom {name}",
-    "de": "als {name} kopiert",
-    "es": "copiado como {name}"
-  },
-  "{name} moved": {
-    "zh-Hans": "已移动 {name}",
-    "zh-Hant": "已移動 {name}",
-    "ja": "{name} を移動しました",
-    "ko": "{name} 이동됨",
-    "fr": "{name} déplacé",
-    "de": "{name} bewegt",
-    "es": "{name} movido"
-  },
-  "{n} item moved": {
-    "zh-Hans": "已移动 {n} 个项目",
-    "zh-Hant": "已移動 {n} 個項目",
-    "ja": "{n} 項目を移動しました",
-    "ko": "항목 {n}개 이동됨",
-    "fr": "{n} élément déplacé",
-    "de": "{n} Objekt bewegt",
-    "es": "{n} elemento movido"
-  },
-  "{n} items moved": {
-    "zh-Hans": "已移动 {n} 个项目",
-    "zh-Hant": "已移動 {n} 個項目",
-    "ja": "{n} 項目を移動しました",
-    "ko": "항목 {n}개 이동됨",
-    "fr": "{n} éléments déplacés",
-    "de": "{n} Objekte bewegt",
-    "es": "{n} elementos movidos"
-  },
-  "nothing to do again": {
-    "zh-Hans": "没有可重做的操作",
-    "zh-Hant": "沒有可重做的動作",
-    "ja": "やり直す操作はありません",
-    "ko": "다시 실행할 항목 없음",
-    "fr": "rien à rétablir",
-    "de": "nichts zu wiederholen",
-    "es": "nada que rehacer"
-  },
-  "nothing to take back": {
-    "zh-Hans": "没有可撤销的操作",
-    "zh-Hant": "沒有可還原的動作",
-    "ja": "取り消す操作はありません",
-    "ko": "실행 취소할 항목 없음",
-    "fr": "rien à annuler",
-    "de": "nichts zu widerrufen",
-    "es": "nada que deshacer"
-  },
-  "not done again: {why}": {
-    "zh-Hans": "未能重做：{why}",
-    "zh-Hant": "無法重做：{why}",
-    "ja": "やり直せませんでした: {why}",
-    "ko": "다시 실행하지 못함: {why}",
-    "fr": "non rétabli : {why}",
-    "de": "nicht wiederholt: {why}",
-    "es": "no se rehízo: {why}"
-  },
-  "not taken back: {why}": {
-    "zh-Hans": "未能撤销：{why}",
-    "zh-Hant": "無法還原：{why}",
-    "ja": "取り消せませんでした: {why}",
-    "ko": "실행 취소하지 못함: {why}",
-    "fr": "non annulé : {why}",
-    "de": "nicht widerrufen: {why}",
-    "es": "no se deshizo: {why}"
-  },
-  "{name} is already there": {
-    "zh-Hans": "{name} 已存在",
-    "zh-Hant": "{name} 已存在",
-    "ja": "{name} はすでにあります",
-    "ko": "{name}이(가) 이미 있습니다",
-    "fr": "{name} existe déjà",
-    "de": "{name} ist bereits vorhanden",
-    "es": "{name} ya existe"
   },
   "Replace": {
     "zh-Hans": "替换",
@@ -3931,15 +3409,6 @@
     "fr": "Un nouveau dossier",
     "de": "Ein neuer Ordner",
     "es": "Una carpeta nueva"
-  },
-  "The folder could not be read": {
-    "zh-Hans": "无法读取文件夹",
-    "zh-Hant": "無法讀取檔案夾",
-    "ja": "フォルダを読み込めませんでした",
-    "ko": "폴더를 읽을 수 없습니다",
-    "fr": "Le dossier n’a pas pu être lu",
-    "de": "Der Ordner konnte nicht gelesen werden",
-    "es": "No se pudo leer la carpeta"
   },
   "Move All to Trash": {
     "zh-Hans": "全部移到废纸篓",
@@ -3967,5 +3436,194 @@
     "fr": "Ce dossier est un coffre. Choisissez le dossier qui le contient.",
     "de": "Dieser Ordner ist ein Tresor. Wählen Sie den Ordner, in dem er liegt.",
     "es": "Esa carpeta es una bóveda. Elige la carpeta en la que está."
+  },
+  "File browser": {
+    "zh-Hans": "文件浏览器",
+    "zh-Hant": "檔案瀏覽器",
+    "ja": "ファイルブラウザ",
+    "ko": "파일 브라우저",
+    "fr": "Navigateur de fichiers",
+    "de": "Dateibrowser",
+    "es": "Explorador de archivos"
+  },
+  "Open and save with": {
+    "zh-Hans": "打开和保存时使用",
+    "zh-Hant": "開啟和儲存時使用",
+    "ja": "開く・保存で使用",
+    "ko": "열기와 저장에 사용",
+    "fr": "Ouvrir et enregistrer avec",
+    "de": "Öffnen und sichern mit",
+    "es": "Abrir y guardar con"
+  },
+  "Built-in": {
+    "zh-Hans": "内置",
+    "zh-Hant": "內建",
+    "ja": "内蔵",
+    "ko": "내장",
+    "fr": "Intégré",
+    "de": "Integriert",
+    "es": "Integrado"
+  },
+  "The System's": {
+    "zh-Hans": "系统",
+    "zh-Hant": "系統",
+    "ja": "システム",
+    "ko": "시스템",
+    "fr": "Celui du système",
+    "de": "Vom System",
+    "es": "El del sistema"
+  },
+  "Pinned folders": {
+    "zh-Hans": "固定的文件夹",
+    "zh-Hant": "釘選的檔案夾",
+    "ja": "ピン留めしたフォルダ",
+    "ko": "고정한 폴더",
+    "fr": "Dossiers épinglés",
+    "de": "Angeheftete Ordner",
+    "es": "Carpetas fijadas"
+  },
+  "Reset": {
+    "zh-Hans": "重置",
+    "zh-Hant": "重設",
+    "ja": "リセット",
+    "ko": "재설정",
+    "fr": "Réinitialiser",
+    "de": "Zurücksetzen",
+    "es": "Restablecer"
+  },
+  "Help": {
+    "zh-Hans": "帮助",
+    "zh-Hant": "說明",
+    "ja": "ヘルプ",
+    "ko": "도움말",
+    "fr": "Aide",
+    "de": "Hilfe",
+    "es": "Ayuda"
+  },
+  "Report a Problem…": {
+    "zh-Hans": "报告问题…",
+    "zh-Hant": "回報問題…",
+    "ja": "問題を報告…",
+    "ko": "문제 신고…",
+    "fr": "Signaler un problème…",
+    "de": "Problem melden…",
+    "es": "Informar de un problema…"
+  },
+  "About Onyx": {
+    "zh-Hans": "关于 Onyx",
+    "zh-Hant": "關於 Onyx",
+    "ja": "Onyx について",
+    "ko": "Onyx에 관하여",
+    "fr": "À propos de Onyx",
+    "de": "Über Onyx",
+    "es": "Acerca de Onyx"
+  },
+  "The settings could not be written: {why}": {
+    "zh-Hans": "无法写入设置：{why}",
+    "zh-Hant": "無法寫入設定：{why}",
+    "ja": "設定を書き込めませんでした：{why}",
+    "ko": "설정을 저장하지 못했습니다: {why}",
+    "fr": "Les réglages n’ont pas pu être écrits : {why}",
+    "de": "Die Einstellungen konnten nicht geschrieben werden: {why}",
+    "es": "No se pudieron guardar los ajustes: {why}"
+  },
+  "Onyx works with the notes in its vaults.": {
+    "zh-Hans": "Onyx 只处理仓库中的笔记。",
+    "zh-Hant": "Onyx 只處理儲存庫中的筆記。",
+    "ja": "Onyx は保管庫の中のノートを扱います。",
+    "ko": "Onyx는 보관소에 있는 노트만 다룹니다.",
+    "fr": "Onyx travaille avec les notes de ses coffres.",
+    "de": "Onyx arbeitet mit den Notizen in seinen Tresoren.",
+    "es": "Onyx trabaja con las notas de sus bóvedas."
+  },
+  "Files": {
+    "zh-Hans": "文件",
+    "zh-Hant": "檔案",
+    "ja": "ファイル",
+    "ko": "파일",
+    "fr": "Fichiers",
+    "de": "Dateien",
+    "es": "Archivos"
+  },
+  "“{name}” could not be written.": {
+    "zh-Hans": "“{name}”无法写入。",
+    "zh-Hant": "「{name}」無法寫入。",
+    "ja": "「{name}」を書き込めませんでした。",
+    "ko": "“{name}”을(를) 쓸 수 없습니다.",
+    "fr": "« {name} » n’a pas pu être écrite.",
+    "de": "„{name}“ konnte nicht geschrieben werden.",
+    "es": "No se pudo escribir «{name}»."
+  },
+  "Close Without Saving": {
+    "zh-Hans": "不存储并关闭",
+    "zh-Hant": "不儲存並關閉",
+    "ja": "保存せずに閉じる",
+    "ko": "저장하지 않고 닫기",
+    "fr": "Fermer sans enregistrer",
+    "de": "Ohne Sichern schließen",
+    "es": "Cerrar sin guardar"
+  },
+  "Quit Without Saving": {
+    "zh-Hans": "不存储并退出",
+    "zh-Hant": "不儲存並結束",
+    "ja": "保存せずに終了",
+    "ko": "저장하지 않고 종료",
+    "fr": "Quitter sans enregistrer",
+    "de": "Ohne Sichern beenden",
+    "es": "Salir sin guardar"
+  },
+  "No app on this computer opens {what}": {
+    "zh-Hans": "这台电脑上没有能打开{what}的应用",
+    "zh-Hant": "這部電腦上沒有能打開{what}的 App",
+    "ja": "このコンピュータには{what}を開くアプリがありません",
+    "ko": "이 컴퓨터에 {what}을(를) 여는 앱이 없습니다",
+    "fr": "Aucune app de cet ordinateur n’ouvre {what}",
+    "de": "Keine App auf diesem Computer öffnet {what}",
+    "es": "Ninguna app de este ordenador abre {what}"
+  },
+  "Files go into a vault. Open or make one first.": {
+    "zh-Hans": "文件要放进仓库。请先打开或新建一个。",
+    "zh-Hant": "檔案要放進儲存庫。請先打開或新增一個。",
+    "ja": "ファイルは保管庫に入ります。先に開くか、作成してください。",
+    "ko": "파일은 보관소에 들어갑니다. 먼저 하나를 열거나 만드세요.",
+    "fr": "Les fichiers vont dans un coffre. Ouvrez-en ou créez-en un d’abord.",
+    "de": "Dateien kommen in einen Tresor. Öffnen oder erstellen Sie zuerst einen.",
+    "es": "Los archivos van a una bóveda. Abre o crea una primero."
+  },
+  "No permission": {
+    "zh-Hans": "没有权限",
+    "zh-Hant": "沒有權限",
+    "ja": "アクセス権がありません",
+    "ko": "권한이 없습니다",
+    "fr": "Autorisation refusée",
+    "de": "Keine Berechtigung",
+    "es": "Sin permiso"
+  },
+  "The disk is full": {
+    "zh-Hans": "磁盘已满",
+    "zh-Hant": "磁碟已滿",
+    "ja": "ディスクの空き領域がありません",
+    "ko": "디스크가 가득 찼습니다",
+    "fr": "Le disque est plein",
+    "de": "Das Volume ist voll",
+    "es": "El disco está lleno"
+  },
+  "Not found": {
+    "zh-Hans": "找不到",
+    "zh-Hant": "找不到",
+    "ja": "見つかりません",
+    "ko": "찾을 수 없습니다",
+    "fr": "Introuvable",
+    "de": "Nicht gefunden",
+    "es": "No se encuentra"
+  },
+  "The disk is read-only": {
+    "zh-Hans": "磁盘是只读的",
+    "zh-Hant": "磁碟是唯讀的",
+    "ja": "ディスクは読み出し専用です",
+    "ko": "디스크가 읽기 전용입니다",
+    "fr": "Le disque est en lecture seule",
+    "de": "Das Volume ist schreibgeschützt",
+    "es": "El disco es de solo lectura"
   }
 }

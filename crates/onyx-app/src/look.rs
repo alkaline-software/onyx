@@ -190,14 +190,18 @@ pub fn apply(appearance: &str, window: Option<&mut Window>, cx: &mut App) {
         "dark" => Theme::change(ThemeMode::Dark, window, cx),
         _ => Theme::sync_system_appearance(window, cx),
     }
+    // The palette names a face of its own for code.
+    #[cfg(not(target_os = "ios"))]
+    crate::note::keep_mono(cx);
     // The toolkit draws again only the window it is handed; every window
     // wears the palette.
     cx.refresh_windows();
 }
 
-/// The grammars the toolkit does not carry. R is one: its own crate has
+/// The grammars the toolkit does not carry; the panes bring theirs. R is one: its own crate has
 /// the grammar and the queries, and the toolkit's registry takes them
 /// under the name a code block's `r` gives, as Emaki does.
+#[cfg(target_os = "ios")]
 pub fn install_languages() {
     use gpui_component::highlighter::{LanguageConfig, LanguageRegistry};
     LanguageRegistry::singleton().register("r", &LanguageConfig::new("r", tree_sitter_r::LANGUAGE.into(), vec![], tree_sitter_r::HIGHLIGHTS_QUERY, "", tree_sitter_r::LOCALS_QUERY));

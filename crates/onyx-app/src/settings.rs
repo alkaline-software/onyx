@@ -32,7 +32,7 @@ use onyx_core::update;
 use crate::i18n::{phrase, t, tf, weave};
 use crate::menu::Entry;
 use crate::shell::{Escape, Installing, OpenSettings, Outcome, Shell};
-use crate::widgets::{hand, page_in, small_pill, swallow_click, tip, wordmark, Press};
+use crate::widgets::{chosen, hand, hover_layer, lit, mix, page_in, small_pill, swallow_click, tip, weighted, wordmark, Lights as _, Press};
 
 /// How long the settings take to fade into a new language.
 const LANG_FADE: Duration = Duration::from_millis(240);
@@ -93,14 +93,15 @@ pub const SETTINGS_CONTEXT: &str = "Settings";
 pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("general", phrase("General"), "icons/settings.svg"),
     ("font", phrase("Font"), "icons/a-large-small.svg"),
+    ("files", phrase("Files"), "icons/files.svg"),
     ("menubar", phrase("Menu Bar"), "icons/menu-bar.svg"),
     ("about", phrase("About"), "icons/info.svg"),
 ];
 
-/// The sections this system has: no menu bar on an iPhone
-/// or an iPad.
+/// The sections this system has: no menu bar on an iPhone or an iPad, and
+/// no panel of files but the system's own.
 fn sections() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
-    SECTIONS.iter().filter(|(key, _, _)| !cfg!(target_os = "ios") || *key != "menubar")
+    SECTIONS.iter().filter(|(key, _, _)| !cfg!(target_os = "ios") || !matches!(*key, "menubar" | "files"))
 }
 
 thread_local! {
@@ -315,7 +316,7 @@ pub(crate) enum Said {
 /// frame that starts it: the system wakes a timer of six seconds up to a
 /// tenth of its wait late, to gather wakeups, and a fade timed from the
 /// note's first drawing was cut to a frame or two.
-fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn passing(note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Shell>) -> Option<AnyElement> {
     fn wake(wait: Duration, cx: &mut Context<Shell>) {
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(wait).await;
@@ -339,8 +340,12 @@ fn passing(id: &str, note: impl IntoElement, said: &Cell<Said>, cx: &mut Context
         Said::Going(at) if now.duration_since(at) < NOTE_FADE => true,
         Said::Going(_) => return None,
     };
-    let key = ElementId::Name(format!("{id}-{}", if out { "out" } else { "in" }).into());
-    Some(div().min_w_0().flex().child(note).with_animation(key, Animation::new(NOTE_FADE).with_easing(ease_out_quint()), move |d, t| d.opacity(if out { 1. - t } else { t })).into_any_element())
+    let since = match said.get() {
+        Said::Since(at) | Said::Going(at) => at,
+        Said::New => now,
+    };
+    let (t, moving) = crate::widgets::run(since, NOTE_FADE);
+    Some(div().min_w_0().flex().child(note).opacity(if out { 1. - t } else { t }).when(moving, |d| d.child(crate::widgets::next_frame())).into_any_element())
 }
 
 /// A row whose name has a passing note beside it, on the name's own line,
@@ -367,12 +372,6 @@ fn line_noted(title: SharedString, note: Option<AnyElement>, control: AnyElement
         .child(name)
         .child(div().flex_shrink_0().child(control))
         .into_any_element()
-}
-
-/// A row of a card on a sheet, where many stand in little room.
-#[cfg_attr(target_os = "ios", allow(dead_code))]
-pub(crate) fn compact_line(title: SharedString, control: AnyElement) -> AnyElement {
-    h_flex().min_h(px(hand(40.))).px(px(14.)).py(px(5.)).gap(px(12.)).items_center().child(div().flex_1().min_w_0().text_size(px(hand(13.))).child(title)).child(div().flex_shrink_0().child(control)).into_any_element()
 }
 
 impl Shell {
@@ -438,11 +437,24 @@ impl Shell {
     }
 
     pub(crate) fn render_settings(&mut self, focus: FocusHandle, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        // The window's own router; a sheet's scrollers are the window's it is
+        // over (`Shell::render`).
+        let router = (!self.settings_in).then(|| {
+            crate::widgets::drawing(window, cx);
+            crate::widgets::set_in_hand(false);
+            self.settings_scrollers.begin();
+            cx.set_global(crate::scroll::Router(self.settings_scrollers.clone()));
+            self.settings_scrollers.name(&self.settings_scroll);
+            crate::scroll::router(&self.settings_scrollers, cx.entity_id())
+        });
+        if self.font_list.is_some() {
+            cx.global::<crate::scroll::Router>().0.clone().name_over(&self.font_scroll);
+        }
         let theme = cx.theme().clone();
         let section = self.settings_section;
         // A compact window's: the page's width is the rows' measure.
         let narrow = self.settings_in && self.is_compact();
-        let lang_fade = self.lang_at.map(|at| at.elapsed().as_secs_f32() / LANG_FADE.as_secs_f32()).filter(|run| *run < 1.).map(|run| ease_out_quint()(run));
+        let lang_fade = self.lang_at.map(|at| crate::widgets::run(at, LANG_FADE)).and_then(|(t, moving)| moving.then_some(t));
         let page_x = if narrow { px(16.) } else { PAGE_X };
         // A compact window's controls are as wide as the card's inside.
         NARROW.set(narrow.then(|| self.room_size().width - page_x * 2. - px(30.)));
@@ -451,6 +463,8 @@ impl Shell {
             "font" => self.fonts_rows(cx),
             "about" => self.about_rows(cx),
             "menubar" => self.menu_bar_rows(cx),
+            #[cfg(not(target_os = "ios"))]
+            "files" => self.files_rows(cx),
             _ => self.general_rows(cx),
         };
         NARROW.set(None);
@@ -467,7 +481,6 @@ impl Shell {
         let close_inset = px(12.);
         let top_h = if here { close_size + close_inset * 2. } else { TOP_H };
         let mut close_button = here.then(|| {
-            let wash = theme.foreground.opacity(0.08);
             let glass = crate::glass::on();
             div()
                 .id("settings-close")
@@ -479,7 +492,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .when(!glass, |d| d.bg(wash).hover(move |s| s.bg(wash.opacity(0.14))))
+                .when(!glass, |d| d.bg(theme.foreground.opacity(0.08 + 0.06 * lit("settings-close"))).child(hover_layer("settings-close")))
                 .children(crate::glass::plate("settings-close", 999.))
                 .children(crate::widgets::press_light(999.))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -488,6 +501,10 @@ impl Shell {
                     this.close_settings(window, cx)
                 }))
                 .child(crate::glass::icon("icons/close.svg", if crate::glass::on() { 18. } else { hand(13.) }, if crate::glass::on() { theme.foreground.opacity(0.86) } else { theme.muted_foreground }))
+        });
+        let said = self.settings_said.clone().and_then(|words| {
+            let whole = words.clone();
+            passing(div().id("settings-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(words), &self.settings_said_at, cx)
         });
         let round = px(if here && !narrow { 15. } else { 0. });
         // At General's title's right, the window's language.
@@ -502,29 +519,10 @@ impl Shell {
         let ours = |m: &crate::menu::Menu| menu_is_ours(m.what);
         let menu = if self.menus.drawn().is_some_and(ours) { self.menus.render(pick, close, window, cx) } else { None };
         let font_list = self.render_font_list(window, cx);
-        // While the list stands over the page, a wheel anywhere else moves
-        // nothing: the page under it does not scroll (`scroll.rs`).
-        let list_box = self.font_list.is_some().then(|| self.font_list_box.clone());
         self.settings_focus = Some(focus.clone());
         div()
             .id("settings-window")
-            .when_some(list_box, |d, b| {
-                d.child(
-                    canvas(
-                        |_, _, _| (),
-                        move |_, _, window, _| {
-                            let b = b.clone();
-                            window.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
-                                if phase == DispatchPhase::Capture && !b.get().contains(&e.position) {
-                                    cx.stop_propagation();
-                                }
-                            });
-                        },
-                    )
-                    .absolute()
-                    .size_0(),
-                )
-            })
+            .children(router)
             .key_context(SETTINGS_CONTEXT)
             .track_focus(&focus)
             .size_full()
@@ -568,17 +566,20 @@ impl Shell {
                             .min_w_0()
                             .min_h_0()
                             .child(
-                                drag_region(h_flex().h(top_h).flex_shrink_0().w_full().pl(page_x).pr(if here { close_inset } else { page_x + crate::csd::room(window, cx).1 }).gap(px(10.)).items_center())
-                                    .child(page_in(format!("title-{section}"), div().text_size(px(hand(15.))).font_weight(FontWeight::SEMIBOLD).child(title)))
-                                    .child(div().flex_1())
-                                    .children(language)
-                                    .children(fetch_all)
+                                // The title, and at its right what the section offers. Where a
+                                // language's words leave no room for both, what is offered goes
+                                // under the title whole: it never meets the title, and never
+                                // leaves the page.
+                                drag_region(h_flex().min_h(top_h).when(!here, |d| d.flex_wrap()).flex_shrink_0().w_full().pl(page_x).pr(if here { close_inset } else { page_x + crate::csd::room(window, cx).1 }).when(here, |d| d.gap(px(10.))).items_center())
+                                    .child(page_in(format!("title-{section}"), h_flex().h(top_h).flex_shrink_0().text_size(px(hand(15.))).font_weight(FontWeight::SEMIBOLD).child(title)))
+                                    // What could not be written, in the room between the two.
+                                    .child(div().flex_1().min_w(px(20.)).px(px(16.)).overflow_hidden().text_size(px(hand(11.5))).text_color(theme.danger).children(said))
+                                    .children(language.or(fetch_all).map(|offered| h_flex().h(px(hand(40.))).flex_shrink_0().child(offered)))
                                     // The sheet's close at the title's right, in a finger's reach
                                     // and clear of the sections.
                                     .children(close_button.take()),
                             )
                             .when(narrow, |d| d.child(self.settings_tabs(cx)))
-                            // One pane: the settings have no gesture to route.
                             .child({
                                 v_flex()
                                     .relative()
@@ -662,6 +663,9 @@ impl Shell {
             .children(sections().map(|(key, label, icon)| {
                 let active = *key == current;
                 let key: &'static str = key;
+                // The chosen one's plate and the pointer's are one ground,
+                // which a press takes from the one to the other.
+                let light = format!("set-nav-{key}");
                 h_flex()
                     .id(SharedString::from(format!("settings-nav-{key}")))
                     .h(px(hand(30.)))
@@ -670,13 +674,12 @@ impl Shell {
                     .items_center()
                     .rounded(px(8.))
                     .cursor_pointer()
-                    .when(active, |d| d.bg(theme.sidebar_accent))
-                    .when(!active, |d| d.hover(|s| s.bg(theme.sidebar_accent.opacity(0.6))))
+                    .lights_or(light.clone(), active, theme.sidebar_accent.opacity(0.6), theme.sidebar_accent)
                     // A press on a section is not a drag of the window.
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |this, _, window, cx| this.go_section(key, window, cx)))
                     .child(Icon::default().path(*icon).with_size(px(hand(15.))).text_color(if active { theme.foreground } else { theme.muted_foreground }))
-                    .child(div().flex_1().text_size(px(hand(13.))).when(active, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if active { theme.foreground } else { theme.sidebar_foreground }).child(t(label)))
+                    .child(div().flex_1().text_size(px(hand(13.))).child(weighted(t(label), chosen(&light, active), theme.foreground, theme.sidebar_foreground)))
                     .when(key == "about" && waiting, |d| d.child(div().size(px(hand(7.))).rounded_full().bg(theme.primary)))
             }))
             .into_any_element()
@@ -700,7 +703,7 @@ impl Shell {
                 true,
                 Rc::new(|this: &mut Self, key, window, cx| {
                     this.cfg.app.appearance = key.to_string();
-                    let _ = Config::edit(|c| c.app.appearance = key.to_string());
+                    this.keep(|c| c.app.appearance = key.to_string(), cx);
                     crate::look::apply(key, Some(window), cx);
                     cx.notify();
                 }),
@@ -721,9 +724,10 @@ impl Shell {
                 let active = key == chosen;
                 let name: SharedString = t(a.name).into();
                 let color = Rgba::try_from(crate::look::accent_hex(key, dark)).map(Hsla::from).unwrap_or(theme.primary);
+                let light = format!("set-accent-{key}");
+                let chosen_by = crate::widgets::chosen(&light, active);
                 div()
                     .id(SharedString::from(format!("accent-{key}")))
-                    .group("accent")
                     .size(px(hand(24.)))
                     .flex_shrink_0()
                     .rounded_full()
@@ -735,13 +739,14 @@ impl Shell {
                     .managed_tooltip(move |window, cx| tip(name.clone(), window, cx))
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.cfg.app.accent = key.to_string();
-                        let _ = Config::edit(|c| c.app.accent = key.to_string());
+                        this.keep(|c| c.app.accent = key.to_string(), cx);
                         crate::look::install(key, cx);
                         let appearance = this.cfg.app.appearance.clone();
                         crate::look::apply(&appearance, Some(window), cx);
                         cx.notify();
                     }))
-                    .child(div().size(px(hand(16.))).rounded_full().border_2().border_color(if active { ring } else { ring.opacity(0.) }).when(!active, |d| d.group_hover("accent", |s| s.border_color(ring.opacity(0.55)))))
+                    .child(div().size(px(hand(16.))).rounded_full().border_2().border_color(ring.opacity((0.55 * lit(&light)).max(chosen_by))))
+                    .child(hover_layer(light))
             }))
             .into_any_element();
         let accent_name: SharedString = t(crate::look::accent(&self.cfg.app.accent).name).into();
@@ -750,13 +755,13 @@ impl Shell {
         let avatar = h_flex()
             .gap(px(8.))
             .items_center()
-            .child(self.avatar(28., &theme).id("settings-avatar").cursor_pointer().hover(|s| s.opacity(0.85)).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
-            .child(small_pill("avatar-choose", "icons/image.svg", t("Choose…"), Press::Quiet, false, &theme).h(control_h()).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
+            .child(self.avatar(28., &theme).id("settings-avatar").cursor_pointer().opacity(1. - 0.15 * lit("set-avatar")).child(hover_layer("set-avatar")).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
+            .child(small_pill("avatar-choose", "icons/photo.svg", t("Choose…"), Press::Quiet, false, &theme).h(control_h()).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
             // Remove is there with no picture too, paler and taking no
             // press, so choosing one or removing it moves nothing beside it.
             .child({
-                let none = self.cfg.app.avatar.is_empty();
-                small_pill("avatar-remove", "icons/trash.svg", t("Remove"), Press::Danger, none, &theme).h(control_h()).when(!none, |d| d.on_click(cx.listener(|this, _, _, cx| this.set_avatar(String::new(), cx))))
+                let none = self.you.picture.is_none();
+                small_pill("avatar-remove", "icons/trash.svg", t("Remove"), Press::Danger, none, &theme).h(control_h()).when(!none, |d| d.on_click(cx.listener(|this, _, _, cx| this.set_avatar(None, cx))))
             })
             .into_any_element();
         let text = vec![self.size_row(cx), self.spelling_row(cx), self.capitals_row(cx)];
@@ -775,7 +780,6 @@ impl Shell {
         let Some(input) = self.name_input.clone() else { return div().w(control_w()).h(control_h()).into_any_element() };
         let theme = cx.theme().clone();
         let ground = gpui_component::input::ground(&theme);
-        let hover = theme.foreground.opacity(ground.a + 0.035);
         let ring = theme.primary;
         let focus = input.read(cx).focus_handle(cx);
         div()
@@ -789,11 +793,11 @@ impl Shell {
             .rounded(px(8.))
             .border_1()
             .border_color(gpui::transparent_black())
-            .bg(ground)
+            .bg(theme.foreground.opacity(ground.a + 0.035 * lit("name-field")))
+            .child(hover_layer("name-field"))
             .cursor_text()
             .text_size(px(hand(12.5)))
-            .hover(move |s| s.bg(hover))
-            .focus(move |s| s.border_color(ring).shadow(vec![BoxShadow { color: ring.opacity(0.22), offset: point(px(0.), px(0.)), blur_radius: px(0.), spread_radius: px(3.), inset: false }]))
+            .focus(move |s| s.border_color(ring))
             .child(Input::new(&input).appearance(false).bordered(false).px_0().text_size(px(hand(14.))).on_secondary_click(Self::input_menu(&input, crate::shell::SETTINGS_EDIT, cx)))
             .into_any_element()
     }
@@ -835,6 +839,8 @@ impl Shell {
             let bar = came.map(|part| {
                 div().absolute().left(px(10.)).right(px(10.)).bottom(px(3.)).h(px(2.)).rounded_full().bg(theme.border).child(div().h_full().w(relative(part)).rounded_full().bg(theme.primary))
             });
+            let light = format!("set-{id}");
+            let there = chosen(&light, active);
             v_flex()
                 .id(id)
                 .relative()
@@ -848,10 +854,9 @@ impl Shell {
                 .rounded(px(10.))
                 .border_1()
                 .cursor_pointer()
-                .bg(tile_ground)
-                .border_color(if active { theme.primary } else { theme.border })
-                .when(active, |d| d.bg(theme.primary.opacity(0.08)))
-                .when(!active, |d| d.hover(|s| s.border_color(theme.muted_foreground)))
+                .bg(tile_ground.blend(theme.primary.opacity(0.08 * there)))
+                .border_color(mix(mix(theme.border, theme.muted_foreground, lit(&light)), theme.primary, there))
+                .child(hover_layer(light))
                 .children(crate::widgets::press_light(10.))
                 // One line, at a size that fits the narrowest tile.
                 .child(div().whitespace_nowrap().overflow_hidden().text_size(px(hand(sample_px))).line_height(px(hand(24.))).font_family(if ready { family } else { window_face.clone() }).when(!ready, |d| d.text_color(quiet)).child(sample))
@@ -948,12 +953,13 @@ impl Shell {
         };
         let face: SharedString = if none { theme.font_family.clone() } else { family.clone().into() };
         let ground = if theme.mode.is_dark() { theme.muted } else { theme.popover };
-        let lit = active || open;
+        let light = format!("set-custom-{slot:?}");
+        let there = chosen(&light, active || open);
         let clear_key = format!("font-clear-{slot:?}");
         let moving = self.motion.amount(&clear_key, !none, cx);
         let clear = (!none || moving.is_some()).then(|| {
             let over = if theme.mode.is_dark() { theme.foreground.opacity(0.12) } else { theme.muted };
-            let ink = theme.foreground;
+            let by = lit(&clear_key);
             div()
                 .id(SharedString::from(format!("{clear_key}-x")))
                 .absolute()
@@ -965,8 +971,9 @@ impl Shell {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .text_color(quiet)
-                .hover(move |s| s.bg(over).text_color(ink))
+                .text_color(mix(quiet, theme.foreground, by))
+                .bg(over.opacity(over.a * by))
+                .child(hover_layer(clear_key.clone()))
                 .children(crate::widgets::press_light(999.))
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -994,10 +1001,9 @@ impl Shell {
             .rounded(px(10.))
             .border_1()
             .cursor_pointer()
-            .bg(ground)
-            .border_color(if lit { theme.primary } else { theme.border })
-            .when(lit, |d| d.bg(theme.primary.opacity(0.08)))
-            .when(!lit, |d| d.hover(move |s| s.border_color(quiet)))
+            .bg(ground.blend(theme.primary.opacity(0.08 * there)))
+            .border_color(mix(mix(theme.border, quiet, lit(&light)), theme.primary, there))
+            .child(hover_layer(light))
             .child(div().whitespace_nowrap().overflow_hidden().text_size(px(hand(sample_px))).line_height(px(hand(if tall { 38. } else { 24. }))).font_family(face).when(none, |d| d.text_color(quiet)).child(sample))
             .child(h_flex().gap(px(2.)).items_center().child(div().flex_1().min_w_0().truncate().text_size(px(hand(11.5))).text_color(if active { theme.foreground } else { quiet }).child(name)).child(mark))
             .when(!none, |d| {
@@ -1022,7 +1028,7 @@ impl Shell {
     /// its place everywhere the window says it.
     pub(crate) fn make_name_input(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let machine = crate::sys::user_first_name();
-        let saved = self.cfg.app.user_name.clone();
+        let saved = self.you.name.clone();
         let input = cx.new(|cx| {
             let mut s = InputState::new(window, cx).placeholder(if machine.is_empty() { t("Your name").to_string() } else { machine });
             s.set_value(saved, window, cx);
@@ -1274,8 +1280,7 @@ impl Shell {
                             .rounded(px(7.))
                             .cursor_pointer()
                             .text_size(px(hand(13.)))
-                            .when(ix == at, |d| d.bg(if dark { theme.foreground.opacity(0.11) } else { theme.list_hover }))
-                            .when(ix != at, |d| d.hover(move |s| s.bg(over)))
+                            .lights_or(format!("font-row-{family}"), ix == at, over, if dark { theme.foreground.opacity(0.11) } else { theme.list_hover })
                             .child(div().flex_1().min_w_0().truncate().child(families.shown(&family)))
                             .when(on, |d| d.child(Icon::new(gpui_component::IconName::Check).with_size(px(hand(12.))).text_color(theme.link)))
                             .on_click(cx.listener(move |this, _, window, cx| {
@@ -1375,7 +1380,6 @@ impl Shell {
             return Some(div().size(px(hand(26.))).flex_shrink_0().into_any_element());
         }
         let theme = cx.theme().clone();
-        let hover = theme.foreground.opacity(0.07);
         let tip: SharedString = tf("Reset to {size} pt", &[("size", &format!("{} / {}", size_words(TextSizes::MEDIUM.note), size_words(TextSizes::MEDIUM.code)))]).into();
         let button = div()
             .id(id)
@@ -1386,7 +1390,7 @@ impl Shell {
             .items_center()
             .justify_center()
             .when(shown, |d| {
-                d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |this, _, window, cx| {
+                d.cursor_pointer().lights(id, theme.foreground.opacity(0.07)).on_click(cx.listener(move |this, _, window, cx| {
                     crate::widgets::swallow_click(window, cx);
                     this.set_sizes(|s| *s = TextSizes::MEDIUM, cx);
                 }))
@@ -1405,13 +1409,6 @@ impl Shell {
         self.stepper_of(key, value, live, down, up, px(140.), Rc::new(move |this: &mut Self, to, cx| this.set_sizes(|s| if key == "code" { s.code = to } else { s.note = to }, cx)), cx)
     }
 
-    /// A size with a press down and a press up, for a sheet.
-    #[cfg_attr(target_os = "ios", allow(dead_code))]
-    pub(crate) fn stepper_with(&self, key: &'static str, value: f32, down: f32, up: f32, w: Pixels, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
-        self.stepper_of(key, value, true, down, up, w, set, cx)
-    }
-
-    #[allow(clippy::too_many_arguments)]
     #[allow(clippy::too_many_arguments)]
     fn stepper_of(&self, key: &'static str, value: f32, live: bool, down: f32, up: f32, w: Pixels, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
@@ -1421,8 +1418,9 @@ impl Shell {
         let step = |up: bool, to: f32, icon: &'static str, cx: &mut Context<Self>| {
             let able = live && to != value;
             let set = set.clone();
+            let id = format!("size-{key}-{}", if up { "up" } else { "down" });
             div()
-                .id(SharedString::from(format!("size-{key}-{}", if up { "up" } else { "down" })))
+                .id(SharedString::from(id.clone()))
                 .size(px(hand(22.)))
                 .flex_shrink_0()
                 .rounded(px(6.))
@@ -1430,7 +1428,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .when(able, |d| {
-                    d.cursor_pointer().hover(move |s| s.bg(plate).shadow_sm()).on_click(cx.listener(move |this, _, window, cx| {
+                    d.cursor_pointer().lights(id, plate).on_click(cx.listener(move |this, _, window, cx| {
                         crate::widgets::swallow_click(window, cx);
                         set(this, to, cx);
                     }))
@@ -1508,19 +1506,8 @@ impl Shell {
         let bytes: u64 = missing.iter().filter_map(|(_, key)| onyx_core::faces::pack(key)).map(|p| p.bytes).sum();
         let words: SharedString = tf("Download {size}", &[("size", &size_of_pack(bytes))]).into();
         Some(
-            h_flex()
-                .id("fetch-all")
+            small_pill("fetch-all", "icons/download.svg", t("Download All"), Press::Quiet, busy, &theme)
                 .h(control_h())
-                .px(px(12.))
-                .gap(px(7.))
-                .items_center()
-                .rounded_full()
-                .border_1()
-                .border_color(theme.foreground.opacity(0.16))
-                .text_size(px(hand(12.5)))
-                .when(busy, |d| d.opacity(0.45))
-                .when(!busy, |d| d.cursor_pointer().hover(|s| s.bg(theme.foreground.opacity(0.06))))
-                .children(crate::widgets::press_light(999.))
                 // A press on it is not a drag of the window's top.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .when(!busy, |d| d.managed_tooltip(move |window, cx| tip(words.clone(), window, cx)))
@@ -1529,8 +1516,6 @@ impl Shell {
                         this.fetch_face(slot, key, false, cx);
                     }
                 }))
-                .child(Icon::default().path("icons/download.svg").with_size(px(hand(14.))))
-                .child(t("Download All"))
                 .into_any_element(),
         )
     }
@@ -1618,7 +1603,7 @@ impl Shell {
     /// The editor's settings written, and every editor told.
     fn save_editor(&mut self, cx: &mut Context<Self>) {
         let e = self.cfg.editor.clone();
-        let _ = Config::edit(|c| c.editor = e);
+        self.keep(|c| c.editor = e, cx);
         self.push_look(cx);
         cx.notify();
     }
@@ -1634,14 +1619,14 @@ impl Shell {
     /// first one is, the pills to the source and the notes, and the updates.
     fn about_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
-        let hover = theme.link;
+        let studio_lit = lit("set-studio");
         let studio = div()
             .id("studio-link")
             .cursor_pointer()
-            .text_color(theme.foreground)
+            .text_color(mix(theme.foreground, theme.link, studio_lit))
             .text_decoration_1()
-            .text_decoration_color(theme.foreground.opacity(0.35))
-            .hover(move |s| s.text_color(hover).text_decoration_color(hover))
+            .text_decoration_color(mix(theme.foreground.opacity(0.35), theme.link, studio_lit))
+            .child(hover_layer("set-studio"))
             .on_click(|_, _, _| crate::sys::open("https://github.com/alkaline-software"))
             .child("Alkaline Software")
             .into_any_element();
@@ -1651,9 +1636,10 @@ impl Shell {
             .pt(px(30.))
             .pb(px(28.))
             .child(weave(&t("{studio} presents"), vec![("studio", studio)], h_flex().text_size(px(hand(14.))).line_height(px(hand(22.))).text_color(theme.muted_foreground).gap(px(0.))))
-            .child(img("icon/icon-512.png").mt(px(18.)).size(px(hand(88.))))
+            // The icon and the name open the source, as the GitHub pill does.
+            .child(div().id("about-icon").relative().mt(px(18.)).cursor_pointer().opacity(1. - 0.18 * lit("set-about-icon")).child(hover_layer("set-about-icon")).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(img("icon/icon-512.png").size(px(hand(88.)))))
             // The row's height is its own, whatever face or marks the name holds.
-            .child(div().mt(px(6.)).child(wordmark("Onyx", 42., theme.link, cx).line_height(px(hand(48.)))))
+            .child(div().id("about-name").relative().mt(px(6.)).cursor_pointer().opacity(1. - 0.18 * lit("set-about-name")).child(hover_layer("set-about-name")).on_click(|_, _, _| crate::sys::open(&update::repo_page())).child(wordmark("Onyx", 42., theme.link, cx).line_height(px(hand(48.)))))
             .child(div().mt(px(4.)).text_size(px(hand(12.5))).text_color(theme.muted_foreground).child(tf("Version {version}", &[("version", &update::current_version())])));
         // Under one another where a phone is too narrow for the three.
         let pills = h_flex()
@@ -1672,7 +1658,7 @@ impl Shell {
             self.cfg.app.check_updates,
             Rc::new(|this: &mut Self, on, _, cx| {
                 this.cfg.app.check_updates = on;
-                let _ = Config::edit(|c| c.app.check_updates = on);
+                this.keep(|c| c.app.check_updates = on, cx);
                 cx.notify();
             }),
             cx,
@@ -1751,15 +1737,15 @@ impl Shell {
             (None, Some(Outcome::UpToDate), _) => said(t("Up to date.").into(), t("Up to date.").into()),
             (None, None, Some(v)) => {
                 let url = update::release_page(v);
-                let (ink, hover) = (theme.muted_foreground, theme.link);
+                let (ink, by) = (theme.muted_foreground, lit("set-update-notes"));
                 div()
                     .id("update-notes")
                     .flex_shrink_0()
                     .cursor_pointer()
-                    .text_color(ink)
+                    .text_color(mix(ink, theme.link, by))
                     .text_decoration_1()
-                    .text_decoration_color(ink.opacity(0.6))
-                    .hover(move |s| s.text_color(hover).text_decoration_color(hover))
+                    .text_decoration_color(mix(ink.opacity(0.6), theme.link, by))
+                    .child(hover_layer("set-update-notes"))
                     .on_click(move |_, _, _| crate::sys::open(&url))
                     .child(t("Release Notes"))
                     .into_any_element()
@@ -1769,7 +1755,7 @@ impl Shell {
         if lasting {
             return Some(note);
         }
-        passing("update-note", note, &u.said, cx)
+        passing(note, &u.said, cx)
     }
 
     /// The window's language, at the right of General's name: the
@@ -1795,7 +1781,7 @@ impl Shell {
             .border_color(theme.foreground.opacity(0.16))
             .text_size(px(hand(12.5)))
             .cursor_pointer()
-            .hover(|s| s.bg(theme.foreground.opacity(0.06)))
+            .lights("language-pill", theme.foreground.opacity(0.06))
             .children(crate::widgets::press_light(999.))
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1826,7 +1812,7 @@ impl Shell {
             self.cfg.editor.auto_capitalize,
             Rc::new(|this: &mut Self, on, _, cx| {
                 this.cfg.editor.auto_capitalize = on;
-                let _ = Config::edit(|c| c.editor.auto_capitalize = on);
+                this.keep(|c| c.editor.auto_capitalize = on, cx);
                 this.push_writing(cx);
                 cx.notify();
             }),
@@ -1859,7 +1845,7 @@ impl Shell {
             on,
             Rc::new(|this: &mut Self, on, _, cx| {
                 this.cfg.editor.check_writing = on;
-                let _ = Config::edit(|c| c.editor.check_writing = on);
+                this.keep(|c| c.editor.check_writing = on, cx);
                 this.push_writing(cx);
                 cx.notify();
             }),
@@ -1880,7 +1866,7 @@ impl Shell {
             .border_color(theme.foreground.opacity(0.16))
             .text_size(px(hand(12.5)))
             .cursor_pointer()
-            .hover(|s| s.bg(theme.foreground.opacity(0.06)))
+            .lights("writing-pill", theme.foreground.opacity(0.06))
             .children(crate::widgets::press_light(999.))
             .relative()
             .child(crate::widgets::anchor(&self.anchors, "writing-pill"))
@@ -1912,6 +1898,50 @@ impl Shell {
         line(t("Check spelling and grammar").into(), None, h_flex().gap(px(12.)).items_center().child(language).child(check).into_any_element(), &theme)
     }
 
+    /// Settings, Files: what asks for a file, a folder or a place to save,
+    /// the studio's panel or the system's, and the folders pinned in ours put
+    /// back as they began.
+    #[cfg(not(target_os = "ios"))]
+    fn files_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use crate::browser::SYSTEM;
+        let theme = cx.theme().clone();
+        let browser = div().w(control_w()).child(self.motion.segmented(
+            "file-browser",
+            vec![("builtin", "icons/folder-open.svg", t("Built-in").into()), (SYSTEM, "icons/device-desktop.svg", t("The System's").into())],
+            if self.cfg.app.file_browser == SYSTEM { SYSTEM } else { "builtin" },
+            true,
+            Rc::new(|this: &mut Self, key, _, cx| {
+                this.cfg.app.file_browser = key.to_string();
+                crate::browser::take(key);
+                this.keep(|c| c.app.file_browser = key.to_string(), cx);
+                cx.notify();
+            }),
+            cx,
+        ));
+        let made = file_browser::places_made(cx);
+        let places = small_pill("places-reset", "icons/rotate.svg", t("Reset"), Press::Quiet, !made, &theme).h(control_h()).when(made, |d| {
+            d.on_click(cx.listener(|_, _, _, cx| {
+                file_browser::places_reset(cx);
+                cx.notify();
+            }))
+        });
+        vec![group(Some(t("File browser").into()), None, vec![line(t("Open and save with").into(), None, browser.into_any_element(), &theme), line(t("Pinned folders").into(), None, places.into_any_element(), &theme)], &theme)]
+    }
+
+    /// A choice written to the settings file; one that could not be says so
+    /// at the settings' top.
+    pub(crate) fn keep(&mut self, change: impl FnOnce(&mut Config), cx: &mut Context<Self>) {
+        if let Err(e) = Config::edit(change) {
+            let words = tf("The settings could not be written: {why}", &[("why", &e)]);
+            if self.settings.is_none() && !self.settings_in {
+                return self.say(words, cx);
+            }
+            self.settings_said = Some(words.into());
+            self.settings_said_at.set(Said::New);
+            cx.notify();
+        }
+    }
+
     /// Settings, Menu Bar: the item, the shortcut that opens and closes the
     /// note from any app, recorded as Mado records one, and Onyx at login.
     fn menu_bar_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
@@ -1919,7 +1949,7 @@ impl Shell {
         let bar = self.cfg.menu_bar.clone();
         let shown = self.motion.switch("bar-shown", bar.shown, Rc::new(|this: &mut Self, on, _, cx| {
             this.cfg.menu_bar.shown = on;
-            let _ = Config::edit(|c| c.menu_bar.shown = on);
+            this.keep(|c| c.menu_bar.shown = on, cx);
             crate::sys::set_menu_bar_shown(on);
             // Hidden, its note is still the shortcut's.
             cx.notify();
@@ -1930,7 +1960,7 @@ impl Shell {
         // passes as a press's note does; the switch, back off, stays.
         let refused = self.login_said.clone().and_then(|why| {
             let mark = div().id("bar-login-refused").flex().items_center().managed_tooltip(move |window, cx| tip(why.clone(), window, cx)).child(Icon::default().path("icons/triangle-alert.svg").with_size(px(hand(15.))).text_color(theme.warning));
-            passing("bar-login-refused", mark, &self.login_said_at, cx)
+            passing(mark, &self.login_said_at, cx)
         });
         let login = h_flex().gap(px(10.)).items_center().children(refused).child(login).into_any_element();
         // Shortcut's line is there in every state, one line: what the
@@ -2000,7 +2030,6 @@ impl Shell {
             }
         };
         let clear = (shortcut.is_some() && !recording).then(|| {
-            let hover = theme.foreground.opacity(0.08);
             div()
                 .id("bar-shortcut-clear")
                 .size(px(hand(18.)))
@@ -2009,7 +2038,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .hover(move |s| s.bg(hover))
+                .lights("bar-shortcut-clear", theme.foreground.opacity(0.08))
                 .children(crate::widgets::press_light(999.))
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -2019,6 +2048,7 @@ impl Shell {
                 }))
                 .child(Icon::default().path("icons/close.svg").with_size(px(hand(12.))).text_color(theme.muted_foreground))
         });
+        let there = chosen("bar-shortcut", recording);
         h_flex()
             .id("bar-shortcut")
             .w(px(180.))
@@ -2029,11 +2059,11 @@ impl Shell {
             .items_center()
             .rounded(px(8.))
             .border_1()
-            .border_color(if recording { theme.primary } else { theme.foreground.opacity(0.16) })
-            .when(recording, |d| d.bg(theme.primary.opacity(0.06)))
+            .border_color(mix(theme.foreground.opacity(0.16 + 0.12 * lit("bar-shortcut")), theme.primary, there))
+            .bg(theme.primary.opacity(0.06 * there))
+            .child(hover_layer("bar-shortcut"))
             .text_size(px(hand(12.5)))
             .cursor_pointer()
-            .hover(|s| s.border_color(theme.foreground.opacity(0.28)))
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 if this.recording {
@@ -2110,7 +2140,7 @@ impl Shell {
     fn set_menu_shortcut(&mut self, shortcut: Option<onyx_core::shortcut::Shortcut>, cx: &mut Context<Self>) {
         let text = shortcut.map(|s| s.to_config()).unwrap_or_default();
         self.cfg.menu_bar.shortcut = text.clone();
-        let _ = Config::edit(|c| c.menu_bar.shortcut = text);
+        self.keep(|c| c.menu_bar.shortcut = text, cx);
         self.record_said = None;
         self.hold_shortcut();
         cx.notify();
@@ -2120,7 +2150,7 @@ impl Shell {
         if what == "writing-language" {
             let code = id.to_string();
             self.cfg.editor.writing_language = code.clone();
-            let _ = Config::edit(|c| c.editor.writing_language = code);
+            self.keep(|c| c.editor.writing_language = code, cx);
             self.push_writing(cx);
             self.menus.close(cx);
             cx.notify();
@@ -2136,12 +2166,12 @@ impl Shell {
         if what == "language" {
             let code = id.to_string();
             self.cfg.app.language = code.clone();
-            let _ = Config::edit(|c| c.app.language = code.clone());
+            self.keep(|c| c.app.language = code.clone(), cx);
             // On a Mac the app's own `AppleLanguages` is the setting, which
             // System Settings writes too.
             crate::sys::set_own_language(if code == "system" { None } else { crate::i18n::LANGS.iter().find(|(c, _, _)| *c == code).map(|(_, _, bundle)| *bundle).or(Some("en")) });
             crate::i18n::set(&code);
-            cx.set_menus(crate::app_menus());
+            crate::set_menus(cx);
             crate::menu_bar_lines();
             self.lang_at = Some(Instant::now());
             let _ = window;

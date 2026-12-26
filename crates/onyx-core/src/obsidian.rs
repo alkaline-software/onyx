@@ -108,8 +108,12 @@ pub fn vaults_of(dir: &Path) -> Vec<PathBuf> {
 
 /// The container Obsidian used last on this computer, from its own list of
 /// the vaults it has opened: the folder the last one is in where another
-/// of the list is beside it, else the vault itself.
+/// of the list is beside it, else the vault itself. A copy with a home of
+/// its own (a test, a probe) never looks: those are the person's vaults.
 pub fn known() -> Option<PathBuf> {
+    if paths::from_env("ONYX_HOME").is_some() {
+        return None;
+    }
     let list = fs::read_to_string(dirs::config_dir()?.join("obsidian").join("obsidian.json")).ok()?;
     last_used(&list).filter(|p| !vaults_of(p).is_empty())
 }

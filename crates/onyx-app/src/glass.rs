@@ -299,7 +299,7 @@ pub fn flush(window: &mut Window, cx: &App) {
     if !on() {
         return;
     }
-    crate::editor::stamp("glass flush");
+    crate::trace::stamp("glass flush");
     let ease = |t: f32| t * t * (3. - 2. * t);
     let mut moving = false;
     let (plates, dark) = FRAME.with(|f| {
@@ -321,7 +321,7 @@ pub fn flush(window: &mut Window, cx: &App) {
                             t.since = Instant::now();
                         }
                         t.on = under.clone();
-                        let come = (t.since.elapsed().as_secs_f32() / COVER.as_secs_f32()).min(1.);
+                        let come = crate::widgets::passed(t.since, COVER);
                         moving |= come < 1.;
                         ease(come)
                     }
@@ -335,7 +335,7 @@ pub fn flush(window: &mut Window, cx: &App) {
                 if covers.iter().any(|c| c.key == *key) {
                     return true;
                 }
-                let left = 1. - (t.gone.get_or_insert_with(Instant::now).elapsed().as_secs_f32() / COVER.as_secs_f32()).min(1.);
+                let left = 1. - crate::widgets::passed(*t.gone.get_or_insert_with(Instant::now), COVER);
                 if left <= 0. {
                     return false;
                 }
@@ -354,5 +354,5 @@ pub fn flush(window: &mut Window, cx: &App) {
         window.refresh();
     }
     crate::sys::glass(window, cx, dark, &plates);
-    crate::editor::stamp("glass told");
+    crate::trace::stamp("glass told");
 }

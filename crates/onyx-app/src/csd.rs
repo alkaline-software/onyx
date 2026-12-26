@@ -5,6 +5,7 @@
 //! resized by its edge. A window the system decorates (a Mac, Windows,
 //! X11, KDE) gets nothing from here.
 
+use cursors::{Cursor, Pointer as _};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::{h_flex, ActiveTheme as _, Icon, IconName, Sizable as _};
@@ -74,8 +75,8 @@ pub(crate) fn chrome(window: &Window, top: Pixels, close: impl Fn(&mut Window, &
             .items_center()
             .justify_center()
             .rounded_full()
-            .bg(theme.muted.opacity(0.6))
-            .hover(|s| s.bg(theme.muted))
+            .bg(theme.muted.opacity(0.6 + 0.4 * crate::widgets::lit(b.id())))
+            .child(crate::widgets::hover_layer(b.id()))
             .text_color(theme.foreground)
             // The strip under it moves the window at a press: this press
             // is the button's.
@@ -97,8 +98,8 @@ pub(crate) fn chrome(window: &Window, top: Pixels, close: impl Fn(&mut Window, &
     let Decorations::Client { tiling } = window.window_decorations() else { return None };
     // A press at an edge or a corner resizes the window, unless that edge
     // stands against a tiled neighbor or the window fills the screen.
-    let edge = |e: ResizeEdge, cursor: CursorStyle, at: Div| {
-        at.absolute().cursor(cursor).on_mouse_down(MouseButton::Left, move |_, window, cx| {
+    let edge = |e: ResizeEdge, cursor: Cursor, at: Div| {
+        at.absolute().pointer(cursor).on_mouse_down(MouseButton::Left, move |_, window, cx| {
             cx.stop_propagation();
             window.start_window_resize(e);
         })
@@ -109,14 +110,14 @@ pub(crate) fn chrome(window: &Window, top: Pixels, close: impl Fn(&mut Window, &
         div()
             .absolute()
             .inset_0()
-            .when(t, |d| d.child(edge(ResizeEdge::Top, CursorStyle::ResizeUpDown, div().top_0().left(EDGE).right(EDGE).h(EDGE))))
-            .when(b, |d| d.child(edge(ResizeEdge::Bottom, CursorStyle::ResizeUpDown, div().bottom_0().left(EDGE).right(EDGE).h(EDGE))))
-            .when(l, |d| d.child(edge(ResizeEdge::Left, CursorStyle::ResizeLeftRight, div().left_0().top(EDGE).bottom(EDGE).w(EDGE))))
-            .when(r, |d| d.child(edge(ResizeEdge::Right, CursorStyle::ResizeLeftRight, div().right_0().top(EDGE).bottom(EDGE).w(EDGE))))
-            .when(t && l, |d| d.child(edge(ResizeEdge::TopLeft, CursorStyle::ResizeUpLeftDownRight, div().top_0().left_0().size(EDGE * 2.))))
-            .when(t && r, |d| d.child(edge(ResizeEdge::TopRight, CursorStyle::ResizeUpRightDownLeft, div().top_0().right_0().size(EDGE * 2.))))
-            .when(b && l, |d| d.child(edge(ResizeEdge::BottomLeft, CursorStyle::ResizeUpRightDownLeft, div().bottom_0().left_0().size(EDGE * 2.))))
-            .when(b && r, |d| d.child(edge(ResizeEdge::BottomRight, CursorStyle::ResizeUpLeftDownRight, div().bottom_0().right_0().size(EDGE * 2.))))
+            .when(t, |d| d.child(edge(ResizeEdge::Top, Cursor::Height, div().top_0().left(EDGE).right(EDGE).h(EDGE))))
+            .when(b, |d| d.child(edge(ResizeEdge::Bottom, Cursor::Height, div().bottom_0().left(EDGE).right(EDGE).h(EDGE))))
+            .when(l, |d| d.child(edge(ResizeEdge::Left, Cursor::Width, div().left_0().top(EDGE).bottom(EDGE).w(EDGE))))
+            .when(r, |d| d.child(edge(ResizeEdge::Right, Cursor::Width, div().right_0().top(EDGE).bottom(EDGE).w(EDGE))))
+            .when(t && l, |d| d.child(edge(ResizeEdge::TopLeft, Cursor::CornerDown, div().top_0().left_0().size(EDGE * 2.))))
+            .when(t && r, |d| d.child(edge(ResizeEdge::TopRight, Cursor::CornerUp, div().top_0().right_0().size(EDGE * 2.))))
+            .when(b && l, |d| d.child(edge(ResizeEdge::BottomLeft, Cursor::CornerUp, div().bottom_0().left_0().size(EDGE * 2.))))
+            .when(b && r, |d| d.child(edge(ResizeEdge::BottomRight, Cursor::CornerDown, div().bottom_0().right_0().size(EDGE * 2.))))
             .when(!left.is_empty(), |d| d.child(end(left).absolute().top(top).left(px(14.))))
             .when(!right.is_empty(), |d| d.child(end(right).absolute().top(top).right(px(14.))))
             .into_any_element(),

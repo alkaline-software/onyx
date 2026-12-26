@@ -13,9 +13,9 @@
 //! button each (`render_keys_bar`).
 
 use super::*;
-use crate::editor::{self, Here};
+use crate::widgets::{chosen, hover_layer, lit, mix};
 use crate::insert::Kind;
-use crate::lines::ListKind;
+use crate::note::{Here, List, Make};
 
 /// One of the Editing Tools.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -144,26 +144,24 @@ impl Tool {
         }
     }
 
-    /// The editor's own action; none for what Insert brings.
-    fn act(self) -> Option<Box<dyn Action>> {
+    /// What it makes of the words; none for what Insert brings.
+    fn make(self) -> Option<Make> {
         Some(match self {
-            Undo => Box::new(gpui_component::input::Undo),
-            Redo => Box::new(gpui_component::input::Redo),
-            Heading(1) => Box::new(editor::MakeHeading1),
-            Heading(2) => Box::new(editor::MakeHeading2),
-            Heading(_) => Box::new(editor::MakeHeading3),
-            Bold => Box::new(editor::Bold),
-            Italic => Box::new(editor::Italic),
-            Underline => Box::new(editor::MakeUnderline),
-            Strike => Box::new(editor::MakeStrike),
-            Code => Box::new(editor::MakeCode),
-            Link => Box::new(editor::MakeLink),
-            Bullets => Box::new(editor::MakeBullets),
-            Numbers => Box::new(editor::MakeNumbers),
-            Task => Box::new(editor::MakeTasks),
-            Quote => Box::new(editor::MakeQuote),
-            Outdent => Box::new(editor::Outdent),
-            Indent => Box::new(editor::MakeIndent),
+            Undo => Make::Undo,
+            Redo => Make::Redo,
+            Heading(n) => Make::Heading(n),
+            Bold => Make::Bold,
+            Italic => Make::Italic,
+            Underline => Make::Underline,
+            Strike => Make::Strike,
+            Code => Make::Code,
+            Link => Make::Link,
+            Bullets => Make::List(List::Bullets),
+            Numbers => Make::List(List::Numbers),
+            Task => Make::List(List::Tasks),
+            Quote => Make::Quote,
+            Outdent => Make::Outdent,
+            Indent => Make::Indent,
             Insert(_) => return None,
         })
     }
@@ -178,9 +176,9 @@ impl Tool {
             Strike => here.strike,
             Code => here.code,
             Link => here.link,
-            Bullets => here.list == Some(ListKind::Bullet),
-            Numbers => matches!(here.list, Some(ListKind::Ordered(_))),
-            Task => matches!(here.list, Some(ListKind::Task(_))),
+            Bullets => here.list == Some(List::Bullets),
+            Numbers => here.list == Some(List::Numbers),
+            Task => here.list == Some(List::Tasks),
             Quote => here.quote,
             _ => false,
         }
@@ -284,13 +282,14 @@ impl Shell {
     /// Whether the note showing is one the tools can change: a note, in
     /// words that take a change.
     pub(super) fn editable(&self, cx: &App) -> bool {
-        self.shown_tab().is_some_and(|t| t.asset.is_none() && !t.editor.read(cx).locked())
+        self.shown_file().is_some_and(|n| n.is_note() && !n.locked(cx))
     }
 
     /// Insert's menu from the system's edit menu at a finger's caret,
     /// dropped from under the caret, as wide as its rows.
+    #[cfg(target_os = "ios")]
     pub(super) fn insert_at_caret(&mut self, cx: &mut Context<Self>) {
-        let Some(at) = self.shown_editor().and_then(|e| e.read(cx).menu_rect()) else { return };
+        let Some(at) = self.shown_file().and_then(|n| n.caret_box(cx)) else { return };
         self.menus.show("insert", point(at.origin.x, at.bottom() + px(6.)), crate::insert::entries());
         cx.notify();
     }
@@ -299,21 +298,11 @@ impl Shell {
     /// take the keyboard first. Pressed from the source, it acts where the
     /// caret is there.
     fn run_tool(&mut self, tool: Tool, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(ix) = self.shown_index().filter(|_| self.editable(cx)) else { return };
-        let editor = self.tabs[ix].editor.clone();
-        if let Some(pane) = self.tabs[ix].source.clone().filter(|p| p.focus_handle(cx).contains_focused(window, cx)) {
-            let at = pane.read(cx).caret(cx);
-            editor.update(cx, |e, cx| e.put_caret_at(at, window, cx));
-        }
-        match (tool, tool.act()) {
-            (Insert(kind), _) => crate::insert::bring(editor, kind, window, cx),
-            (_, Some(act)) => {
-                let focus = editor.read(cx).focus_handle(cx);
-                if !focus.is_focused(window) {
-                    window.focus(&focus, cx);
-                }
-                window.dispatch_action(act, cx);
-            }
+        let Some(note) = self.shown_file().filter(|_| self.editable(cx)) else { return };
+        note.back_from_source(window, cx);
+        match (tool, tool.make()) {
+            (Insert(kind), _) => crate::insert::bring(note, kind, window, cx),
+            (_, Some(make)) => note.make(make, window, cx),
             _ => {}
         }
         cx.notify();
@@ -342,7 +331,7 @@ impl Shell {
         if self.compact {
             return (end().into_any_element(), end().into_any_element());
         }
-        let note = self.shown_tab().is_some_and(|t| t.asset.is_none());
+        let note = self.note_shown();
         let source = "icons/file-code.svg";
         if cfg!(target_os = "ios") {
             let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "more");
@@ -364,13 +353,9 @@ impl Shell {
             let takes = on || self.vault.is_some();
             let color = img(EMAKI[cx.theme().mode.is_dark() as usize]).size(px(18.));
             // In its colors under the pointer too.
-            let icon = if on {
-                color.into_any_element()
-            } else {
-                let off = div().child(Icon::default().path(EMAKI_OFF).with_size(px(18.)));
-                let off = off.when(takes, |d| d.group_hover("strip-emaki", |s| s.invisible()));
-                div().relative().child(off).when(takes, |d| d.child(div().absolute().inset_0().invisible().group_hover("strip-emaki", |s| s.visible()).child(color))).into_any_element()
-            };
+            let shown = if takes { lit("strip-emaki").max(chosen("strip-emaki", on)) } else { 0. };
+            // One of the two whole at every moment, or the mark pales on its way.
+            let icon = div().relative().child(div().opacity(((1. - shown) * 2.).min(1.)).child(Icon::default().path(EMAKI_OFF).with_size(px(18.)))).child(div().absolute().inset_0().opacity((shown * 2.).min(1.)).child(color)).into_any_element();
             self.panel_button("strip-emaki", icon, "Emaki (⌘⇧A)".into(), on, takes, |this, window, cx| this.toggle_emaki(window, cx), cx)
         });
         (end().child(left).into_any_element(), end().children(right).into_any_element())
@@ -384,36 +369,33 @@ impl Shell {
     #[allow(clippy::too_many_arguments)]
     fn panel_button(&self, id: &'static str, icon: AnyElement, words: SharedString, on: bool, takes: bool, press: fn(&mut Self, &mut Window, &mut Context<Self>), cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
-        let lit = theme.foreground;
-        let wash = lit.opacity(if theme.mode.is_dark() { 0.08 } else { 0.07 });
+        let ink = theme.foreground;
+        let by = if takes { lit(id) } else { 0. };
+        let (there, live) = (chosen(id, on), self.motion.amount(&format!("{id}-live"), takes, cx));
         let moving = self.motion.amount(id, on, cx);
         let line = MARK_W * moving.unwrap_or(if on { 1. } else { 0. });
+        // Pale where it has nothing to act on, fading between the two.
+        let quiet = theme.muted_foreground.opacity(0.4 + 0.6 * live.unwrap_or(if takes { 1. } else { 0. }));
         h_flex()
             .id(id)
-            .group(id)
             .relative()
             .size(self.toggle_w())
             .flex_shrink_0()
             .items_center()
             .justify_center()
             .rounded(px(7.))
-            .text_color(match (takes, on) {
-                (false, _) => theme.muted_foreground.opacity(0.4),
-                (_, true) => lit,
-                _ => theme.muted_foreground,
-            })
+            .bg(ink.opacity(if theme.mode.is_dark() { 0.08 } else { 0.07 } * by))
+            .text_color(mix(quiet, ink, if takes { by.max(there) } else { 0. }))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(takes, |d| {
-                // On the lit one too, where it changes nothing: gpui hears
-                // the pointer leave only while a hover style is set.
-                d.cursor_pointer().hover(move |s| s.bg(wash).text_color(lit)).managed_tooltip(move |window, cx| tip(words.clone(), window, cx)).on_click(cx.listener(move |this, _, window, cx| {
+                d.cursor_pointer().child(hover_layer(id)).managed_tooltip(move |window, cx| tip(words.clone(), window, cx)).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
                     press(this, window, cx);
                 }))
             })
             .child(icon)
             .when(line > 0., |d| d.child(div().absolute().bottom(px(1.)).left(self.toggle_w() / 2. - px(line / 2.)).w(px(line)).h(px(2.)).rounded(px(1.)).bg(theme.primary)))
-            .when(moving.is_some(), |d| d.child(crate::widgets::next_frame()))
+            .when(moving.is_some() || live.is_some(), |d| d.child(crate::widgets::next_frame()))
             .into_any_element()
     }
 
@@ -475,7 +457,7 @@ impl Shell {
             None if on => 1.,
             None => return None,
         };
-        let here = self.shown_editor().map(|e| e.read(cx).here()).unwrap_or_default();
+        let here = self.shown_file().map(|n| n.here(cx)).unwrap_or_default();
         let theme = cx.theme().clone();
         let gives = giving(self.card_w - 2. * f32::from(SHEET_MARGIN) - if float { 2. * FLOAT_PAD } else { 0. });
         let mut row = h_flex().relative().items_center();
@@ -586,11 +568,12 @@ impl Shell {
         // the tabs stands on the page, as the words do.
         let glass = crate::glass::on();
         let on = theme.primary.opacity(if theme.mode.is_dark() { 0.24 } else { 0.14 });
+        let (there, by) = (chosen(id, lit), if takes { crate::widgets::lit(id) } else { 0. });
         let color = match (takes, lit) {
             (false, _) => theme.muted_foreground.opacity(0.4),
-            (_, true) => theme.link,
+            (_, true) if glass => theme.link,
             _ if glass => ink.opacity(0.86),
-            _ => theme.muted_foreground,
+            _ => mix(mix(theme.muted_foreground, ink, by), theme.link, there),
         };
         let (h, round, size) = if self.compact { (KEYS_BAR_H - 8., 999., 20.) } else if glass { (tool_w(), 999., 18.) } else { (tool_w(), 7., 15.5) };
         div()
@@ -606,11 +589,11 @@ impl Shell {
             // The keyboard stays with the words: the press is not the
             // window's, which would take it.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .when(lit && !glass, |d| d.bg(on))
+            .when(!glass, |d| d.bg(mix(wash.opacity(wash.a * by), on, there)))
             .children((lit && glass).then(|| crate::glass::wash(theme.primary.opacity(0.18), round)).flatten())
             .when(takes, |d| {
                 d.cursor_pointer()
-                    .when(!lit && !self.compact, |d| d.hover(move |s| s.bg(wash).text_color(ink)))
+                    .when(!self.compact, |d| d.child(hover_layer(id)))
                     .children(crate::widgets::press_light(round))
             })
             .when(!self.compact, |d| d.managed_tooltip(move |window, cx| tip(words.clone(), window, cx)))
@@ -633,7 +616,7 @@ impl Shell {
         let theme = cx.theme().clone();
         let glass = crate::glass::on();
         let ink = theme.foreground.opacity(if glass { 0.86 } else { 0.8 });
-        let here = self.shown_editor().map(|e| e.read(cx).here()).unwrap_or_default();
+        let here = self.shown_file().map(|n| n.here(cx)).unwrap_or_default();
         let material = |d: Div, key: &'static str| d.relative().occlude().rounded_full().h(px(KEYS_BAR_H)).border_1().border_color(gpui::transparent_black()).when(!glass, |d| d.bg(theme.popover).border_color(theme.border).shadow(float_shadow(&theme))).children(crate::glass::plate(key, 999.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation());
         let mut tools: Vec<AnyElement> = Vec::new();
         for group in GROUPS.iter() {

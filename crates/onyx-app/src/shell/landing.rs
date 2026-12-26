@@ -16,7 +16,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Instant;
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -27,9 +26,9 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 use super::library::{vault_badge, Badge, vault_list, vault_name};
 use super::{contents, garden, greeting, page_ground, titlebar_h, Escape, NameAt, NewFolder, NewNote, Shell, FRAME, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
-use crate::editor::Look;
+use crate::note::Look;
 use crate::menu::Entry;
-use crate::widgets::{choice_pill, disc_pill, swallow_click, tip, Press, SLIDE};
+use crate::widgets::{choice_pill, chosen, disc_pill, hover_layer, lit, mix, swallow_click, tip, Glide, Lights as _, Press, SLIDE};
 use onyx_core::vault;
 
 /// The column's width, the garden's own.
@@ -43,6 +42,9 @@ const FRAME_LEAST: f32 = 170.;
 const KEYS_LEAST: f32 = 560.;
 /// A vault's tab is at most this wide, a long name cut short.
 const TAB_MOST: f32 = 180.;
+/// The room at a tab's two ends, and between its mark and its name.
+const TAB_PAD: f32 = 13.;
+const TAB_GAP: f32 = 8.;
 /// A new vault's tab while its name is written.
 const TAB_NEW: f32 = 176.;
 /// The room left past a tab brought into view, out from under the fade.
@@ -55,9 +57,11 @@ const MENU_W: f32 = 252.;
 /// line under the one showing, which slides from the one before.
 #[derive(Default)]
 pub(crate) struct Vaults {
-    row: Cell<Pixels>,
     places: RefCell<HashMap<PathBuf, (f32, f32)>>,
-    line: RefCell<Option<(PathBuf, (f32, f32), Instant)>>,
+    /// Each name's width as a tab has it, measured once, at the size it was
+    /// measured at.
+    wide: RefCell<(f32, HashMap<String, f32>)>,
+    line: RefCell<Option<(PathBuf, (f32, f32), Glide)>>,
     scroll: ScrollHandle,
     /// The tab last brought into view, and whether the new one's was.
     seen: RefCell<Option<PathBuf>>,
@@ -65,6 +69,33 @@ pub(crate) struct Vaults {
 }
 
 impl Vaults {
+    /// Where each tab stands, by sum: a name's width is measured once, and a
+    /// tab out of sight need not be made to know its place.
+    fn place(&self, vaults: &[PathBuf], naming: impl Fn(&Path) -> bool, mark: f32, words: f32, window: &Window, cx: &App) -> Vec<(f32, f32)> {
+        let mut wide = self.wide.borrow_mut();
+        if wide.0 != words || wide.1.len() > vaults.len() * 2 + 32 {
+            *wide = (words, HashMap::new());
+        }
+        let mut width = |name: String| {
+            *wide.1.entry(name).or_insert_with_key(|name| {
+                let font = Font { weight: FontWeight::MEDIUM, ..font(cx.theme().font_family.clone()) };
+                let run = TextRun { len: name.len(), font, color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+                (f32::from(window.text_system().shape_line(name.clone().into(), px(words), &[run], None).width()) + 1. + 2. * TAB_PAD + mark + TAB_GAP).ceil().min(TAB_MOST)
+            })
+        };
+        let mut x = 0.;
+        let placed: Vec<(f32, f32)> = vaults
+            .iter()
+            .map(|p| {
+                let w = if naming(p) { TAB_NEW } else { width(vault_name(p)) };
+                x += w;
+                (x - w, w)
+            })
+            .collect();
+        *self.places.borrow_mut() = vaults.iter().cloned().zip(placed.iter().copied()).collect();
+        placed
+    }
+
     /// The tab showing brought into view once it has been laid out, and the
     /// new one's, at the row's end, as it comes. Whether the row moved.
     fn reveal(&self, showing: Option<&Path>, new: bool) -> bool {
@@ -94,24 +125,21 @@ impl Vaults {
     /// The line's place and width under the vault showing, and whether it
     /// is on its way there; none before the tabs have been laid out.
     fn line(&self, showing: &Path) -> Option<(f32, f32, bool)> {
-        let to = *self.places.borrow().get(showing)?;
+        let places = self.places.borrow();
+        let to = *places.get(showing)?;
         let mut line = self.line.borrow_mut();
-        let at = |from: (f32, f32), since: Instant| {
-            let t = ease_out_quint()((since.elapsed().as_secs_f32() / SLIDE.as_secs_f32()).min(1.));
+        let seen = |from: (f32, f32), run: &Glide, to: (f32, f32)| {
+            let t = run.now();
             (from.0 + (to.0 - from.0) * t, from.1 + (to.1 - from.1) * t)
         };
-        match line.as_ref() {
-            Some((path, from, since)) if path == showing => {
-                let (x, w) = at(*from, *since);
-                Some((x, w, since.elapsed() < SLIDE))
-            }
-            // Another shown: from where the line last stood.
-            last => {
-                let from = last.and_then(|(path, ..)| self.places.borrow().get(path).copied()).unwrap_or(to);
-                *line = Some((showing.to_path_buf(), from, Instant::now()));
-                Some((from.0, from.1, true))
-            }
+        if line.as_ref().is_none_or(|(path, ..)| path != showing) {
+            // Another shown: from where the line is seen.
+            let from = line.as_ref().and_then(|(path, from, run)| Some(seen(*from, run, *places.get(path)?)));
+            *line = Some((showing.to_path_buf(), from.unwrap_or(to), if from.is_some() { Glide::going(0., 1., SLIDE) } else { Glide::rest(1., SLIDE) }));
         }
+        let (_, from, run) = line.as_ref()?;
+        let (x, w) = seen(*from, run, to);
+        Some((x, w, !run.done()))
     }
 }
 
@@ -230,7 +258,7 @@ impl Shell {
             .when(art.is_some(), |d| d.child(garden::garden(&self.home_fig, width, ground, &theme, cx.entity_id())).child(div().h(px(s.gaps[0])).flex_shrink_0()))
             .child(hello.flex_shrink_0())
             .child(div().h(px(s.gaps[1])).flex_shrink_0())
-            .child(self.home_vaults(width, ground, &s, cx))
+            .child(self.home_vaults(width, ground, &s, window, cx))
             .child(div().h(px(s.gaps[2])).flex_shrink_0())
             .child(frame)
             .child(div().h(px(s.gaps[3])).flex_shrink_0())
@@ -289,8 +317,7 @@ impl Shell {
                 .cursor_pointer()
                 .text_size(px(s.words))
                 .text_color(theme.muted_foreground)
-                .when(listed, |d| d.bg(wash))
-                .hover(move |s| s.bg(wash))
+                .lights_or("home-container", listed, wash, wash)
                 .children(crate::widgets::press_light(8.))
                 .managed_tooltip(|window, cx| tip(t("Container"), window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -357,62 +384,57 @@ impl Shell {
     /// after the last. Past the row's width the tabs scroll sideways and
     /// fade at the side where more lies, the one showing and a new one
     /// brought into view; the plus stays where it is.
-    fn home_vaults(&self, width: f32, ground: Hsla, s: &Sizes, cx: &mut Context<Self>) -> AnyElement {
+    fn home_vaults(&self, width: f32, ground: Hsla, s: &Sizes, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let state = self.home_vaults.clone();
         let view = cx.entity_id();
+        let mark = if crate::widgets::in_hand() { 20. } else { 17. };
         let showing = self.vault_root().map(Path::to_path_buf);
         let container = self.container();
         let mut vaults = vault_list(container.as_deref());
         if let Some(root) = showing.as_ref().filter(|r| !vaults.contains(r)) {
             vaults.insert(0, root.clone());
         }
+        let named = self.rename.clone().filter(|_| self.rename_at == NameAt::Vault);
+        let placed = state.place(&vaults, |p| named.as_deref() == Some(p), mark, s.words, window, cx);
         let line = showing.as_deref().and_then(|p| state.line(p));
-        let mark = if crate::widgets::in_hand() { 20. } else { 17. };
+        // The tabs in sight and a little past are made, the room of the rest
+        // kept at either end: a container may hold any number.
+        let (from, room) = (-f32::from(state.scroll.offset().x), f32::from(state.scroll.bounds().size.width));
+        let (from, to) = (from - TAB_MOST, from + if room > 0. { room } else { width } + TAB_MOST);
+        let sight = placed.iter().position(|(x, w)| x + w > from).unwrap_or(0)..placed.iter().rposition(|(x, _)| *x < to).map_or(0, |ix| ix + 1);
+        let end = |at: Option<&(f32, f32)>| at.map_or(0., |(x, w)| x + w);
+        let before = placed.get(sight.start).map_or(0., |p| p.0);
+        let after = end(placed.last()) - end(sight.end.checked_sub(1).and_then(|ix| placed.get(ix)));
         let wash = theme.foreground.opacity(0.05);
         let none = vaults.is_empty() && !self.new_vault;
         let tabs: Vec<AnyElement> = vaults
             .into_iter()
-            .map(|p| {
+            .zip(placed)
+            .skip(sight.start)
+            .take(sight.len())
+            .map(|(p, (_, tab_w))| {
                 let on = showing.as_ref() == Some(&p);
                 let name = vault_name(&p);
                 let field = self.naming_at(&p, NameAt::Vault, s.words, cx);
-                let (place, at, menu_p, to) = (state.clone(), p.clone(), p.clone(), p.clone());
-                let named = field.is_some();
+                let (menu_p, to) = (p.clone(), p.clone());
+                let light = format!("home-vault-{}", p.display());
+                let (there, by) = (chosen(&light, on), lit(&light));
                 h_flex()
                     .id(ElementId::Name(format!("home-vault-{}", p.display()).into()))
-                    .group("home-vault")
                     .relative()
                     .flex_shrink_0()
                     .h_full()
-                    .max_w(px(TAB_MOST))
-                    .when(named, |d| d.w(px(TAB_NEW)))
-                    .px(px(13.))
-                    .gap(px(8.))
+                    .w(px(tab_w))
+                    .px(px(TAB_PAD))
+                    .gap(px(TAB_GAP))
                     .cursor_pointer()
                     .text_size(px(s.words))
                     .font_weight(FontWeight::MEDIUM)
-                    .text_color(if on { theme.foreground } else { theme.muted_foreground })
-                    .when(!on, |d| {
-                        let ink = theme.foreground;
-                        d.hover(move |s| s.text_color(ink))
-                    })
-                    .child(
-                        canvas(
-                            move |b, _, cx| {
-                                let now = (f32::from(b.left() - place.row.get()), f32::from(b.size.width));
-                                let was = place.places.borrow_mut().insert(at.clone(), now);
-                                if was.is_none_or(|w| (w.0 - now.0).abs() > 0.5 || (w.1 - now.1).abs() > 0.5) {
-                                    cx.notify(view);
-                                }
-                            },
-                            |_, _, _, _| (),
-                        )
-                        .absolute()
-                        .inset_0(),
-                    )
-                    .child(div().absolute().left(px(3.)).right(px(3.)).top(px(4.)).bottom(px(5.)).rounded(px(8.)).when(!on, |d| d.group_hover("home-vault", move |d| d.bg(wash))).children(crate::widgets::press_light(8.)))
-                    .child(div().flex_shrink_0().when(!on, |d| d.opacity(0.75)).child(vault_badge(&p, &name, mark, &theme, cx)))
+                    .text_color(mix(theme.muted_foreground, theme.foreground, there.max(by)))
+                    .child(hover_layer(light))
+                    .child(div().absolute().left(px(3.)).right(px(3.)).top(px(4.)).bottom(px(5.)).rounded(px(8.)).bg(wash.opacity(wash.a * by * (1. - there))).children(crate::widgets::press_light(8.)))
+                    .child(div().flex_shrink_0().opacity(0.75 + 0.25 * there).child(vault_badge(&p, &name, mark, &theme, cx)))
                     .child(field.unwrap_or_else(|| div().min_w_0().truncate().child(name).into_any_element()))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         swallow_click(window, cx);
@@ -437,7 +459,6 @@ impl Shell {
                 .child(div().size(px(mark)).flex_shrink_0().rounded(px(mark * 0.3)).bg(theme.muted_foreground.opacity(0.25)))
                 .child(self.field_in_place("vault-field", &self.vault_input, s.words, Self::cancel_new_vault, cx))
         });
-        let row = state.clone();
         let (reveal, shown, making) = (state.clone(), showing.clone(), self.new_vault);
         let under = line.filter(|_| !self.new_vault).map(|(x, w, moving)| div().absolute().left(px(x)).bottom_0().w(px(w)).h(px(2.)).rounded_full().bg(theme.primary).when(moving, |d| d.child(crate::widgets::next_frame())));
         let plus = if crate::widgets::in_hand() { 40. } else { 28. };
@@ -462,9 +483,9 @@ impl Shell {
                             .size_full()
                             .overflow_x_scroll()
                             .track_scroll(&state.scroll)
-                            // Before the tabs, whose places are read against it.
-                            .child(canvas(move |b, _, _| row.row.set(b.left()), |_, _, _, _| ()).absolute().left_0().top_0().size_0())
+                            .child(div().flex_shrink_0().w(px(before)))
                             .children(tabs)
+                            .child(div().flex_shrink_0().w(px(after)))
                             .children(new)
                             .when(none, |d| d.child(div().px(px(4.)).text_size(px(s.words)).text_color(theme.muted_foreground.opacity(0.8)).child(t("Vaults go here…"))))
                             .children(under),
@@ -498,7 +519,7 @@ impl Shell {
                     .when(!ready, |d| d.opacity(0.4))
                     .when(ready, |d| {
                         d.cursor_pointer()
-                            .hover(move |s| s.bg(wash))
+                            .lights("home-new-vault", wash)
                             .children(crate::widgets::press_light(8.))
                             .managed_tooltip(|window, cx| tip(t("New Vault…"), window, cx))
                             // The press takes the keyboard from the field, which

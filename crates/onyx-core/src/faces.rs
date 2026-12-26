@@ -1,12 +1,12 @@
-//! The faces fetched when the person asks for one. The app carries only
-//! the faces a new install sets a note in (`fonts::FACES` in the window's
-//! crate); every other face on Settings, Font is a pack on the `fonts`
-//! release of the repository, a zip of its files and its license, fetched
-//! by its tile and kept in `<home>/fonts/<key>/` from then on.
+//! The faces fetched when the person asks for one. The app carries
+//! only what a new install is drawn with: every other face its settings
+//! offer is a pack, a zip of its files and its license, fetched at its
+//! tile's press and kept in `<home>/fonts/<key>/` from then on. The packs
+//! are the studio's, on a release of its standards' repository
+//! (`packs.rs`), the same for every product.
 //!
-//! - A pack is checked against the SHA-256 the app was built with
-//!   (`packs.rs`, written by `scripts/font-packs.R` with the zips), so
-//!   only the files made for it are ever read as a face.
+//! - A pack is checked against the SHA-256 the app was built with, so only
+//!   the files made for it are ever read as a face.
 //! - A pack is unpacked beside its folder and renamed into place, so a
 //!   folder that is there is whole; `has` is all the window asks.
 //! - Nothing is ever taken back out: the window maps a face's file for
@@ -17,8 +17,9 @@ use std::path::{Path, PathBuf};
 
 use sha2::{Digest, Sha256};
 
-use crate::paths;
 pub use crate::packs::PACKS;
+use crate::packs::RELEASE;
+use crate::paths;
 
 /// A face's pack: the key its tile has, the zip's size and its SHA-256.
 pub struct Pack {
@@ -27,9 +28,11 @@ pub struct Pack {
     pub sha256: &'static str,
 }
 
-/// Where the packs are: the repository's release tagged `fonts`, a
-/// prerelease, so the update check's `releases/latest` never answers it.
-pub const BASE: &str = "https://github.com/alkaline-software/onyx/releases/download/fonts";
+/// Where the packs are: the release the app was built with, or for a
+/// script the address `ONYX_FONTS` names.
+fn base() -> String {
+    std::env::var("ONYX_FONTS").ok().filter(|b| !b.is_empty()).unwrap_or_else(|| RELEASE.into())
+}
 
 /// The pack of a face, if it is fetched rather than carried.
 pub fn pack(key: &str) -> Option<&'static Pack> {
@@ -94,7 +97,7 @@ fn fetch_once(pack: &Pack, progress: &dyn Fn(u64, u64)) -> Result<(), String> {
     std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let zip_path = root.join(format!(".{}.zip", pack.key));
     let got = (|| {
-        let url = format!("{BASE}/{}.zip", pack.key);
+        let url = format!("{}/{}.zip", base(), pack.key);
         let response = crate::update::agent(true).get(&url).call().map_err(crate::update::describe)?;
         let mut reader = response.into_reader().take(pack.bytes + 1);
         let mut file = std::fs::File::create(&zip_path).map_err(|e| e.to_string())?;

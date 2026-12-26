@@ -18,7 +18,7 @@ How Onyx works on macOS, Windows and Linux, each on Intel-class and ARM machines
 
 ## macOS
 
-The bundle is cargo-packager's with `macos/Info.plist` merged in: the languages, and Markdown as a document type Onyx edits, so Finder offers Onyx for a `.md` file. It has no `LSUIElement`: Onyx is a Dock app with an item in the menu bar, not a menu bar app, so it stays in the Dock and ⌘-Tab with its window shut. Its item, its hot key (Carbon's `RegisterEventHotKey`, which needs no permission) and Open at login (`SMAppService`) are Mado's; the item's place is kept by the system under the autosave name `OnyxNote`. The dev build is a bundle of its own in `target/debug/dev.noindex/` (`scripts/dev-app.sh`). The installer is a notarized disk image (`docs/release.md`).
+The bundle is cargo-packager's with `macos/Info.plist` merged in: the languages and the iCloud container. It names no document type: Onyx works with the notes in its vaults and is no editor of files, so the Finder does not offer it for one and it cannot be made the default app for markdown (the person's decision, December 26, 2026). A Mac lets a person force any app on a file all the same (Open With, Other…, All Applications, or a file dropped on the Dock's icon where the system allows it): a file that is in one of the vaults is shown there, and for any other Onyx comes forward and says that it works with the notes in its vaults (`handed` in `main.rs`); nothing is opened and nothing copied. It has no `LSUIElement`: Onyx is a Dock app with an item in the menu bar, not a menu bar app, so it stays in the Dock and ⌘-Tab with its window shut. Its item, its hot key (Carbon's `RegisterEventHotKey`, which needs no permission) and Open at login (`SMAppService`) are Mado's; the item's place is kept by the system under the autosave name `OnyxNote`. The dev build is a bundle of its own in `target/debug/dev.noindex/` (`scripts/dev-app.sh`). The installer is a notarized disk image (`docs/release.md`).
 
 ### iCloud Drive
 
@@ -34,4 +34,4 @@ As the template has them: Velopack's installer and the Store's `.msix` on Window
 
 ## The assets' player
 
-A video or a sound in an asset's tab plays in the system's web view through `wry` (`media.rs`): WKWebView on a Mac, WebView2 on Windows, a child of the window drawn over gpui. Linux has no web view that can be set in a gpui window, so there `Player::open` gives none and the tab says the file plays in its own app. `wry` is a dependency on the Mac and Windows only.
+A video or a sound in an asset's tab, and a page of HTML, stand in the system's web view through `wry` (`crates/file-view`; `media.rs` on an iPhone and an iPad): WKWebView on a Mac, WebView2 on Windows, a child of the window drawn over gpui. Linux has no web view that can be set in a gpui window, so there `Player::open` gives none and the tab says the file plays in its own app. `wry` is a dependency on the Mac and Windows only.

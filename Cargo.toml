@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/onyx-core", "crates/onyx-app"]
+members = ["crates/onyx-core", "crates/onyx-app", "crates/file-core", "crates/file-view", "crates/file-browser", "crates/icons", "crates/cursors"]
 # The vendored crates are workspaces of their own; see each UPSTREAM.md.
 exclude = ["vendor"]
 
@@ -22,6 +22,46 @@ opt-level = 1
 [profile.dev.package."*"]
 opt-level = 2
 
+# Air, and the Biome crates it formats with, check their own work at every
+# step while debug assertions are on: a 6,700-line R file took half a
+# second to format in the dev build and 25 ms in a release one. The dev
+# build is the one worked in, so these are built as a release has them.
+[profile.dev.package.air_r_formatter]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.air_r_parser]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.air_r_syntax]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.air_r_factory]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.biome_formatter]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.biome_rowan]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.biome_parser]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.biome_text_size]
+opt-level = 3
+debug-assertions = false
+
+[profile.dev.package.biome_unicode_table]
+opt-level = 3
+debug-assertions = false
+
 [profile.release]
 strip = true
 lto = "thin"
@@ -35,12 +75,49 @@ gpui-base = { path = "vendor/gpui-component/crates/base" }
 gpui-component-macros = { path = "vendor/gpui-component/crates/macros" }
 gpui-component-assets = { path = "vendor/gpui-component/crates/assets" }
 
-# The Objective-C blocks crate under gpui's Mac backend, changed so a
-# future Rust still compiles it without a word (vendor/block/UPSTREAM.md).
+# Eight of the Word engine's crates: a font's file mapped, the ligatures a run asks for, a pattern's shade under words, where Word breaks lines and pages, the words of a Windows picture, the raised letters of an older .doc, the notes of an .odt and an .rtf, and the PDF of its pages (each one's `UPSTREAM.md`).
+[patch."https://github.com/storytold/wordcraft"]
+wordcraft-doc = { path = "vendor/wordcraft-doc" }
+wordcraft-docbin = { path = "vendor/wordcraft-docbin" }
+wordcraft-fonts = { path = "vendor/wordcraft-fonts" }
+wordcraft-formats = { path = "vendor/wordcraft-formats" }
+wordcraft-docx = { path = "vendor/wordcraft-docx" }
+wordcraft-layout = { path = "vendor/wordcraft-layout" }
+wordcraft-metafile = { path = "vendor/wordcraft-metafile" }
+wordcraft-pdf = { path = "vendor/wordcraft-pdf" }
+
+# Five of the workbook engine's crates: what a workbook is, what is done to it, how a chart is drawn, how Excel shows a number and a date, and what it asks of a file (each one's `UPSTREAM.md`).
+[patch."https://github.com/storytold/gridcraft"]
+gridcraft-chart = { path = "vendor/gridcraft-chart" }
+gridcraft-engine = { path = "vendor/gridcraft-engine" }
+gridcraft-model = { path = "vendor/gridcraft-model" }
+gridcraft-numfmt = { path = "vendor/gridcraft-numfmt" }
+gridcraft-xlsx = { path = "vendor/gridcraft-xlsx" }
+
+# Seven of the slide engine's crates: what a clip and a picture say of themselves, a font's file mapped, the standard's shapes, PowerPoint's lines and its steps for a text made to fit, charts drawn as the workbook's are, what PowerPoint asks of a file, and the PDF of its slides (each one's `UPSTREAM.md`).
+[patch."https://github.com/storytold/deckcraft"]
+deckcraft-fonts = { path = "vendor/deckcraft-fonts" }
+deckcraft-geom = { path = "vendor/deckcraft-geom" }
+deckcraft-model = { path = "vendor/deckcraft-model" }
+deckcraft-pdf = { path = "vendor/deckcraft-pdf" }
+deckcraft-pptx = { path = "vendor/deckcraft-pptx" }
+deckcraft-render = { path = "vendor/deckcraft-render" }
+deckcraft-text = { path = "vendor/deckcraft-text" }
+
 [patch.crates-io]
 # gpui itself, its Mac backend, and what that shares with an iPhone, and the iPhone's (vendor/gpui/UPSTREAM.md).
 gpui = { path = "vendor/gpui/crates/gpui" }
 gpui_platform_macos = { path = "vendor/gpui/crates/gpui_platform_macos" }
 gpui_platform_apple = { path = "vendor/gpui/crates/gpui_platform_apple" }
 gpui_platform_ios = { path = "vendor/gpui/crates/gpui_platform_ios" }
+# A formula's LaTeX written as Typst's (`vendor/mitex/UPSTREAM.md`).
+mitex = { path = "vendor/mitex" }
+# Stylo's derive, with one line changed so it builds beside gpui (`vendor/stylo_derive/UPSTREAM.md`): Blitz, which draws an HTML file where there is no web view, is built on Stylo.
+stylo_derive = { path = "vendor/stylo_derive" }
+# Two crates at the end of their line, each changed in a line or two so a future Rust still compiles them without a word (`vendor/block/UPSTREAM.md`, `vendor/proc-macro-error2/UPSTREAM.md`): the Objective-C blocks crate cocoa pulls in under gpui's Mac backend, and the proc-macro helper biome's derives pull in under Air.
 block = { path = "vendor/block" }
+proc-macro-error2 = { path = "vendor/proc-macro-error2" }
+# The PDF rasterizer, with dark pages and a drawing that can be stopped (`vendor/hayro/UPSTREAM.md`).
+hayro = { path = "vendor/hayro" }
+# What reads a page for it, with the letters of a face that has no table of its words (`vendor/hayro-interpret/UPSTREAM.md`).
+hayro-interpret = { path = "vendor/hayro-interpret" }

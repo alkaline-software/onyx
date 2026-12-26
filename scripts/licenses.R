@@ -27,7 +27,7 @@ read <- function(f) {
 
 targets <- c("aarch64-apple-darwin", "x86_64-apple-darwin", "x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 # A product that carries the toolkit's backend for iPhone and iPad is built for them too.
-if (dir.exists("vendor/gpui_ios")) targets <- c(targets, "aarch64-apple-ios")
+if (dir.exists("vendor/gpui/crates/gpui_platform_ios")) targets <- c(targets, "aarch64-apple-ios")
 linked <- list()
 for (target in targets) {
   told <- system2("cargo", c("metadata", "--locked", "--format-version", "1", "--filter-platform", target), stdout = TRUE, stderr = FALSE)

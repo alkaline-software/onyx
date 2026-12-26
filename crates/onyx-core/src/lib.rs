@@ -2,11 +2,8 @@
 //! the CLI (`onyx-core`) runs each part from a terminal.
 
 pub mod attach;
-pub mod browse;
 pub mod check;
 pub mod config;
-#[cfg(not(target_os = "ios"))]
-pub mod docx;
 pub mod faces;
 pub mod fsops;
 pub mod html;
@@ -20,8 +17,6 @@ pub mod paths;
 pub mod pdf;
 pub mod preview;
 pub mod process;
-// Word and the web page alone use most of it.
-#[cfg_attr(target_os = "ios", allow(dead_code))]
 mod reading;
 pub mod rhythm;
 pub mod search;
@@ -34,5 +29,4 @@ pub mod vault;
 // a Mac's tests too, which is where it is checked.
 #[cfg(any(target_os = "ios", all(test, target_os = "macos")))]
 mod watch;
-#[cfg(not(target_os = "ios"))]
-pub mod web;
+pub mod you;

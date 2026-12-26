@@ -43,8 +43,8 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Instant;
 
+use cursors::{Cursor, Pointer as _};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::input::{Input, InputEvent, InputState};
@@ -56,7 +56,7 @@ use onyx_core::preview::{self, PdfMark, PdfText};
 use crate::editor::{Editor, EditorEvent, FrameMenu, Look, MenuAt, Mode};
 use crate::i18n::t;
 use crate::layout::Pictures;
-use crate::widgets::{swallow_click, tip, FOLD_ANIM};
+use crate::widgets::{ground, hover_layer, swallow_click, tip, FOLD_ANIM, Glide, Lights as _};
 
 actions!(embed, [Leave, Still, LineUp, LineDown, PageUpIn, PageDownIn, ToStart, ToEnd]);
 
@@ -80,7 +80,7 @@ pub(crate) const SHEET_LEAST: f32 = 300.;
 /// its width, and the ring around it stands out from them by its own.
 pub(crate) const CONTROL_ROUND: f32 = 10.;
 /// How long the bar takes to come and to go.
-const BAR_FADE: f32 = 0.15;
+const BAR_FADE: std::time::Duration = std::time::Duration::from_millis(150);
 /// The tallest and the shortest a document's words stand in a frame.
 pub(crate) const WORDS_MOST: f32 = 560.;
 pub(crate) const WORDS_LEAST: f32 = 72.;
@@ -212,7 +212,7 @@ pub(crate) struct Embed {
     /// opened or shut (for its slide), and its scroller.
     side_open: bool,
     side_list: List,
-    side_at: Option<Instant>,
+    side: Glide,
     side_scroll: ScrollHandle,
     /// The small pages, drawn a few at a time, one reading at a time.
     thumbs: HashMap<usize, Leaf>,
@@ -230,8 +230,7 @@ pub(crate) struct Embed {
     head_hovered: bool,
     /// How far down the frame its bar stands, its top being out of sight.
     head_down: f32,
-    bar_on: bool,
-    bar_since: Option<Instant>,
+    bar: Glide,
     /// The bar of a large card: no file under it, the card is.
     pub(crate) card: Option<CardBar>,
     /// The file in a tab of its own (`shell/library.rs`): a picture drawn
@@ -262,7 +261,7 @@ impl Embed {
         } else {
             Body::Picture
         };
-        let mut me = Self { more_box: Rc::default(), path, nth, note, store, body, focus: cx.focus_handle(), size: (0., 0.), scroll: ScrollHandle::new(), zoom: None, leaves: HashMap::new(), kept: None, drawing: None, seen: 0..0, sel: None, selecting: false, page_field: None, shown_page: usize::MAX, want: None, measured: None, sheet: false, room: 0., measured_room: 0., natural: None, last_k: None, side_open: false, side_list: List::Pages, side_at: None, side_scroll: ScrollHandle::new(), thumbs: HashMap::new(), thumbing: false, followed: usize::MAX, folds: HashMap::new(), renaming: None, hovered: false, head_hovered: false, head_down: 0., bar_on: false, bar_since: None, card: None, tab: None, _subs: Vec::new() };
+        let mut me = Self { more_box: Rc::default(), path, nth, note, store, body, focus: cx.focus_handle(), size: (0., 0.), scroll: ScrollHandle::new(), zoom: None, leaves: HashMap::new(), kept: None, drawing: None, seen: 0..0, sel: None, selecting: false, page_field: None, shown_page: usize::MAX, want: None, measured: None, sheet: false, room: 0., measured_room: 0., natural: None, last_k: None, side_open: false, side_list: List::Pages, side: Glide::rest(0., FOLD_ANIM), side_scroll: ScrollHandle::new(), thumbs: HashMap::new(), thumbing: false, followed: usize::MAX, folds: HashMap::new(), renaming: None, hovered: false, head_hovered: false, head_down: 0., bar: Glide::rest(0., BAR_FADE).soft(), card: None, tab: None, _subs: Vec::new() };
         // Its pages leave the GPU with it, as `let_go` lets them go.
         cx.on_release(|me: &mut Self, cx| {
             let images: Vec<_> = me.leaves.drain().chain(me.thumbs.drain()).map(|(_, leaf)| leaf.image).collect();
@@ -556,25 +555,13 @@ impl Embed {
         // Under a finger the bar goes by what is selected (`near`), and a
         // tab's file, which nothing selects, keeps its bar.
         let touch = cfg!(target_os = "ios");
-        let want = near || self.renaming.is_some() || if touch { self.tab.is_some() } else { self.hovered || self.head_hovered };
-        if want != self.bar_on {
-            // A fade turned back midway goes back from where it was.
-            let shown = self.bar_alpha();
-            self.bar_on = want;
-            let back = if want { shown } else { 1. - shown };
-            self.bar_since = Some(Instant::now() - std::time::Duration::from_secs_f32(back * BAR_FADE));
-        }
-        let alpha = self.bar_alpha();
-        if alpha > 0. && alpha < 1. {
+        let on = near || self.renaming.is_some() || if touch { self.tab.is_some() } else { self.hovered || self.head_hovered };
+        // Turned back midway it goes back from where it was.
+        self.bar.head(if on { 1. } else { 0. });
+        if !self.bar.done() {
             window.request_animation_frame();
         }
-        alpha
-    }
-
-    /// How far the bar shows, 0 to 1.
-    fn bar_alpha(&self) -> f32 {
-        let t = self.bar_since.map_or(1., |at| (at.elapsed().as_secs_f32() / BAR_FADE).min(1.));
-        if self.bar_on { t } else { 1. - t }
+        self.bar.now()
     }
 
     /// How wide the frame stands: the row's width, which the line says.
@@ -601,17 +588,16 @@ impl Embed {
     /// How wide the sidebar stands at this draw, as it slides.
     fn side_w(&self) -> f32 {
         let full = self.side_full();
-        let t = self.side_at.map_or(1., |at| ease_out_quint()((at.elapsed().as_secs_f32() / FOLD_ANIM.as_secs_f32()).min(1.)));
-        (full * if self.side_open { t } else { 1. - t }).round()
+        (full * self.side.now()).round()
     }
 
     fn sliding(&self) -> bool {
-        self.side_at.is_some_and(|at| at.elapsed() < FOLD_ANIM)
+        !self.side.done()
     }
 
     fn toggle_side(&mut self, cx: &mut Context<Self>) {
         self.side_open = !self.side_open;
-        self.side_at = Some(Instant::now());
+        self.side.head(if self.side_open { 1. } else { 0. });
         self.followed = usize::MAX;
         if self.side_open {
             self.ask_outline(cx);
@@ -749,12 +735,13 @@ impl Embed {
         }
     }
 
-    fn wheel(&mut self, ev: &ScrollEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if ev.modifiers.platform {
-            cx.stop_propagation();
+    /// What ⌘ and the wheel over its pages does, for the window's router.
+    fn zoomer(&self, cx: &Context<Self>) -> crate::scroll::Wheel {
+        let this = cx.weak_entity();
+        std::rc::Rc::new(move |ev: &ScrollEvent, _: &mut Window, cx: &mut App| {
             let dy = f32::from(ev.delta.pixel_delta(px(20.)).y);
-            self.zoom_by((dy * 0.005).exp(), ev.position, cx);
-        }
+            let _ = this.update(cx, |me, cx| me.zoom_by((dy * 0.005).exp(), ev.position, cx));
+        })
     }
 
     fn pinch(&mut self, ev: &PinchEvent, _: &mut Window, cx: &mut Context<Self>) {
@@ -1084,7 +1071,7 @@ impl Embed {
                 .rounded(px(4.))
                 .when(m.kids, |d| {
                     d.cursor_pointer()
-                        .hover(move |s| s.bg(hover))
+                        .lights(format!("embed-fold-{}-{i}", cx.entity_id()), hover)
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                         .on_click(cx.listener(move |me, _, window, cx| {
                             swallow_click(window, cx);
@@ -1108,7 +1095,7 @@ impl Embed {
                     .rounded(px(5.))
                     .text_size(px(12.))
                     .text_color(if to.is_some() { theme.foreground } else { theme.muted_foreground })
-                    .when(to.is_some(), |d| d.cursor_pointer().hover(move |s| s.bg(hover)))
+                    .when(to.is_some(), |d| d.cursor_pointer().lights(format!("embed-mark-{}-{i}", cx.entity_id()), hover))
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_click(cx.listener(move |me, _, window, cx| {
                         swallow_click(window, cx);
@@ -1508,7 +1495,7 @@ impl Embed {
         .size_full();
         let scroll = self.scroll.clone();
         if let Some(router) = self.router(cx) {
-            router.zooms(&scroll);
+            router.name_zoom(&scroll, self.zoomer(cx));
         }
         let side = (self.side_open || sliding).then(|| self.render_side(&sizes, page, window, cx));
         let worded = text.as_ref().is_some_and(|t| t.iter().any(|p| !p.glyphs.is_empty()));
@@ -1528,11 +1515,10 @@ impl Embed {
                         div()
                             .w(px(cw))
                             .h(px(ch))
-                            .when(worded, |d| d.cursor(CursorStyle::IBeam))
+                            .when(worded, |d| d.pointer(Cursor::Text))
                             .on_mouse_down(MouseButton::Left, cx.listener(Self::press))
                             .on_mouse_down(MouseButton::Right, cx.listener(Self::right_press))
                             .on_mouse_move(cx.listener(Self::drag))
-                            .on_scroll(cx.listener(Self::wheel))
                             .on_pinch(cx.listener(Self::pinch))
                             .child(canvas),
                     ),
@@ -1555,7 +1541,7 @@ impl Embed {
         let p = places[0];
         let scroll = self.scroll.clone();
         if let Some(router) = self.router(cx) {
-            router.zooms(&scroll);
+            router.name_zoom(&scroll, self.zoomer(cx));
         }
         let kept = self.kept.get_or_insert_with(|| crate::pictures::Kept::new(cx)).clone();
         let source = crate::pictures::through(&kept, ImageSource::Resource(Resource::Path(self.path.clone().into())), 0);
@@ -1570,7 +1556,6 @@ impl Embed {
                         .relative()
                         .w(px(cw))
                         .h(px(ch))
-                        .on_scroll(cx.listener(Self::wheel))
                         .on_pinch(cx.listener(Self::pinch))
                         .on_click(cx.listener(|me, ev: &ClickEvent, _, cx| {
                             if ev.click_count() >= 2 {
@@ -1657,6 +1642,7 @@ impl Embed {
         } else {
             theme.muted_foreground.opacity(0.4)
         };
+        let light = format!("{id}-{}", cx.entity_id());
         div()
             .id(id)
             .size(px(BUTTON))
@@ -1665,11 +1651,11 @@ impl Embed {
             .items_center()
             .justify_center()
             .rounded(px(6.))
-            .when(on, |d| d.bg(hover))
+            .bg(ground(&light, on, if able { hover } else { gpui::transparent_black() }, hover))
             .managed_tooltip(move |window, cx| tip(label, window, cx))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .when(able, |d| {
-                d.cursor_pointer().hover(move |s| s.bg(hover)).on_click(cx.listener(move |me, ev, window, cx| {
+                d.cursor_pointer().child(hover_layer(light)).on_click(cx.listener(move |me, ev, window, cx| {
                     swallow_click(window, cx);
                     press(me, ev, window, cx);
                 }))
@@ -1693,7 +1679,7 @@ impl Embed {
             .justify_center()
             .rounded(px(6.))
             .cursor_pointer()
-            .hover(move |s| s.bg(hover))
+            .lights(format!("{id}-{}", cx.entity_id()), hover)
             .text_size(px(if TOUCH { 13.5 } else { 12. }))
             .text_color(if accent { theme.link } else { theme.muted_foreground })
             .children(crate::widgets::press_light(6.))
@@ -1717,7 +1703,7 @@ impl Embed {
         let theme = cx.theme().clone();
         let web = self.card.as_ref().is_some_and(|c| c.web);
         let name = if web { onyx_core::link_card::host(&self.path.to_string_lossy()) } else { self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
-        let icon: SharedString = if web { "icons/globe.svg".into() } else { crate::file_icons::path(&name, false, false, theme.mode.is_dark()) };
+        let icon: SharedString = if web { "icons/globe.svg".into() } else { icons::files::path(&name, theme.mode.is_dark()) };
         let changes = self.note.upgrade().is_some_and(|n| !n.read(cx).locked());
         // A card's bar stands over its card as a picture's over its picture,
         // but it views nothing and its name is a page's when it is the web's.
@@ -1850,8 +1836,8 @@ impl Embed {
                     .text_size(px(12.5))
                     .text_color(theme.muted_foreground)
                     .when(renames, |d| {
-                        d.cursor(CursorStyle::IBeam)
-                            .hover(move |s| s.bg(hover))
+                        d.pointer(Cursor::Text)
+                            .lights(format!("embed-name-{}", cx.entity_id()), hover)
                             .managed_tooltip(|window, cx| tip(t("Rename"), window, cx))
                             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                             .on_click(cx.listener(|me, _, window, cx| {
@@ -1873,7 +1859,7 @@ impl Embed {
         // A table's name line is always there, on the page's ground; what
         // the bar does comes in at its right as a bar does.
         let sheet = self.sheet && !tab;
-        let alpha = if sheet { self.bar_alpha() } else { 1. };
+        let alpha = if sheet { self.bar.now() } else { 1. };
         let right = (alpha > 0.).then(|| right.opacity(alpha));
         h_flex()
             .id("embed-head")
@@ -1923,7 +1909,7 @@ impl Render for Embed {
         let tab = self.tab.is_some();
         // A note settles its frames' bars as it lays them out, with the
         // pointer near; a tab's frame has only its own hover.
-        let alpha = if tab { self.settle_bar(false, window) } else { self.bar_alpha() };
+        let alpha = if tab { self.settle_bar(false, window) } else { self.bar.now() };
         // A table's name line is always there; its bar's own part fades.
         let sheet = self.sheet && !tab;
         let alpha = if sheet { 1. } else { alpha };

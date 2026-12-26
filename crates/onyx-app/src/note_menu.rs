@@ -13,16 +13,17 @@ use std::path::PathBuf;
 
 use gpui::*;
 
-use crate::editor::{CellAt, Editor, LayoutAt, MenuAt, MenuIssue, MenuLink, Scope, TableFacts};
+use crate::editor::{CellAt, LayoutAt, MenuAt, MenuIssue, MenuLink, Scope, TableFacts};
 use crate::i18n::t;
 use crate::menu::{Entry, Tool};
+use crate::note::{Note, SourcePress};
 
 /// What the menu was opened on, kept until a choice is made.
 #[derive(Default)]
 pub(crate) struct NoteMenu {
-    editor: Option<Entity<Editor>>,
+    note: Option<Note>,
     /// Where the keyboard goes for Cut, Copy and Paste: the note's
-    /// editor, a frame's words, the source pane's field.
+    /// words, a frame's words, the source pane's field.
     focus: Option<FocusHandle>,
     picture: Option<usize>,
     link: Option<MenuLink>,
@@ -47,36 +48,37 @@ pub(crate) enum Asked {
     Ignore(MenuIssue),
     /// Insert's choice, into that note (`insert::bring`), which a picker
     /// the window shows may answer.
-    Insert(crate::insert::Kind, Entity<Editor>),
+    Insert(crate::insert::Kind, Note),
 }
 
 impl NoteMenu {
     /// A frame's words: copied, never changed, and only the frame's.
-    pub(crate) fn for_frame(&mut self, editor: Entity<Editor>, focus: FocusHandle, selection: bool) -> Vec<Entry> {
-        *self = Self { editor: Some(editor), focus: Some(focus), ..Self::default() };
+    pub(crate) fn for_frame(&mut self, note: Note, focus: FocusHandle, selection: bool) -> Vec<Entry> {
+        *self = Self { note: Some(note), focus: Some(focus), ..Self::default() };
         crate::menu::edit_entries(selection, false, true)
     }
 
     /// The source pane's field: on a marked word the corrections are the
     /// menu, and nothing else.
-    pub(crate) fn for_source(&mut self, editor: Entity<Editor>, focus: FocusHandle, issue: Option<MenuIssue>, selection: bool, clipboard: bool) -> Vec<Entry> {
+    pub(crate) fn for_source(&mut self, note: Note, press: SourcePress) -> Vec<Entry> {
+        let SourcePress { focus, issue, selection, clipboard, .. } = press;
         let items = match &issue {
             Some(issue) => issue_entries(issue),
             None => crate::menu::edit_entries(selection, clipboard, false),
         };
-        *self = Self { editor: Some(editor), focus: Some(focus), issue, ..Self::default() };
+        *self = Self { note: Some(note), focus: Some(focus), issue, ..Self::default() };
         items
     }
 
     /// The menu for what was pressed in a note, and the file it was on,
-    /// if any, which the window keeps for a file's choices. `note` is
-    /// whether the note can be exported and printed from here.
-    pub(crate) fn entries(&mut self, editor: Entity<Editor>, what: MenuAt, note: bool, cx: &App) -> (Vec<Entry>, Option<PathBuf>) {
+    /// if any, which the window keeps for a file's choices. `exports`
+    /// is whether the note can be exported and printed from here.
+    pub(crate) fn entries(&mut self, of: Note, what: MenuAt, exports: bool, cx: &App) -> (Vec<Entry>, Option<PathBuf>) {
         if let Some(frame) = what.frame {
-            return (self.for_frame(editor, frame.focus, frame.selection), None);
+            return (self.for_frame(of, frame.focus, frame.selection), None);
         }
         let (selection, locked, focus) = {
-            let e = editor.read(cx);
+            let e = of.editor().read(cx);
             (e.has_selection(), e.locked(), e.focus_handle(cx))
         };
         let mut items = Vec::new();
@@ -160,7 +162,7 @@ impl NoteMenu {
                 items.push(Entry::Rule);
                 items.extend(crate::insert::entries());
             }
-            if note && what.table.as_ref().is_none_or(|(_, s, _)| *s == Scope::Cell) {
+            if exports && what.table.as_ref().is_none_or(|(_, s, _)| *s == Scope::Cell) {
                 items.push(Entry::Rule);
                 items.push(Entry::choice("canvas-export", "icons/file-export.svg", t("Export…")));
                 items.push(Entry::choice("canvas-print", "icons/printer.svg", t("Print…")));
@@ -177,7 +179,7 @@ impl NoteMenu {
         }
         let file = what.file.clone();
         *self = Self {
-            editor: Some(editor),
+            note: Some(of),
             focus: Some(focus),
             picture: what.picture.map(|(line, _, _)| line),
             link: what.link,
@@ -192,23 +194,23 @@ impl NoteMenu {
     /// A choice made: done here when it is the note's own, else handed
     /// back.
     pub(crate) fn pick(&mut self, id: &str, window: &mut Window, cx: &mut App) -> Asked {
-        let editor = self.editor.clone();
+        let note = self.note.clone();
         match id {
             "remove" => {
-                if let (Some(line), Some(editor)) = (self.remove.take(), editor) {
-                    editor.update(cx, |e, cx| e.remove_object(line, cx));
+                if let (Some(line), Some(note)) = (self.remove.take(), note) {
+                    note.editor().update(cx, |e, cx| e.remove_object(line, cx));
                 }
             }
             id if id.starts_with("layout-") => {
-                if let (Some(at), Some(editor)) = (self.layout.take(), editor) {
+                if let (Some(at), Some(note)) = (self.layout.take(), note) {
                     let what = id["layout-".len()..].to_string();
-                    editor.update(cx, |e, cx| e.layout_choice(at.line, at.at, &what, cx));
+                    note.editor().update(cx, |e, cx| e.layout_choice(at.line, at.at, &what, cx));
                 }
             }
             id if id.starts_with("pic-") => {
-                if let (Some(line), Some(editor)) = (self.picture.take(), editor) {
+                if let (Some(line), Some(note)) = (self.picture.take(), note) {
                     let what = id["pic-".len()..].to_string();
-                    editor.update(cx, |e, cx| e.picture_choice(line, &what, cx));
+                    note.editor().update(cx, |e, cx| e.picture_choice(line, &what, cx));
                 }
             }
             id if id.starts_with("file-") => return Asked::File(id["file-".len()..].to_string()),
@@ -235,8 +237,8 @@ impl NoteMenu {
             "canvas-export" => return Asked::Export,
             "canvas-print" => return Asked::Print,
             id if crate::insert::kind(id).is_some() => {
-                if let (Some(kind), Some(editor)) = (crate::insert::kind(id), editor) {
-                    return Asked::Insert(kind, editor);
+                if let (Some(kind), Some(note)) = (crate::insert::kind(id), note) {
+                    return Asked::Insert(kind, note);
                 }
             }
             "no-fix" => {}
@@ -252,16 +254,16 @@ impl NoteMenu {
             }
             id if id.starts_with("fix-") => {
                 let fix = id["fix-".len()..].parse::<usize>().ok();
-                if let (Some(issue), Some(editor), Some(fix)) = (self.issue.take(), editor, fix) {
+                if let (Some(issue), Some(note), Some(fix)) = (self.issue.take(), note, fix) {
                     if let Some(with) = issue.fixes.get(fix) {
-                        editor.update(cx, |e, cx| e.fix_issue(issue.range.clone(), with, cx));
+                        note.editor().update(cx, |e, cx| e.fix_issue(issue.range.clone(), with, cx));
                     }
                 }
             }
             id if self.cell.is_some() && !matches!(id, "cut" | "copy" | "paste" | "select-all") => {
-                if let (Some(cell), Some(editor)) = (self.cell.take(), editor) {
+                if let (Some(cell), Some(note)) = (self.cell.take(), note) {
                     let id = id.to_string();
-                    editor.update(cx, |e, cx| e.table_do(&id, cell, cx));
+                    note.editor().update(cx, |e, cx| e.table_do(&id, cell, cx));
                 }
             }
             id => {
@@ -379,13 +381,13 @@ pub(crate) fn table_entries(scope: Scope, facts: &TableFacts, row: usize, col: u
             // once a person set them), one width each, across the page.
             items.push(Entry::Rule);
             if facts.sized {
-                items.push(Entry::choice("col-fit", "tabler/arrow-autofit-content.svg", t("Fit Column to Contents")));
-                items.push(Entry::choice("table-fit", "tabler/arrow-autofit-width.svg", t("Fit All Columns to Contents")));
+                items.push(Entry::choice("col-fit", "icons/arrow-autofit-width.svg", t("Fit Column to Contents")));
+                items.push(Entry::choice("table-fit", "icons/columns-3.svg", t("Fit All Columns to Contents")));
             }
             if facts.columns > 1 {
-                items.push(Entry::choice("table-even", "tabler/layout-distribute-vertical.svg", t("Distribute Columns Evenly")));
+                items.push(Entry::choice("table-even", "icons/arrows-horizontal.svg", t("Distribute Columns Evenly")));
             }
-            items.push(Entry::choice("table-full", "tabler/arrows-horizontal.svg", t("Full Width")));
+            items.push(Entry::choice("table-full", "icons/picture-full.svg", t("Full Width")));
             items.push(Entry::Rule);
             aligns(&mut items);
             items.push(Entry::Rule);
