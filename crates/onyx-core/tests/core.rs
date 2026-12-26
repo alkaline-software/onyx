@@ -610,6 +610,42 @@ fn renaming_an_asset_follows_every_link_to_it() {
     assert!(vault::asset_renamed(&new, "a/b").is_err());
 }
 
+/// More notes than are written at once: the file has its new name when the
+/// rename is over, and the notes theirs a moment after. A second rename finds
+/// them written.
+#[test]
+fn a_picture_many_notes_show_is_renamed_and_they_follow() {
+    let dir = a_vault();
+    let r = dir.path();
+    std::fs::create_dir_all(r.join(".onyx/assets")).unwrap();
+    std::fs::create_dir_all(r.join("Many")).unwrap();
+    let old = r.join(".onyx/assets/map.png");
+    std::fs::write(&old, "png").unwrap();
+    let notes: Vec<_> = (0..30).map(|n| r.join(format!("Many/{n}.md"))).collect();
+    for note in &notes {
+        std::fs::write(note, "![map](../.onyx/assets/map.png)\n").unwrap();
+    }
+    let new = vault::asset_renamed(&old, "plan").unwrap();
+    vault::rename_asset(r, &old, &new, &[]).unwrap();
+    assert!(new.is_file() && !old.exists());
+    let last = vault::asset_renamed(&new, "chart").unwrap();
+    vault::rename_asset(r, &new, &last, &[]).unwrap();
+    vault::links_written();
+    for note in &notes {
+        assert_eq!(std::fs::read_to_string(note).unwrap(), "![chart](../.onyx/assets/chart.png)\n");
+    }
+    // A note that could not be written is said before anything has its new name.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let may = |mode| std::fs::set_permissions(r.join("Many"), std::fs::Permissions::from_mode(mode)).unwrap();
+        may(0o555);
+        let refused = vault::rename_asset(r, &last, &old, &[]);
+        may(0o755);
+        assert!(refused.is_err() && last.is_file() && !old.exists());
+    }
+}
+
 #[test]
 fn a_note_or_folder_is_made_only_under_a_free_name_typed_for_it() {
     let dir = a_vault();

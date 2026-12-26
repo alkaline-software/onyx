@@ -885,6 +885,10 @@ impl Shell {
                 this.vault_gone(Some(window), cx);
             } else if !window.is_window_active() {
                 this.save_all(cx);
+                // The system may stop an iPhone's app once it is away.
+                if cfg!(target_os = "ios") {
+                    vault::links_written();
+                }
             } else if let Some(vault) = this.vault.as_ref() {
                 // Back in front: what another app wrote in place meanwhile
                 // is found where the watcher cannot hear it (an iPhone, an
@@ -1041,6 +1045,7 @@ impl Shell {
         // what the window remembers to be on the disk.
         cx.on_app_quit(|this, cx| {
             this.save_all(cx);
+            vault::links_written();
             UiState::flush();
             async {}
         })
@@ -7903,6 +7908,42 @@ impl Shell {
                     cx.spawn_in(window, async move |_, cx| {
                         cx.background_executor().timer(Duration::from_millis(wait)).await;
                         let _ = cx.update(|window, _| eprintln!("uikeys {}", crate::sys::keyboard_types(window, words.as_deref())));
+                    })
+                    .detach();
+                }
+                // How long the window takes to be drawn, at rest and with the
+                // sidebar's list scrolled, then the note's own (`bench=40`).
+                s if s.starts_with("bench=") => {
+                    let step = s.to_string();
+                    let times: usize = s["bench=".len()..].parse().unwrap_or(40).max(1);
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = cx.update(|window, cx| {
+                            let Some(shell) = this.upgrade() else { return };
+                            let list = {
+                                let s = shell.read(cx);
+                                if s.side_view == SideView::Assets { s.library.scroll.clone() } else { s.side_scroll.clone() }
+                            };
+                            for (what, by) in [("the window", 0.), ("the list", 400.)] {
+                                let mut took: Vec<f64> = (0..times)
+                                    .map(|n| {
+                                        list.set_offset(point(px(0.), px(-by * n as f32).max(-list.max_offset().y)));
+                                        shell.update(cx, |_, cx| cx.notify());
+                                        let at = std::time::Instant::now();
+                                        window.draw(cx).clear(cx);
+                                        at.elapsed().as_secs_f64() * 1000.
+                                    })
+                                    .collect();
+                                took.sort_by(f64::total_cmp);
+                                eprintln!("bench {what}: {:.1} ms, {:.1} at most", took[times / 2], took[times - 1]);
+                            }
+                            list.set_offset(point(px(0.), px(0.)));
+                            if let Some(note) = shell.read(cx).shown_file() {
+                                note.probe(&step, window, cx);
+                            }
+                        });
                     })
                     .detach();
                 }

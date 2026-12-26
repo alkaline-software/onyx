@@ -8,6 +8,7 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **A pass has three aims:** the best speed; the least use of the computer (CPU, memory, power, wakeups, disk, processes); and nothing Onyx does lost. The third is never traded for the other two: a change that saves time and changes what a person sees or can do is not made.
 - **Measured before and after,** the same way both times, and the numbers go in the log. A release build of the commit before the pass is kept beside the new one, and both run on the same scratch vault (`docs/probing.md`). The first guess is often wrong: this pass's first measure blamed the layout for a note idling at 23% CPU, and it was the first grammar check of that note.
 - **Incremental.** A pass starts from the log's last entry and looks only at what changed since the commit that entry names (`git diff <commit>..`), plus what an entry left for later. A pass that is not logged did not happen as far as the next one knows.
+- **A note on a computer is the studio's panes** (`file-core`, `file-view`, `docs/notes.md`), which every product shares: what is slow in them is mended in the standards' copy and goes to all. The rules below that name `Editor`, `Embed` and `Pictures` are of the editor an iPhone and an iPad keep.
 - **Nothing slow is asked while a frame is built,** and that includes what a row asks for: a row's call runs once a row a frame, and the window is drawn at every frame of a motion, every key and every blink of a caret. No disk read, `Config::load`, `read_dir`, `is_dir`, JSON parse or copy of a list or of a note's text in `render` or in a row.
 - **A frame's time is taken to the window's thread free, not to its paint's end** (`stamp … turn ends` after `shell render begins`, `docs/ios.md`, Checking): on an iPhone a frame whose work took 1.5 ms slept another 6.5 waiting for its drawable, and only the turn's end showed it. The window is paced by a link that brings the drawable with the frame (`vendor/gpui_ios/UPSTREAM.md`).
 - **Nothing on the window's thread reads a file whose contents are not on the device** (`vault::at_hand`, one `lstat`). A file in iCloud may be here by its name alone, and its first read waits for the network: a second and more on an iPhone for a note of a few lines. A vault is asked for whole as it is shown (`sys::bring_vault`), and what is pressed or laid out before it has come is waited for off the thread (`Shell::await_note`, `Pictures::waiting`). A Mac keeps its files, so only a device shows it (`docs/ios.md`, What a device showed).
@@ -23,6 +24,9 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **A list is put in order where it changes, not where it is drawn** (`Library::set`): the assets were sorted into their categories at every frame, 1.3 ms of it with 3,000 files.
 - **A watch on the disk asks first whether the change matters** (`shelves::stirred`), off the window's thread, from what it remembers of the last look; only then is a vault walked. Many links looked up are looked up in a map by name (`vault::ByName`), never each through the whole list.
 - **What the network could not give is not asked again at once.** A link card's page that could not be reached is kept as failed for an hour; one link is fetched once at a time; the cache's names are a hash that stays the same between builds, and files not written for two months go at launch (`link_card::prune`).
+- **What the disk takes down one at a time is not waited for by the window.** A file written whole is flushed before it takes the old one's place, 5 ms each, and no number of threads makes that less: links that follow a rename are written by a thread of their own past a few notes (`vault::write_links`), and whatever reads the notes for what they link to waits for it (`vault::links_written`).
+- **A vault's names are looked up in a map,** a file by its name and a note by its title (`vault::Named`), kept while nothing has come, gone or moved: a note of 400 links asked the list of every file 400 times and copied the list of every note as often.
+- **What Onyx never does is left out of the program.** The shared crates' features `office` (a Word document, a workbook and a deck written in) and `formatters` are off here; a file's kind that is only looked at (`Pane::look_at`) needs neither. The release is linked as one (`lto = "fat"`, one part), which leaves out what nothing reaches.
 - **A clock runs only while it has something to move, in a window someone can see.** The caret blinks only in the window in front (`Editor::active`), and stops when the menu bar note's window goes (`Editor::window_gone`). Emaki draws nothing for its panel while that is put away or the window is out of sight (`EmakiPanel::sync`). The vault's watcher sleeps until a change comes (`watch_changes`). The toolkit's notifications move on a clock only while one shows (`vendor/gpui-component/UPSTREAM.md`, 83): started with every window and never stopped, it woke an iPad 20 times a second at rest.
 - **A change on the disk costs what it changed.** A note's own words changed, an autosave among them, read the note again and walk no tree; a file's times, rights or extended attributes (iCloud and Spotlight touch them all day) are no change (`vault::quiet`).
 - **A window that is closed does no work for what it would show.** The menu bar note, closed, takes the main window's typing once as it opens (`MenuNote::catch_up`), not at every key.
@@ -42,6 +46,63 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 ## Log
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
+
+### The studio's editor and shared crates, the program's size, 2026-12-27
+
+Covers from the commit the entry below came with to the commit that adds this one: the toolkit brought up to the standards (`0a85c7f`, `83d8680`), and the notes of a computer in the shared panes (`ff5c827`). Release builds, a vault of 5,000 notes in 100 folders and 5,000 files (4,001 pictures, ten PDFs, tables and code). The screen was locked, so no frame came from the system: a draw is timed by the new step `bench=` (`docs/probing.md`), which draws at once.
+
+| The program, stripped | Size |
+|---|---|
+| v1.1.0 as installed | 147.6 MB |
+| Before, `lto = "thin"` | 312.7 MB |
+| Linked as one, `lto = "fat"`, one part | 265.2 MB |
+| And with `office` and `formatters` off | 235.4 MB |
+
+What is in the last: the grammars of 50 languages' tables 76 MB (SQL 13, Fortran 6, Julia 6, Kotlin 6, C# 5, Objective-C 5, OCaml 5), the faces 27, code 84 (the studio's panes 4, gpui and its toolkit 10, Typst 6, tables and Parquet 8, the WebAssembly the fetched grammars run in 5).
+
+| | v1.1.0 | Before | This pass |
+|---|---|---|---|
+| Launch to the first frame, a note in a small vault | 526 ms | 356 ms | 241 ms |
+| The same, the big vault's page | 567 ms | 390 ms | 264 ms |
+| Processor time of the first 3.5 s, small and big | 0.63, 0.81 s | 0.52, 0.66 s | 0.49, 0.60 s |
+| A picture a thousand notes show renamed: the window held | | 6.9 to 7.3 s | 0.12 s |
+| The notes' links all on the disk after it | | 6.9 to 7.3 s | 4.7 to 5.0 s |
+| Where 800 names of a note lead in the big vault, off the window's thread | | 230 ms | 41 ms, 35 of it the walk |
+
+| A draw, the middle and the longest of 40 | Before | This pass |
+|---|---|---|
+| The window at rest; its tree scrolled | 0.6, 1.2 ms; 0.6, 2.4 ms | 0.5, 1.1 ms; 0.5, 2.2 ms |
+| A letter in a note of 2 KB; in one of 0.97 MB | 0.7 ms; 9.6 ms | 0.7 ms; 9.3 ms |
+| The same with the source beside | 0.8 ms; 9.8 ms | 0.8 ms; 9.5 ms |
+| A flick of the largest note | 0.7 ms | 0.7 ms |
+
+| Idle from 10 s for 20 | Before | This pass |
+|---|---|---|
+| The vault's page, the big vault | 0.00%, 147 to 150 MB, 0 wakeups | 0.00%, 144 to 146 MB, 0 wakeups |
+| A note open | 0.00%, 222 MB, 0 wakeups | 0.00%, 215 to 219 MB, 0 to 1 wakeups |
+| The menu bar note over it | 0.00%, 252 MB, 0 wakeups | 0.00%, 250 MB, 0 to 2 wakeups |
+
+Memory with thirty notes and ten PDFs opened, closed, opened and closed again: 146, 581, 372, 458, 302 MB before, 141, 560, 370, 444, 296 MB now (v1.1.0: 165, 494, 421, 502, 311). A closed note leaves nothing alive: what grows is harper's own memory of the sentences it read, 2,000 at most.
+
+Found and fixed:
+- A rename or a move wrote every note that links to the file on the window's thread, each flushed to the disk before the next: seven seconds of a window that answers nothing for a thousand notes. The file has its name at once and the links follow on a thread of their own (`vault::write_links`). What a note's folder does not allow is said before anything moves; it was said after, of a file already renamed.
+- The first frame listed every font of the Mac to know whether it has Optima, 98 of its 130 ms (`fonts::wordmark_family`). The one face is asked for.
+- Each `[[name]]` of a note went through the list of every file, and copied the list of every note when it was a note's (`vault::Named` answers from a map).
+- The panes a Word document, a workbook and a deck are written in, and the formatters, were in the program and never reached: features of the shared crates now, off here. Eighteen kinds of files looked at are the same picture to the pixel without them.
+- Harper reads the model it tells a noun's phrase by once for each thread it is asked on, 5 MB and a tenth of a second, and the background's work goes from thread to thread. One thread asks (`file_core::check::english`).
+- The vault's page said Pictures and files go here… while a large vault's files were still being read.
+
+Looked at and left as they are:
+- What the allocator keeps of what was freed: 120 MB after ten PDFs, as "Malloc Small (empty)". `malloc_zone_pressure_relief` was tried, a moment after the last tab closed, and gives nothing back on macOS 27.
+- Writing many notes from many threads: the disk flushes one file after another, 5.3 ms each from one thread and 3.8 from eight.
+- Two dictionaries of harper's, 37 MB each, there from the first check in English until the app quits. They were in v1.1.0.
+- `exr` and other kinds of pictures gpui decodes and no note shows, 1.2 MB.
+
+Left for later:
+- The grammars' tables are a third of the program. The ten largest as packs that are fetched, as 196 other languages' are, would take 55 MB off every product that carries them; the packs are the standards' to make.
+- Parquet's reading, 7 MB, is there for a file few vaults have.
+- A letter in the largest note reads the whole note again.
+- The iPhone's and the iPad's own idle cost with the vault's page, from Instruments.
 
 ### The landing page, the file panel, From Obsidian and the assets' folders, 2026-12-13
 

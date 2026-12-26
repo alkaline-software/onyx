@@ -17,9 +17,9 @@ About `crates/onyx-app/src/note.rs` and `note/`: what a window holds of a file t
 
 | | |
 |---|---|
-| Which note a name means | `Vaults` answers from a list of the vault's files kept for a moment and let go whenever a file comes, goes or moves (`library_changed`); the rules are the core's (`vault::find_file_with`, `resolve_link_with`), as for a rename and the search |
+| Which note a name means | `Vaults` answers from the vault's files with their names and the notes' titles in a map (`vault::Named`, `find_named`), kept for a moment and let go whenever a file comes, goes or moves (`library_changed`); the rules are the core's (`vault::find_file_with`, `resolve_link_with`), as for a rename and the search |
 | A file brought in | `vault::copy_asset`, `add_asset` and `reference`: the assets' folders and the link's form are Onyx's, dropped, pasted or chosen |
-| A file of the vault that is no note | `Pane::look_at`, on a sheet as a note's: a PDF with its pages, outline, find and size, a picture with its size, a document, a deck, a workbook, code, a film, a sound. Nothing in it changes |
+| A file of the vault that is no note | `Pane::look_at`, on a sheet as a note's: a PDF with its pages, outline, find and size, a picture with its size, a document, a deck, a workbook, code, a film, a sound. Nothing in it changes, so the crates' features `office` (the panes those are written in) and `formatters` are off in `crates/onyx-app/Cargo.toml` and out of the program |
 | A link pressed | a note in a tab, a file of the vault in a tab to be looked at, any other file in its app; a name that leads nowhere makes its note in the vault's folder |
 | The page | `Page`: the sheet's room, the words' sides and top, the name over the words. The window measures, the pane draws |
 | The Editing Tools, the find, the link's sheet, the source's card | the window's own, over `Note::make`, `find`, `put_link`, `source` |

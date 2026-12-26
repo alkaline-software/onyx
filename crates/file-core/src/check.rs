@@ -83,8 +83,9 @@ pub fn latin_of(text: &str, wide: impl Fn(char) -> usize) -> String {
 
 struct English {
     dictionary: Arc<FstDictionary>,
-    american: LintGroup,
-    british: LintGroup,
+    /// Each made the first time its spelling is asked for.
+    american: Option<LintGroup>,
+    british: Option<LintGroup>,
 }
 
 /// Harper's rules that are left off: the ones that guess. A mark says
@@ -113,7 +114,7 @@ fn english_checker() -> &'static Mutex<English> {
     static CHECKER: OnceLock<Mutex<English>> = OnceLock::new();
     CHECKER.get_or_init(|| {
         let dictionary = FstDictionary::curated();
-        Mutex::new(English { american: curated(&dictionary, Dialect::American), british: curated(&dictionary, Dialect::British), dictionary })
+        Mutex::new(English { dictionary, american: None, british: None })
     })
 }
 
@@ -130,12 +131,37 @@ fn only_joins(was: &str, fix: &str) -> bool {
 /// a prompt is not an essay. Building the checker takes a moment the
 /// first time, so call this off the main thread.
 pub fn english(text: &str, british: bool) -> Vec<Issue> {
+    // Harper reads the model it knows a noun's phrase by once for every thread
+    // it is asked on, and keeps it: 5 MB, and a tenth of a second of work. The
+    // window's background work goes from thread to thread, so one asks for all.
+    type Ask = (String, bool, std::sync::mpsc::Sender<Vec<Issue>>);
+    static ASK: OnceLock<Option<std::sync::mpsc::Sender<Ask>>> = OnceLock::new();
+    let ask = ASK.get_or_init(|| {
+        let (ask, asked) = std::sync::mpsc::channel::<Ask>();
+        let thread = std::thread::Builder::new().name("english".into()).spawn(move || {
+            for (text, british, tell) in asked {
+                let _ = tell.send(marked(&text, british));
+            }
+        });
+        thread.is_ok().then_some(ask)
+    });
+    let (tell, told) = std::sync::mpsc::channel();
+    match ask.as_ref().map(|ask| ask.send((text.to_string(), british, tell))) {
+        Some(Ok(())) => told.recv().unwrap_or_default(),
+        _ => marked(text, british),
+    }
+}
+
+/// `english`, on the thread it is asked on.
+fn marked(text: &str, british: bool) -> Vec<Issue> {
     let mut checker = crate::held(english_checker());
     // Harper is another's, and this runs in a task of gpui's, where a
     // panic aborts the app: a text it panics on is marked nowhere.
     let Ok(by_rule) = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let document = Document::new(&latin_of(text, |_| 1), &PlainEnglish, &checker.dictionary);
-        if british { checker.british.organized_lints(&document) } else { checker.american.organized_lints(&document) }
+        let English { dictionary, american, british: of_britain } = &mut *checker;
+        let document = Document::new(&latin_of(text, |_| 1), &PlainEnglish, &*dictionary);
+        let (group, dialect) = if british { (of_britain, Dialect::British) } else { (american, Dialect::American) };
+        group.get_or_insert_with(|| curated(dictionary, dialect)).organized_lints(&document)
     })) else {
         return Vec::new();
     };

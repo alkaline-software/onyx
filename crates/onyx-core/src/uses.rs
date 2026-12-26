@@ -101,6 +101,7 @@ pub fn uses(root: &Path, file: &Path, held: &HashMap<PathBuf, String>) -> Uses {
     let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { return found };
     let stem = vault::title(file).to_lowercase();
     let this = same(file);
+    vault::links_written();
     let mut kept: Option<Arc<Vec<PathBuf>>> = None;
     for note in vault::notes(root) {
         let read;
@@ -204,6 +205,7 @@ fn targets(text: &str) -> Vec<String> {
 /// Every file the vault's notes lead to, by the rules of `uses`. None where
 /// that cannot be said, because a note's words are not on this device.
 pub(crate) fn led_to(root: &Path, held: &HashMap<PathBuf, String>, linked: &mut Linked) -> Option<HashSet<Id>> {
+    vault::links_written();
     let before = std::mem::take(&mut linked.notes);
     let mut all: Option<vault::ByName> = None;
     let mut seen: HashSet<(PathBuf, String)> = HashSet::new();

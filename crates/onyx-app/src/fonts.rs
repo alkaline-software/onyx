@@ -395,17 +395,17 @@ fn stretch(run: &gpui::TextRun, len: usize, cjk: bool, family: &SharedString, be
 
 /// The app's name's face. Optima has only regular and bold, so the
 /// wordmark draws its regular twice half a pixel apart for a weight
-/// between (`widgets::wordmark`). Asked of the text system once: listing
-/// every installed face takes about a tenth of a second on a Mac with
-/// many fonts, and asked at every frame it made every interaction wait
-/// that long. On an iPhone and an iPad the system has Optima but gpui
-/// cannot set it (`FACES`), and the name came out in gpui's last face.
+/// between (`widgets::wordmark`). The text system is asked for that one face,
+/// and once: a list of every face there is takes a tenth of a second on a Mac
+/// with many, which the first frame waited for. On an iPhone and an iPad the
+/// system has Optima but gpui cannot set it (`FACES`), and the name came out in
+/// gpui's last face.
 pub fn wordmark_family(cx: &App) -> SharedString {
     static FAMILY: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
     FAMILY
         .get_or_init(|| {
-            let names = cx.text_system().all_font_names();
-            if cfg!(not(target_os = "ios")) && names.iter().any(|n| n == "Optima") { "Optima".into() } else { "Belleza".into() }
+            let optima = cfg!(not(target_os = "ios")) && cx.text_system().font_id(&gpui::font("Optima")).is_ok();
+            if optima { "Optima".into() } else { "Belleza".into() }
         })
         .clone()
 }

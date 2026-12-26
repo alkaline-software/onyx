@@ -34,7 +34,7 @@ const MONO = '"JetBrains Mono", Menlo, monospace';
 const NAME = 'Optima, "Avenir Next", "Source Serif 4", serif';
 
 const canvas = document.getElementById('c');
-const ctx = canvas.getContext('2d');
+let ctx = canvas.getContext('2d');
 const icon = new Image();
 // From a file the icon would taint the canvas, and no frame could be read
 // back: the renderer hands it in as data (ICON).
@@ -68,8 +68,8 @@ const P = (x, y) => ({ x, y });
 
 // ---------------------------------------------------------------------------
 // Where everything stands: the Mac's menu bar over the stage, the window
-// under it (the sidebar on the frame, the card with its strip, the path bar
-// and the note's sheet), and the menu bar note hung from Onyx's item.
+// under it (the sidebar on the frame, the card with its strip, the Editing
+// Tools and the note's sheet), and the menu bar note hung from Onyx's item.
 // ---------------------------------------------------------------------------
 const BAR = { x: 86, y: 278, w: 1180, h: 34 };
 const ITEM = P(1094, BAR.y + BAR.h / 2);
@@ -78,13 +78,13 @@ const SIDE = 290;
 const SC = { x: WIN.x + 12, y: WIN.y + 58, w: SIDE - 24, h: 398 };        // the vault's card
 const VB = { x: WIN.x + 12, y: WIN.y + 468, w: SIDE - 24, h: 52 };        // the vault's block
 const CARD = { x: WIN.x + SIDE, y: WIN.y + 10, w: WIN.w - SIDE - 10, h: WIN.h - 20 };
-const STRIP = 52, PATH = 38;
-const PAGE = { x: CARD.x + 16, y: CARD.y + STRIP + PATH, w: CARD.w - 32, h: CARD.h - STRIP - PATH - 16 };
+const STRIP = 52, TOOLS = 44;
+const PAGE = { x: CARD.x + 16, y: CARD.y + STRIP + TOOLS, w: CARD.w - 32, h: CARD.h - STRIP - TOOLS - 16 };
 const SOURCE_BTN = { x: CARD.x + 14, y: CARD.y + 12, w: 28, h: 28 };
-const TERM_BTN = { x: CARD.x + CARD.w - 42, y: CARD.y + 12, w: 28, h: 28 };
+const EMAKI_BTN = { x: CARD.x + CARD.w - 42, y: CARD.y + 12, w: 28, h: 28 };
 const TIP = P(ITEM.x, BAR.y + BAR.h + 4);
 const POP = { x: 658, y: TIP.y + 12, w: 600, h: 470, r: 16 };
-const POP_TREE = 172, POP_HEAD = 50;
+const POP_TREE = 184, POP_HEAD = 50;
 
 // The script, in seconds. Every part's state is worked out from it for any
 // moment, so a frame can be drawn on its own.
@@ -122,8 +122,8 @@ function caretLine(t) {
 
 // The tree's rows, and the one picked.
 const TREE = [['Journal', 'folder'], ['Recipes', 'folder'], ['Ideas', 'note'], ['Plans', 'note'], ['Reading', 'note'], ['Travel', 'note']];
-const rowY = i => SC.y + 124 + i * 36;
-const popRowY = i => POP.y + 110 + i * 29;
+const rowY = i => SC.y + 118 + i * 38;
+const popRowY = i => POP.y + 114 + i * 31;
 
 const REST = P(1300, 962), PLANS = P(SC.x + 66, rowY(3) + 2);
 const STOPS = [
@@ -171,6 +171,23 @@ function hair(x1, y1, x2, y2, color, w = 1.6) {
 }
 function dot(x, y, r, color) { ctx.fillStyle = color; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill(); }
 function ring(x, y, r, color, w = 1.5) { ctx.strokeStyle = color; ctx.lineWidth = w; ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke(); }
+
+// What fades is drawn whole on a sheet of its own, and the sheet laid down paler: WebKit draws what has a shadow at full strength whatever the alpha, and things drawn paler one by one show through each other.
+const spare = [];
+function faded(alpha, paint) {
+  if (alpha <= 0) return;
+  if (alpha >= 1) return paint();
+  const sheet = spare.pop() || document.createElement('canvas'), page = ctx;
+  sheet.width = canvas.width; sheet.height = canvas.height;
+  ctx = sheet.getContext('2d');
+  ctx.setTransform(page.getTransform());
+  paint();
+  ctx = page;
+  ctx.save(); ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = alpha;
+  ctx.drawImage(sheet, 0, 0);
+  ctx.restore();
+  spare.push(sheet);
+}
 function words(text, x, y, font, color, align = 'left') {
   ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
   ctx.fillText(text, x, y); ctx.textAlign = 'left';
@@ -193,19 +210,26 @@ function pictureIcon(x, y, w, h, c) {
 }
 function chevron(x, y, c, s = 4) { hair(x, y - s, x + s, y, c, 1.5); hair(x + s, y, x, y + s, c, 1.5); }
 function plus(x, y, r, c) { hair(x - r, y, x + r, y, c, 1.5); hair(x, y - r, x, y + r, c, 1.5); }
-// Collapse All Folders, New Note and New Folder, from the right edge in.
-function tools(right, y, s, c) {
-  const g = s * 1.55;
-  folderIcon(right - s, y - s * 0.4, s, s * 0.8, c); plus(right - s * 0.1, y + s * 0.3, s * 0.22, c);
-  pageIcon(right - s - g, y - s * 0.5, s * 0.75, s, c); plus(right - g - s * 0.22, y + s * 0.3, s * 0.22, c);
-  rr(right - s - 2 * g, y - s * 0.45, s * 0.8, s * 0.8, 2.5); ctx.strokeStyle = c; ctx.lineWidth = 1.5; ctx.stroke();
-  hair(right - s - 2 * g + s * 0.22, y - s * 0.05, right - s - 2 * g + s * 0.58, y - s * 0.05, c, 1.4);
+// Collapse All Folders, at a vault's band; New Note and New Folder, at the
+// right of the row under it.
+function collapse(x, y, c) {
+  hair(x - 7, y, x - 3, y, c, 1.3); hair(x + 3, y, x + 7, y, c, 1.3);
+  for (const k of [-1, 1]) { hair(x, y + 8 * k, x, y + 3.5 * k, c, 1.3); hair(x - 2.5, y + 5.8 * k, x, y + 3.3 * k, c, 1.3); hair(x + 2.5, y + 5.8 * k, x, y + 3.3 * k, c, 1.3); }
 }
-// A vault's deck: its letter on a card with one behind it.
-function deck(x, y, s, letter) {
-  rr(x + s * 0.18, y - s * 0.12, s, s, s * 0.28); ctx.fillStyle = hex(LINE, 0.16); ctx.fill();
-  rr(x, y, s, s, s * 0.28); ctx.fillStyle = hex(LINE, 0.26); ctx.fill();
-  words(letter, x + s / 2, y + s * 0.74, `600 ${Math.round(s * 0.55)}px ${SERIF}`, MUTED, 'center');
+function news(right, y, s, c) {
+  folderIcon(right - s, y - s * 0.4, s, s * 0.8, c); plus(right - s * 0.1, y + s * 0.3, s * 0.22, c);
+  const g = s * 1.75;
+  pageIcon(right - s - g, y - s * 0.5, s * 0.75, s, c); plus(right - g - s * 0.22, y + s * 0.3, s * 0.22, c);
+}
+// A vault's mark: its letter in white on a tile of its ink.
+function tile(x, y, s, letter) {
+  rr(x, y, s, s, s * 0.26); ctx.fillStyle = '#7C7972'; ctx.fill();
+  words(letter, x + s / 2, y + s * 0.74, `600 ${Math.round(s * 0.62)}px ${SERIF}`, '#fff', 'center');
+}
+// The arrows up and down of the vault's switch.
+function switches(x, y, c) {
+  hair(x - 4, y - 3, x, y - 7, c, 1.4); hair(x, y - 7, x + 4, y - 3, c, 1.4);
+  hair(x - 4, y + 3, x, y + 7, c, 1.4); hair(x, y + 7, x + 4, y + 3, c, 1.4);
 }
 
 function header() {
@@ -240,8 +264,8 @@ function menuBar(t) {
 }
 
 // The sidebar: the lights with the sidebar's button and the search's, the
-// icon and the name; the card with Notes and Assets, the vault's own row
-// with its tools over the tree; the vault's block; the person at the foot.
+// icon and the name; the card with the vault's band, Notes and Assets over
+// the tree; the vault's switch; the person at the foot.
 function sidebar(t) {
   const x0 = WIN.x;
   for (const k of [0, 1, 2]) dot(x0 + 26 + k * 18, WIN.y + 28, 6, hex(LINE, 0.95));
@@ -252,18 +276,24 @@ function sidebar(t) {
   if (icon.complete && icon.naturalWidth) ctx.drawImage(icon, x0 + SIDE - 116, WIN.y + 13, 28, 28);
   words('Onyx', x0 + SIDE - 82, WIN.y + 37, `400 27px ${NAME}`, STONE);
 
-  rr(SC.x, SC.y, SC.w, SC.h, 12); ctx.fillStyle = hex(STONE, 0.04); ctx.fill(); ctx.strokeStyle = hex(STONE, 0.55); ctx.lineWidth = 1.6; ctx.stroke();
-  const half = (SC.w - 16) / 2;
-  rr(SC.x + 8, SC.y + 8, half, 36, 9); ctx.fillStyle = hex(LINE, 0.16); ctx.fill();
-  pageIcon(SC.x + 8 + half / 2 - 36, SC.y + 18, 12, 15, INK);
-  words('Notes', SC.x + 8 + half / 2 - 16, SC.y + 32, `600 18px ${SERIF}`, INK);
-  pictureIcon(SC.x + 8 + half * 1.5 - 40, SC.y + 19, 16, 13, MUTED);
-  words('Assets', SC.x + 8 + half * 1.5 - 18, SC.y + 32, `400 18px ${SERIF}`, MUTED);
-  hair(SC.x + 1, SC.y + 52, SC.x + SC.w - 1, SC.y + 52, hex(STONE, 0.25), 1.2);
+  rr(SC.x, SC.y, SC.w, SC.h, 12); ctx.fillStyle = hex(LINE, 0.06); ctx.fill();
+  // The vault's band over it, with the card's own corners.
+  ctx.beginPath(); ctx.moveTo(SC.x, SC.y + 46); ctx.arcTo(SC.x, SC.y, SC.x + 12, SC.y, 12); ctx.arcTo(SC.x + SC.w, SC.y, SC.x + SC.w, SC.y + 12, 12); ctx.lineTo(SC.x + SC.w, SC.y + 46); ctx.closePath();
+  ctx.fillStyle = hex(LINE, 0.13); ctx.fill();
+  hair(SC.x + 1, SC.y + 46, SC.x + SC.w - 1, SC.y + 46, hex(LINE, 0.4), 1.2);
+  rr(SC.x, SC.y, SC.w, SC.h, 12); ctx.strokeStyle = hex(LINE, 0.6); ctx.lineWidth = 1.6; ctx.stroke();
+  tile(SC.x + 14, SC.y + 12, 22, 'N');
+  words('Notes', SC.x + 48, SC.y + 31, `600 21px ${SERIF}`, INK);
+  collapse(SC.x + SC.w - 24, SC.y + 23, hex(LINE, 0.95));
 
-  deck(SC.x + 14, SC.y + 70, 22, 'N');
-  words('Notes', SC.x + 48, SC.y + 89, `600 21px ${SERIF}`, INK);
-  tools(SC.x + SC.w - 16, SC.y + 81, 15, MUTED);
+  // Notes and Assets, a line of the accent under the one open.
+  pageIcon(SC.x + 18, SC.y + 60, 12, 15, INK);
+  const nw = words('Notes', SC.x + 40, SC.y + 74, `600 18px ${SERIF}`, INK);
+  hair(SC.x + 18, SC.y + 86, SC.x + 40 + nw, SC.y + 86, STONE, 2.6);
+  pictureIcon(SC.x + 106, SC.y + 61, 16, 13, MUTED);
+  words('Assets', SC.x + 130, SC.y + 74, `400 18px ${SERIF}`, MUTED);
+  news(SC.x + SC.w - 16, SC.y + 68, 15, MUTED);
+  hair(SC.x + 1, SC.y + 87.4, SC.x + SC.w - 1, SC.y + 87.4, hex(LINE, 0.3), 1.2);
 
   const p = picked(t);
   TREE.forEach(([name, kind], i) => {
@@ -275,13 +305,14 @@ function sidebar(t) {
       folderIcon(SC.x + 38, y - 8, 20, 15, hex(LINE, 0.95));
       words(name, SC.x + 68, y + 7, `400 20px ${SERIF}`, MUTED);
     } else {
-      words(name, SC.x + 40, y + 7, `400 20px ${SERIF}`, lit > 0.5 ? INK : MUTED);
+      words(name, SC.x + 38, y + 7, `400 20px ${SERIF}`, lit > 0.5 ? INK : MUTED);
     }
   });
 
   rr(VB.x, VB.y, VB.w, VB.h, 12); ctx.fillStyle = hex(LINE, 0.1); ctx.fill(); ctx.strokeStyle = hex(LINE, 0.5); ctx.lineWidth = 1.4; ctx.stroke();
-  deck(VB.x + 16, VB.y + 15, 25, 'N');
-  words('Notes', VB.x + 54, VB.y + 34, `600 21px ${SERIF}`, INK);
+  tile(VB.x + 14, VB.y + 15, 22, 'N');
+  words('Notes', VB.x + 48, VB.y + 33, `400 20px ${SERIF}`, MUTED);
+  switches(VB.x + VB.w - 24, VB.y + 26, MUTED);
 
   hair(x0 + 1, WIN.y + 536, x0 + SIDE, WIN.y + 536, hex(LINE, 0.3), 1.2);
   dot(x0 + 34, WIN.y + 578, 15, hex(STONE, 0.25));
@@ -312,29 +343,55 @@ function pill(x, y, h, names, grow, font, plateAt) {
   return total;
 }
 
-// The strip: the source's button at the left, the tabs on their pill in the
-// middle, the plus, the terminal's button at the right; the path bar.
+// The strip: the source's button at the left, a line of the accent under it
+// while it shows, the tabs on their pill in the middle, Emaki's scroll at the
+// right; under it the Editing Tools.
 function strip(t) {
-  const s = source(t), p = picked(t);
-  rr(SOURCE_BTN.x, SOURCE_BTN.y, SOURCE_BTN.w, SOURCE_BTN.h, 7);
-  ctx.fillStyle = hex(STONE, 0.14 * s); ctx.fill();
-  const c = SOURCE_BTN, ink = s > 0.5 ? STONE : MUTED;
-  pageIcon(c.x + 6, c.y + 5, 16, 19, ink);
-  hair(c.x + 12, c.y + 13, c.x + 10, c.y + 16, ink, 1.3); hair(c.x + 10, c.y + 16, c.x + 12, c.y + 19, ink, 1.3);
-  hair(c.x + 16, c.y + 13, c.x + 18, c.y + 16, ink, 1.3); hair(c.x + 18, c.y + 16, c.x + 16, c.y + 19, ink, 1.3);
-  const tc = TERM_BTN;
-  hair(tc.x + 7, tc.y + 10, tc.x + 12, tc.y + 15, MUTED); hair(tc.x + 12, tc.y + 15, tc.x + 7, tc.y + 20, MUTED); hair(tc.x + 15, tc.y + 20, tc.x + 22, tc.y + 20, MUTED);
+  const s = source(t), p = picked(t), c = SOURCE_BTN, ink = s > 0.5 ? INK : MUTED;
+  rr(c.x + 7, c.y + 4, 15, 19, 3); ctx.strokeStyle = ink; ctx.lineWidth = 1.5; ctx.stroke();
+  for (const k of [-1, 1]) { hair(c.x + 14.5 + 2 * k, c.y + 11, c.x + 14.5 + 4.5 * k, c.y + 13.5, ink, 1.3); hair(c.x + 14.5 + 4.5 * k, c.y + 13.5, c.x + 14.5 + 2 * k, c.y + 16, ink, 1.3); }
+  if (s > 0) hair(c.x + 14.5 - 8 * s, c.y + 31, c.x + 14.5 + 8 * s, c.y + 31, STONE, 2.6);
+  const e = EMAKI_BTN;
+  rr(e.x + 5, e.y + 7, 18, 14, 1); ctx.strokeStyle = MUTED; ctx.lineWidth = 1.5; ctx.stroke();
+  for (const x of [e.x + 3.5, e.x + 24.5]) hair(x, e.y + 4, x, e.y + 24, MUTED, 2.4);
+  hair(e.x + 10, e.y + 12, e.x + 18, e.y + 12, MUTED, 1.2); hair(e.x + 10, e.y + 16, e.x + 15, e.y + 16, MUTED, 1.2);
   const font = `400 19px ${SERIF}`;
   const now = 30 + width('Ideas', font) + 46 + (width('Plans', font) + 46) * p + 6;
-  const x0 = CARD.x + CARD.w / 2 - (now + 40) / 2, y = CARD.y + 10;
-  const total = pill(x0, y, 32, ['Ideas', 'Plans'], p, font, p);
-  rr(x0 + total + 8, y, 32, 32, 10); ctx.fillStyle = hex(LINE, 0.12); ctx.fill();
-  plus(x0 + total + 24, y + 16, 6, MUTED);
-  const name = p > 0.5 ? 'Plans' : 'Ideas', pf = `400 17px ${MONO}`;
-  const pw = width('Notes/' + name, pf), px = CARD.x + CARD.w / 2 - pw / 2 + 10;
-  pageIcon(px - 22, CARD.y + STRIP + 11, 11, 14, MUTED);
-  const nw = words('Notes/', px, CARD.y + STRIP + 24, pf, MUTED);
-  words(name, px + nw, CARD.y + STRIP + 24, pf, INK);
+  pill(CARD.x + CARD.w / 2 - now / 2, CARD.y + 10, 32, ['Ideas', 'Plans'], p, font, p);
+  tools(t);
+}
+
+// The Editing Tools, in groups with a hairline between; the ones the caret's
+// words have lit on a wash of the accent.
+function tools(t) {
+  const y = CARD.y + STRIP + TOOLS / 2 + 1, m = MUTED, step = 31, gap = 17;
+  const sans = (text, x, w, c, st = '') => words(text, x, y + 6.5, `${st} ${w} 18px ${SERIF}`, c, 'center');
+  const lines = (x, from) => { for (const k of [-5, 0, 5]) hair(x + from, y + k, x + 8, y + k, m, 1.4); };
+  const line = caretLine(t);
+  const text = line === 0 ? typed(t, T.heading, T.headingEnd, HEADING) : line === 1 ? typed(t, T.bold, T.boldEnd, BOLD) : '';
+  const on = { h2: line === 0 && text.startsWith('## '), bold: line === 1 && text.length > 11 && text !== BOLD };
+  const groups = [
+    [x => { hair(x - 6, y - 1, x + 6, y - 1, hex(m, 0.5), 1.4); hair(x - 6, y - 1, x - 2, y - 5, hex(m, 0.5), 1.4); hair(x - 6, y - 1, x - 2, y + 3, hex(m, 0.5), 1.4); },
+     x => { hair(x - 6, y - 1, x + 6, y - 1, hex(m, 0.5), 1.4); hair(x + 6, y - 1, x + 2, y - 5, hex(m, 0.5), 1.4); hair(x + 6, y - 1, x + 2, y + 3, hex(m, 0.5), 1.4); }],
+    [1, 2, 3].map(n => x => { const c = n === 2 && on.h2 ? STONE : m; words('H', x - 3, y + 6.5, `400 18px ${SERIF}`, c, 'center'); words(String(n), x + 7, y + 7.5, `400 12px ${SERIF}`, c, 'center'); }),
+    [x => sans('B', x, 600, on.bold ? STONE : m), x => sans('I', x, 400, m, 'italic'), x => { sans('U', x, 400, m); hair(x - 6, y + 9.5, x + 6, y + 9.5, m, 1.3); },
+     x => { sans('S', x, 400, m); hair(x - 7, y, x + 7, y, m, 1.3); },
+     x => { for (const k of [-1, 1]) { hair(x + 4 * k, y - 5, x + 9 * k, y, m, 1.4); hair(x + 9 * k, y, x + 4 * k, y + 5, m, 1.4); } }],
+    [x => { lines(x, -3); for (const k of [-5, 0, 5]) dot(x - 7, y + k, 1.4, m); },
+     x => { rr(x - 7, y - 7, 14, 14, 3); ctx.strokeStyle = m; ctx.lineWidth = 1.5; ctx.stroke(); hair(x - 3.5, y, x - 1, y + 3, m, 1.4); hair(x - 1, y + 3, x + 4, y - 3, m, 1.4); },
+     x => { lines(x, -2); hair(x - 7, y - 7, x - 7, y + 7, m, 1.4); }],
+    [x => { rr(x - 8, y - 7, 16, 14, 2.5); ctx.strokeStyle = m; ctx.lineWidth = 1.5; ctx.stroke(); hair(x - 8, y - 2, x + 8, y - 2, m, 1.3); hair(x, y - 7, x, y + 7, m, 1.3); },
+     x => { pageIcon(x - 6, y - 7, 11, 14, m); plus(x + 6, y + 5, 3.2, m); }],
+  ];
+  const wide = groups.reduce((a, g) => a + g.length * step, 0) + (groups.length - 1) * gap;
+  let x = CARD.x + CARD.w / 2 - wide / 2;
+  groups.forEach((g, i) => {
+    if (i) { hair(x + gap / 2, y - 8, x + gap / 2, y + 8, hex(LINE, 0.5), 1.2); x += gap; }
+    g.forEach((paint, k) => {
+      if (i === 1 && k === 1 && on.h2 || i === 2 && k === 0 && on.bold) { rr(x + 1, y - 14, step - 2, 28, 7); ctx.fillStyle = hex(STONE, 0.14); ctx.fill(); }
+      paint(x + step / 2); x += step;
+    });
+  });
 }
 
 // The note's lines: where each stands on the sheet.
@@ -407,7 +464,11 @@ function sourcePane(t) {
   const s = source(t);
   if (s < 0.001) return;
   const r = { x: PAGE.x, y: PAGE.y, w: PAGE.w / 2 - 8, h: PAGE.h };
-  ctx.save(); ctx.globalAlpha *= clamp01(s * 1.4);
+  faded(clamp01(s * 1.4), () => sourceOut(s, r));
+}
+
+function sourceOut(s, r) {
+  ctx.save();
   ctx.translate(-(1 - s) * 40, 0);
   rr(r.x, r.y, r.w, r.h, 12); ctx.fillStyle = SHEET; ctx.fill(); ctx.strokeStyle = hex(LINE, 0.55); ctx.lineWidth = 1.6; ctx.stroke();
   const f = `400 20px ${MONO}`, x = r.x + 28;
@@ -421,7 +482,11 @@ function windowDrawn(t) {
   rr(WIN.x, WIN.y, WIN.w, WIN.h, WIN.r); ctx.fillStyle = hex(GRAPHITE, 0.07); ctx.fill();
   ctx.strokeStyle = LINE; ctx.lineWidth = 2; ctx.stroke();
   ctx.save(); rr(WIN.x + 1, WIN.y + 1, WIN.w - 2, WIN.h - 2, WIN.r); ctx.clip();
-  ctx.globalAlpha = inside(t);
+  faded(inside(t), () => insides(t));
+  ctx.restore();
+}
+
+function insides(t) {
   sidebar(t);
   rr(CARD.x, CARD.y, CARD.w, CARD.h, 16); ctx.fillStyle = SHEET; ctx.fill(); ctx.strokeStyle = hex(LINE, 0.5); ctx.lineWidth = 1.6; ctx.stroke();
   ctx.save(); rr(CARD.x, CARD.y + STRIP, CARD.w, CARD.h - STRIP, 16); ctx.clip();
@@ -431,22 +496,23 @@ function windowDrawn(t) {
   const r = sheetRect(t), p = picked(t);
   rr(r.x, r.y, r.w, r.h, 12); ctx.fillStyle = SHEET; ctx.fill(); ctx.strokeStyle = hex(LINE, 0.55); ctx.lineWidth = 1.6; ctx.stroke();
   ctx.save(); rr(r.x, r.y, r.w, r.h, 12); ctx.clip();
-  if (p < 1) { ctx.save(); ctx.globalAlpha *= 1 - p; ideasNote(r); ctx.restore(); }
-  if (p > 0) { ctx.save(); ctx.globalAlpha *= p; plansNote(t, r); ctx.restore(); }
+  faded(1 - p, () => ideasNote(r));
+  faded(p, () => plansNote(t, r));
   ctx.restore();
   sourcePane(t);
-  ctx.restore();
 }
 
 // The menu bar note: a card hung from the item by a popover's arrow, the
 // head with the tree's button, the tabs, Open in Onyx and the pin; the tree
-// at the left on its own ground, the vault's row over it and its block at
+// at the left on its own ground, the vault's band over it and its switch at
 // its foot, as the sidebar has them; the note at the right.
 function menuNote(t) {
   const m = shown(t);
-  if (m < 0.001) return;
+  faded(m, () => menuNoteOut(t, m));
+}
+
+function menuNoteOut(t, m) {
   ctx.save();
-  ctx.globalAlpha = m;
   const k = 0.95 + 0.05 * m;
   ctx.translate(TIP.x, TIP.y); ctx.scale(k, k); ctx.translate(-TIP.x, -TIP.y);
   // The card and its shadow, a popover's.
@@ -476,9 +542,11 @@ function menuNote(t) {
   hair(x0, y0 + POP_HEAD, x0 + POP.w, y0 + POP_HEAD, hex(LINE, 0.35), 1.2);
   // The tree.
   ctx.fillStyle = hex(LINE, 0.12); ctx.fillRect(x0, y0 + POP_HEAD, POP_TREE, POP.h - POP_HEAD);
-  deck(x0 + 14, y0 + 68, 18, 'N');
-  words('Notes', x0 + 40, y0 + 83, `600 17px ${SERIF}`, INK);
-  tools(x0 + POP_TREE - 12, y0 + 77, 12, MUTED);
+  ctx.fillStyle = hex(LINE, 0.12); ctx.fillRect(x0, y0 + POP_HEAD, POP_TREE, 38);
+  hair(x0, y0 + POP_HEAD + 38, x0 + POP_TREE, y0 + POP_HEAD + 38, hex(LINE, 0.4), 1.2);
+  tile(x0 + 14, y0 + POP_HEAD + 10, 18, 'N');
+  words('Notes', x0 + 42, y0 + POP_HEAD + 25, `600 17px ${SERIF}`, INK);
+  collapse(x0 + POP_TREE - 20, y0 + POP_HEAD + 19, hex(LINE, 0.95));
   TREE.forEach(([name, kind], i) => {
     const y = popRowY(i);
     const lit = i === 3 ? 1 - mp : i === 2 ? mp : 0;
@@ -493,12 +561,13 @@ function menuNote(t) {
   });
   const b = { x: x0 + 8, y: y0 + POP.h - 54, w: POP_TREE - 16, h: 42 };
   rr(b.x, b.y, b.w, b.h, 10); ctx.fillStyle = hex(LINE, 0.1); ctx.fill(); ctx.strokeStyle = hex(LINE, 0.5); ctx.lineWidth = 1.3; ctx.stroke();
-  deck(b.x + 12, b.y + 12, 20, 'N');
-  words('Notes', b.x + 42, b.y + 27, `600 17px ${SERIF}`, INK);
+  tile(b.x + 10, b.y + 12, 18, 'N');
+  words('Notes', b.x + 38, b.y + 27, `400 17px ${SERIF}`, MUTED);
+  switches(b.x + b.w - 18, b.y + 21, MUTED);
   // The note: Plans as the main window wrote it, then Ideas, written in.
   const nx = x0 + POP_TREE + 34, right = x0 + POP.w - 30;
   if (mp < 1) {
-    ctx.save(); ctx.globalAlpha *= 1 - mp;
+    faded(1 - mp, () => {
     named('Plans', nx, y0 + 104, right, 30);
     words('This week', nx, y0 + 164, `600 25px ${SERIF}`, INK);
     boldLine('Ship the **picture**', nx, y0 + 208, 20, false);
@@ -507,10 +576,10 @@ function menuNote(t) {
     hair(nx + 4, by - 7, nx + 7, by - 3.5, '#fff', 2); hair(nx + 7, by - 3.5, nx + 13, by - 11, '#fff', 2);
     const tw = words('Write the docs', nx + 27, by, `400 20px ${SERIF}`, MUTED);
     hair(nx + 27, by - 6, nx + 27 + tw, by - 6, hex(MUTED, 0.9), 1.4);
-    ctx.restore();
+    });
   }
   if (mp > 0) {
-    ctx.save(); ctx.globalAlpha *= mp;
+    faded(mp, () => {
     named('Ideas', nx, y0 + 104, right, 30);
     let y = y0 + 158;
     for (const kk of [0.9, 0.78, 0.52]) { hair(nx, y, nx + (right - nx) * kk, y, hex(LINE, 0.4)); y += 26; }
@@ -522,7 +591,7 @@ function menuNote(t) {
       if (on) caret(cx + 2, ly, 17, t);
       else caret(nx + 2, ly + 38, 17, t);
     } else if (t >= T.menuPick + 0.15) caret(nx + 2, ly, 17, t);
-    ctx.restore();
+    });
   }
   ctx.restore();
   ctx.restore();

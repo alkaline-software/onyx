@@ -54,8 +54,9 @@ chrono = { version = "0.4", default-features = false, features = ["clock"] }
 [target.'cfg(not(target_os = "ios"))'.dependencies]
 file-browser = { path = "../file-browser" }
 # What a note and every other file is shown, written in and exported with (`note/`); an iPhone and an iPad keep the editor of their own.
-file-core = { path = "../file-core" }
-file-view = { path = "../file-view" }
+# Without the panes a Word document, a workbook and a deck are written in, and without the formatters: Onyx only looks at such a file, and tidies none up.
+file-core = { path = "../file-core", default-features = false }
+file-view = { path = "../file-view", default-features = false }
 # The account's name, for the greeting.
 whoami = "1"
 

@@ -1114,7 +1114,9 @@ impl Shell {
             .filter(|(_, e)| !e.is_empty())
             .collect();
         let open_paths: Vec<PathBuf> = open.into_iter().map(|(_, p)| p).collect();
+        crate::trace::stamp("rename begins");
         vault::rename_asset(&root, path, &new, &open_paths)?;
+        crate::trace::stamp("rename ends");
         for (i, e) in edits {
             self.tabs[i].note.edit(e, cx);
         }

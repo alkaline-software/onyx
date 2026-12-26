@@ -116,17 +116,17 @@ fn set_panes(cx: &mut App) {
 /// in a row, and what is made, moved or gone says so (`library_changed`).
 const LISTED: std::time::Duration = std::time::Duration::from_secs(20);
 
-type Lists = HashMap<PathBuf, (std::time::Instant, Arc<Vec<PathBuf>>)>;
+type Lists = HashMap<PathBuf, (std::time::Instant, Arc<vault::Named>)>;
 
 /// The files of each vault asked about.
 static FILES: Mutex<Option<Lists>> = Mutex::new(None);
 
-fn files(root: &Path) -> Arc<Vec<PathBuf>> {
+fn files(root: &Path) -> Arc<vault::Named> {
     let held = |all: &Option<Lists>| all.as_ref().and_then(|all| all.get(root)).filter(|(at, _)| at.elapsed() < LISTED).map(|(_, list)| list.clone());
     if let Some(list) = held(&FILES.lock().unwrap_or_else(|e| e.into_inner())) {
         return list;
     }
-    let list = Arc::new(vault::all_files(root));
+    let list = Arc::new(vault::Named::new(root));
     FILES.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert_default().insert(root.to_path_buf(), (std::time::Instant::now(), list.clone()));
     list
 }
@@ -166,22 +166,22 @@ impl Notes for Vaults {
         if absolute.is_absolute() && absolute.is_file() {
             return Some(absolute.to_path_buf());
         }
-        let list = |root: &Path| files(root);
-        vault::find_file_with(root.as_deref(), from, name, &mut || root.as_deref().map(list).unwrap_or_default()).or_else(|| {
-            let root = root.as_deref()?;
-            vault::resolve_link_with(root, from, name, &mut || Arc::new(list(root).iter().filter(|f| vault::is_note(f)).cloned().collect()))
-        })
+        match root {
+            Some(root) => vault::find_named(&root, from, name, || files(&root)),
+            None => vault::find_file(None, from, name),
+        }
     }
 
     fn offers(&self, from: &Path, typed: &str, frame: bool) -> Vec<Offer> {
         let Some(root) = root_of(from) else { return Vec::new() };
         let of = |file: &PathBuf| {
             let called = if vault::is_note(file) { vault::title(file) } else { file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+            notes::answers(&called, typed)?;
             let folder = file.parent().and_then(|p| p.strip_prefix(&root).ok()).filter(|p| !p.starts_with(vault::OWN)).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-            Offer { write: called.clone(), name: called, detail: folder, file: Some(file.clone()) }
+            Some(Offer { write: called.clone(), name: called, detail: folder, file: Some(file.clone()) })
         };
-        let list = files(&root);
-        notes::ranked(list.iter().filter(|f| *f != from && (frame || vault::is_note(f))).map(of), typed)
+        let all = files(&root);
+        notes::ranked(all.files.iter().filter(|f| *f != from && (frame || vault::is_note(f))).filter_map(of), typed)
     }
 
     fn keep(&self, from: &Path, ext: &str, bytes: &[u8]) -> Result<PathBuf, String> {

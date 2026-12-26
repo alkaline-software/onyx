@@ -162,6 +162,7 @@ pub fn relinked(root: &Path, moves: &[(PathBuf, PathBuf)], open: &[PathBuf]) -> 
     if moves.is_empty() {
         return out;
     }
+    vault::links_written();
     let relink = Relink::new(root, moves);
     let claimed: HashSet<&Path> = moves.iter().map(|(_, to)| to.as_path()).filter(|to| is_note(to)).collect();
     for note in notes(root) {
@@ -212,10 +213,10 @@ pub fn tidy(plan: Done) -> Done {
 
 /// The notes `relinked` read, written with their links following; one that
 /// changed since is left, and its links find the files by their names.
-pub fn write_relinked(notes: Vec<(PathBuf, String, String)>) {
+pub fn write_relinked(notes: &[(PathBuf, String, String)]) {
     for (note, before, after) in notes {
-        if vault::read(&note).is_ok_and(|now| now == before) {
-            let _ = vault::write(&note, &after);
+        if vault::read(note).is_ok_and(|now| now == *before) {
+            let _ = vault::write(note, after);
         }
     }
 }
@@ -225,7 +226,7 @@ pub fn tidy_closed(root: &Path, files: &[PathBuf]) -> Done {
     let plan = tidy_plan(root, files);
     let notes = relinked(root, &plan.moves, &[]);
     let done = tidy(plan);
-    write_relinked(notes);
+    write_relinked(&notes);
     done
 }
 

@@ -219,7 +219,8 @@ impl Shell {
                         waiting: self.fetching.as_deref(),
                         naming,
                         empty: &|| nothing_yet(&self.look, t("Folders and notes go here…"), &theme).into_any_element(),
-                        no_assets: &|| nothing_yet(&self.look, t("Pictures and files go here…"), &theme).into_any_element(),
+                        // Not before the files are read: a large vault takes a moment.
+                        no_assets: &|| if self.library.listed { nothing_yet(&self.look, t("Pictures and files go here…"), &theme) } else { div() }.into_any_element(),
                     },
                     &self.scrollers,
                     cx,

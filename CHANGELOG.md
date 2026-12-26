@@ -16,6 +16,8 @@
 - Quitting from the Dock, logging out and shutting down ask about a note that could not be written, and say why.
 - One note open in the main window and the menu bar keeps every letter typed in either.
 - A window that stopped redrawing after the system's appearance changed or a panel closed.
+- Renaming or moving a file that many notes show no longer holds the window.
+- Onyx opens sooner.
 
 ## v1.1.0
 

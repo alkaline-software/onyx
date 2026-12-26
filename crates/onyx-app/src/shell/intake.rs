@@ -408,7 +408,7 @@ impl Shell {
                     .spawn(async move {
                         // Another vault shown meanwhile: the files alone.
                         let done = moved.unwrap_or_else(|| intake::tidy(plan));
-                        intake::write_relinked(notes);
+                        intake::write_relinked(&notes);
                         done
                     })
                     .await
@@ -579,7 +579,7 @@ impl Shell {
             .spawn(async move {
                 // Another vault shown meanwhile: the files alone.
                 let done = moved.unwrap_or_else(|| intake::tidy(plan.done));
-                intake::write_relinked(notes);
+                intake::write_relinked(&notes);
                 let empty = shelves::prune(&here, &done.moves, shelves::EMPTY_STILL);
                 (done, empty)
             })

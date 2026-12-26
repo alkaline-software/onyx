@@ -425,11 +425,7 @@ pub fn resolve_link_with(root: &Path, from: &Path, link: &str, notes_of: &mut dy
     if target.is_empty() {
         return None;
     }
-    let (dir_part, stem) = match target.rsplit_once('/') {
-        Some((d, s)) => (Some(d), s),
-        None => (None, target),
-    };
-    let stem = stem.strip_suffix(".md").or_else(|| stem.strip_suffix(".markdown")).unwrap_or(stem);
+    let (dir_part, stem) = (target.rsplit_once('/').map(|(d, _)| d), stem_of(link));
     let matches = |p: &Path| title(p).eq_ignore_ascii_case(stem);
     if let Some(dir) = dir_part {
         let base = root.join(dir);
@@ -633,8 +629,12 @@ pub(crate) struct ByName(std::collections::HashMap<std::ffi::OsString, std::sync
 
 impl ByName {
     pub(crate) fn new(root: &Path) -> Self {
+        Self::of_files(all_files(root))
+    }
+
+    fn of_files(files: impl IntoIterator<Item = PathBuf>) -> Self {
         let mut found: std::collections::HashMap<std::ffi::OsString, Vec<PathBuf>> = Default::default();
-        for path in all_files(root) {
+        for path in files {
             found.entry(path.file_name().unwrap_or_default().to_os_string()).or_default().push(path);
         }
         Self(found.into_iter().map(|(name, files)| (name, files.into())).collect())
@@ -645,6 +645,39 @@ impl ByName {
         let name = decoded(named(link, &['#', '?', '|']));
         Path::new(&name).file_name().and_then(|n| self.0.get(n)).cloned().unwrap_or_default()
     }
+}
+
+/// A vault's files with what tells one by a name, for whoever is asked where
+/// many links lead: a file by its name, a note by its title.
+#[derive(Default)]
+pub struct Named {
+    pub files: Vec<PathBuf>,
+    names: ByName,
+    titles: std::collections::HashMap<String, std::sync::Arc<Vec<PathBuf>>>,
+}
+
+impl Named {
+    pub fn new(root: &Path) -> Self {
+        let files = all_files(root);
+        let mut titles: std::collections::HashMap<String, Vec<PathBuf>> = Default::default();
+        for note in files.iter().filter(|f| is_note(f)) {
+            titles.entry(title(note).to_ascii_lowercase()).or_default().push(note.clone());
+        }
+        Self { names: ByName::of_files(files.iter().cloned()), titles: titles.into_iter().map(|(t, notes)| (t, notes.into())).collect(), files }
+    }
+}
+
+/// What a link in `from` leads to: a file, or else a note by its name. The
+/// vault's are asked for only when it is not where it says.
+pub fn find_named(root: &Path, from: &Path, link: &str, vault: impl Fn() -> std::sync::Arc<Named>) -> Option<PathBuf> {
+    find_file_with(Some(root), from, link, &mut || vault().names.of(link)).or_else(|| resolve_link_with(root, from, link, &mut || vault().titles.get(&stem_of(link).to_ascii_lowercase()).cloned().unwrap_or_default()))
+}
+
+/// The note's name a link has, less its folders and its extension.
+fn stem_of(link: &str) -> &str {
+    let target = named(link, &['#', '|']);
+    let stem = target.rsplit_once('/').map_or(target, |(_, s)| s);
+    stem.strip_suffix(".md").or_else(|| stem.strip_suffix(".markdown")).unwrap_or(stem)
 }
 
 /// What a link names, less what comes after the first of `ends`: a
@@ -1154,20 +1187,11 @@ pub fn move_into(root: &Path, items: &[PathBuf], into: &Path, open: &[PathBuf]) 
     if moves.is_empty() {
         return Ok(moves);
     }
-    let mut found = Vec::new();
-    for note in notes(root).into_iter().filter(|n| !open.contains(n)) {
-        let Ok(text) = read(&note) else { continue };
-        let edits = relink_moves(root, &note, &moved_path(&note, &moves), &text, &moves);
-        if !edits.is_empty() {
-            found.push((note, apply_edits(&text, &edits)));
-        }
-    }
+    let found = to_relink(root, &moves, open)?;
     for (from, to) in &moves {
         fs::rename(from, to)?;
     }
-    for (note, text) in found {
-        write(&moved_path(&note, &moves), &text)?;
-    }
+    write_links(found);
     Ok(moves)
 }
 
@@ -1243,19 +1267,84 @@ pub fn rename_asset(root: &Path, path: &Path, new: &Path, open: &[PathBuf]) -> i
     if new == path {
         return Ok(());
     }
+    let found = to_relink(root, &[(path.to_path_buf(), new.to_path_buf())], open)?;
+    fs::rename(path, new)?;
+    write_links(found);
+    Ok(())
+}
+
+/// A note where it will be, its words now, and its words with the links
+/// following.
+pub(crate) type Relinked = (PathBuf, String, String);
+
+/// Every note but those in `open` whose links name something that moves, read
+/// while the files are still where they were. Where one could not be written
+/// after, that is said here, before anything has moved.
+fn to_relink(root: &Path, moves: &[(PathBuf, PathBuf)], open: &[PathBuf]) -> io::Result<Vec<Relinked>> {
+    links_written();
+    let relink = Relink::new(root, moves);
     let mut found = Vec::new();
+    let mut folders = std::collections::HashSet::new();
     for note in notes(root).into_iter().filter(|n| !open.contains(n)) {
         let Ok(text) = read(&note) else { continue };
-        let edits = relink(root, &note, &text, path, new);
-        if !edits.is_empty() {
-            found.push((note, apply_edits(&text, &edits)));
+        if !crate::uses::may_link(&text) {
+            continue;
         }
+        let to = moved_path(&note, moves);
+        let edits = relink.edits(&note, &to, &text, false);
+        if edits.is_empty() {
+            continue;
+        }
+        if let Some(folder) = note.parent().filter(|f| !folders.contains(*f)) {
+            writable(folder)?;
+            folders.insert(folder.to_path_buf());
+        }
+        let after = apply_edits(&text, &edits);
+        found.push((to, text, after));
     }
-    fs::rename(path, new)?;
-    for (note, text) in found {
-        write(&note, &text)?;
-    }
+    Ok(found)
+}
+
+#[cfg(unix)]
+fn writable(folder: &Path) -> io::Result<()> {
+    use std::os::unix::ffi::OsStrExt as _;
+    let name = std::ffi::CString::new(folder.as_os_str().as_bytes())?;
+    // SAFETY: a string that ends, and asked only while it lives.
+    if unsafe { libc::access(name.as_ptr(), libc::W_OK) } == 0 { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+#[cfg(not(unix))]
+fn writable(_: &Path) -> io::Result<()> {
     Ok(())
+}
+
+/// The notes whose links are on their way to the disk.
+static WRITING: std::sync::Mutex<Vec<std::thread::JoinHandle<()>>> = std::sync::Mutex::new(Vec::new());
+
+/// So many are written at once, and more by a thread of their own: the disk
+/// takes each down whole in 5 ms, one after another, and a picture that a
+/// thousand notes show held the window for seven seconds.
+const AT_ONCE: usize = 4;
+
+fn write_links(notes: Vec<Relinked>) {
+    if notes.len() <= AT_ONCE {
+        return crate::intake::write_relinked(&notes);
+    }
+    let mut writing = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let notes = std::sync::Arc::new(notes);
+    let theirs = notes.clone();
+    match std::thread::Builder::new().name("links".into()).spawn(move || crate::intake::write_relinked(&theirs)) {
+        Ok(thread) => writing.push(thread),
+        Err(_) => crate::intake::write_relinked(&notes),
+    }
+}
+
+/// Waits for the links a rename or a move changed: before the notes are read
+/// for what they link to, and before Onyx goes.
+pub fn links_written() {
+    for thread in WRITING.lock().unwrap_or_else(|e| e.into_inner()).drain(..) {
+        let _ = thread.join();
+    }
 }
 
 /// A part of a link's path with what markdown would misread written as

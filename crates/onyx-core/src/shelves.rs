@@ -462,7 +462,7 @@ pub fn arrange_closed(root: &Path, linked: &mut Linked, skip: &HashSet<PathBuf>,
     let plan = plan(root, &HashMap::new(), linked, skip, still)?;
     let notes = crate::intake::relinked(root, &plan.done.moves, &[]);
     let done = crate::intake::tidy(plan.done);
-    crate::intake::write_relinked(notes);
+    crate::intake::write_relinked(&notes);
     let empty = prune(root, &done.moves, if still.is_zero() { still } else { EMPTY_STILL });
     Some((done, plan.soon || empty))
 }
