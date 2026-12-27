@@ -47,6 +47,12 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### The foot of a file and the check of a long text, 2026-12-27
+
+Covers from the entry below to the commit that adds this one: the shared crates alone, whose foot stands under a PDF and a picture here. They were timed in Sekai (`sekai/docs/optimize.md`, the foot and the narrow rows). What it has for notes: a long paragraph is checked in pieces, and how wide words are is looked up without making a string. Nothing of Onyx's own changed but what it tells the crates.
+
+Left for later: what the entry below left.
+
 ### The studio's editor and shared crates, the program's size, 2026-12-27
 
 Covers from the commit the entry below came with to the commit that adds this one: the toolkit brought up to the standards (`0a85c7f`, `83d8680`), and the notes of a computer in the shared panes (`ff5c827`). Release builds, a vault of 5,000 notes in 100 folders and 5,000 files (4,001 pictures, ten PDFs, tables and code). The screen was locked, so no frame came from the system: a draw is timed by the new step `bench=` (`docs/probing.md`), which draws at once.

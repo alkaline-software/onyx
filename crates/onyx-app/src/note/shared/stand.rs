@@ -55,7 +55,8 @@ fn stand(of: &Rc<Scrollers>, window: &mut Window, cx: &mut App) -> Rc<Stand> {
                 ViewerEvent::Bad(words) => note.say(Said::Bad(words.clone()), cx),
                 ViewerEvent::Made { words, file } => note.say(Said::Done(words.clone(), Some(file.clone())), cx),
                 ViewerEvent::Size { closer, .. } => note.set_larger(*closer, cx),
-                ViewerEvent::Navigation => {}
+                // Asked at the foot of a text, which a note has none of.
+                ViewerEvent::Writing { .. } | ViewerEvent::Navigation => {}
             }
         }),
     ];

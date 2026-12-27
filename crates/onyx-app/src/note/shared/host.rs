@@ -107,7 +107,7 @@ pub(super) fn set_aids(aids: &Aids, cx: &mut App) {
 
 fn set_panes(cx: &mut App) {
     let (Some(look), Some(aids)) = (LOOK.with_borrow(Clone::clone), AIDS.with_borrow(Clone::clone)) else { return };
-    file_view::pane::set(file_view::Settings { preview: look.text_px, editor: look.mono_px, raw: false, writing: aids.check.then_some(aids.language), formats: Vec::new() }, cx);
+    file_view::pane::set(file_view::Settings { preview: look.text_px, editor: look.mono_px, whole: (look.text_px, look.mono_px), raw: false, writing: aids.check.then_some(aids.language), formats: Vec::new() }, cx);
 }
 
 // -- a vault's notes ------------------------------------------------------------
