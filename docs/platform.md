@@ -34,4 +34,4 @@ As the template has them: Velopack's installer and the Store's `.msix` on Window
 
 ## The assets' player
 
-A video or a sound in an asset's tab, and a page of HTML, stand in the system's web view through `wry` (`crates/file-view`; `media.rs` on an iPhone and an iPad): WKWebView on a Mac, WebView2 on Windows, a child of the window drawn over gpui. Linux has no web view that can be set in a gpui window, so there `Player::open` gives none and the tab says the file plays in its own app. `wry` is a dependency on the Mac and Windows only.
+A video or a sound in an asset's tab, and a page of HTML, stand in the system's web view through `wry` (`crates/file-view`): WKWebView on a Mac, WebView2 on Windows, a child of the window drawn over gpui. Linux has no web view that can be set in a gpui window, so there `Player::open` gives none and the tab says the file plays in its own app. `wry` is a dependency on the Mac and Windows only.

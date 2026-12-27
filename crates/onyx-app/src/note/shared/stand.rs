@@ -172,11 +172,19 @@ fn land(note: &WeakNote, files: &[PathBuf], window: &mut Window, cx: &mut App) {
 }
 
 /// A file that is no note, on a sheet with its corners `round`.
-pub(super) fn file(note: &Note, room: Size<Pixels>, round: Pixels, under: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+/// `foot` is the room kept under its last line where it scrolls under what floats
+/// at the window's foot.
+pub(super) fn file(note: &Note, room: Size<Pixels>, round: Pixels, foot: f32, under: bool, window: &mut Window, cx: &mut App) -> AnyElement {
     let theme = cx.theme();
-    host::set_page(file_view::Page { sides: FILE_SIDES, top: FILE_SIDES, foot: FILE_SIDES, corners: Corners::all(round), ground: Some(theme.background), written: Some(theme.background), bar: round.into(), ..Default::default() });
+    host::set_page(file_view::Page { sides: FILE_SIDES, top: FILE_SIDES, foot: FILE_SIDES + foot, corners: Corners::all(round), ground: Some(theme.background), written: Some(theme.background), bar: round.into(), ..Default::default() });
     let Some(stand) = bring(note, window, cx) else { return div().into_any_element() };
     stand.viewer.update(cx, |v, cx| v.draw(room.width.into(), room.height.into(), under, window, cx))
+}
+
+/// Whether the file showing has a row at its foot (its pages, its size), which
+/// nothing of the window's may stand over.
+pub(crate) fn footed(window: &Window, cx: &App) -> bool {
+    here(window).is_some_and(|s| s.viewer.read(cx).has_foot(cx))
 }
 
 /// The find of a file that is no note: its own, over it.

@@ -7,7 +7,6 @@ license.workspace = true
 # Everything without a window: no UI dependency, so it is tested on every
 # system without a display and a script can drive it from a terminal.
 [dependencies]
-anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 dirs.workspace = true
@@ -16,44 +15,15 @@ ureq = { version = "2", default-features = false, features = ["tls"] }
 # A face's pack checked against the sum the app was built with
 # (`faces.rs`), the version the dependencies already build.
 sha2 = "0.10"
-# A web link's card: the page's address joined with what its head names.
-url = "2"
-# A note changed on the disk while the window had changes of its own,
-# joined line by line (`merge.rs`).
-similar = "2"
 # Names and links told alike however their accents are written, as Obsidian
 # does (`obsidian.rs`); the version the dependencies already build.
 unicode-normalization = "0.1"
-# A note read as the editor reads it.
+# The links of a note, as its editor reads them.
 pulldown-cmark = { version = "0.13", default-features = false }
-# Spelling and grammar in English, in the process, nothing sent anywhere.
-harper-core = { version = "2.11", default-features = false, features = ["concurrent"] }
-# A file of a vault's assets shown (`preview.rs`). A workbook is
-# calamine's; a Word document and a deck are zips of XML read with zip and
-# quick-xml, the versions calamine builds on. A PDF's pages are drawn by
-# hayro, the version typst-render already brings.
-calamine = "0.36"
+# A face's pack unpacked (`faces.rs`).
 zip = { version = "8", default-features = false, features = ["deflate"] }
-quick-xml = "0.41"
-hayro = "0.7"
-# A picture's size for Word and the web, read from its file's header, and
-# a WebP written as a PNG for Word, which reads no WebP. The version
-# Typst already brings.
+# A picture's size, read from its file's header.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp"] }
-
-# A note set as a PDF, a Word document or a web page (`pdf.rs`,
-# `docx.rs`, `web.rs`): Typst's compiler, its PDF writer and its drawing
-# of a page for the preview, and MiTeX, which writes LaTeX math as
-# Typst's; fontdb finds a font of the machine's by its name; comemo is
-# Typst's cache. An iPhone and an iPad make the PDF alone, for Share
-# (`docs/ios.md`).
-typst = "0.15.1"
-typst-layout = "0.15.1"
-typst-pdf = "0.15.1"
-typst-render = "0.15.1"
-mitex = "0.2.4"
-fontdb = "0.23"
-comemo = "0.5"
 
 # The folders' watcher on an iPhone and an iPad (`watch.rs`).
 [target.'cfg(unix)'.dependencies]

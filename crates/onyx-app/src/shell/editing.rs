@@ -231,11 +231,11 @@ impl Group {
 /// A tool of the row under the tabs: a pointer's square, a finger's on an
 /// iPad.
 const fn tool_w() -> f32 {
-    if cfg!(target_os = "ios") { 36. } else { 28. }
+    if cfg!(target_os = "ios") { 44. } else { 28. }
 }
-const TOOL_GAP: f32 = 2.;
+const TOOL_GAP: f32 = if cfg!(target_os = "ios") { 0. } else { 2. };
 /// Between two groups of the row, the hairline in its middle.
-const GROUP_GAP: f32 = 17.;
+const GROUP_GAP: f32 = if cfg!(target_os = "ios") { 13. } else { 17. };
 /// The room over the row: what the sheet's margin leaves under it, less
 /// the little the eye takes the tabs' row's foot for.
 pub(super) const BAR_TOP: f32 = 10.;

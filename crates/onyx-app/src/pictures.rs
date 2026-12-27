@@ -828,7 +828,6 @@ mod tests {
 }
 
 /// The name a picture pasted into a note is kept under.
-#[cfg(not(target_os = "ios"))]
 pub(crate) fn pasted_name(ext: &str) -> String {
     format!("Pasted image {}.{ext}", chrono::Local::now().format("%Y%m%d%H%M%S"))
 }

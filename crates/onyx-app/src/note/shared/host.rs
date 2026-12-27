@@ -228,6 +228,12 @@ fn kept_before() -> file_view::Kept {
 
 struct Onyx;
 
+/// How a file a note names is found and read, for the note made into another.
+#[cfg(target_os = "ios")]
+pub(crate) fn links() -> Arc<dyn file_core::export::Links + Send + Sync> {
+    Arc::new(file_view::export::Named(Arc::new(Vaults)))
+}
+
 /// Said over the note in front, by what has no window at hand.
 fn tell(words: String) {
     UNOPENED.with_borrow(|to| {
@@ -257,6 +263,10 @@ impl Host for Onyx {
     /// The Editing Tools, the find and Export stand in the window's own places.
     fn acts(&self) -> file_view::Acts {
         file_view::Acts::Apart
+    }
+
+    fn rows(&self) -> file_view::Rows {
+        if file_view::touch::ON { file_view::Rows::Finger } else { file_view::Rows::Tall }
     }
 
     fn draws_tools(&self) -> bool {
@@ -308,9 +318,19 @@ impl Host for Onyx {
         crate::shell::note_choices()
     }
 
+    /// Insert's own menu, last in the system's at a finger's caret, as the
+    /// system's Notes has its attachments there.
+    fn choices_at_caret(&self) -> Vec<Choice> {
+        vec![Choice { id: "insert", icon: "icons/plus.svg", words: crate::i18n::t("Insert…").to_string() }]
+    }
+
+    fn covers(&self, key: &'static str, shown: f32) -> Option<AnyElement> {
+        crate::glass::cover_by(key, shown)
+    }
+
     fn open_elsewhere(&self, path: &Path) {
         // A script's run opens nothing.
-        if std::env::var_os("ONYX_GO").is_some() {
+        if std::env::var_os("ONYX_GO").is_some() && cfg!(not(target_os = "ios")) {
             eprintln!("open {}", path.display());
         } else if let Err(why) = crate::sys::open_or_say(&path.to_string_lossy()) {
             tell(why);

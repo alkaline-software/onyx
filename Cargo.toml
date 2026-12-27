@@ -68,6 +68,52 @@ strip = true
 lto = "fat"
 codegen-units = 1
 
+# An iPhone's and an iPad's, kept under what a phone's network lets through (docs/ios.md, The size): what is not asked at every frame is built to be small.
+[profile.ios]
+inherits = "release"
+
+[profile.ios.package."*"]
+opt-level = "s"
+
+[profile.ios.package.gpui]
+opt-level = 3
+
+[profile.ios.package.gpui_platform_ios]
+opt-level = 3
+
+[profile.ios.package.gpui_platform_apple]
+opt-level = 3
+
+[profile.ios.package.gpui-component]
+opt-level = 3
+
+[profile.ios.package.gpui-base]
+opt-level = 3
+
+[profile.ios.package.taffy]
+opt-level = 3
+
+[profile.ios.package.tree-sitter]
+opt-level = 3
+
+[profile.ios.package.pulldown-cmark]
+opt-level = 3
+
+[profile.ios.package.ropey]
+opt-level = 3
+
+[profile.ios.package.hayro]
+opt-level = 3
+
+[profile.ios.package.hayro-interpret]
+opt-level = 3
+
+[profile.ios.package.vello_cpu]
+opt-level = 3
+
+[profile.ios.package.image]
+opt-level = 3
+
 # The toolkit is vendored: the same crates, from the same revision the git
 # dependencies name, built from vendor/ so they can be changed here. See
 # vendor/gpui-component/UPSTREAM.md.

@@ -2,8 +2,6 @@
 //! person or an agent. A product adds a subcommand for each part it has.
 
 use onyx_core::{config::Config, paths, update, vault};
-#[cfg(not(target_os = "ios"))]
-use onyx_core::pdf;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -30,9 +28,6 @@ fn main() {
                 1
             }
         },
-        // No Typst on an iPhone or an iPad (`docs/ios.md`).
-        #[cfg(not(target_os = "ios"))]
-        Some("pdf") => pdf_of(&args[1..]),
         // A file or a folder put in the system's trash, as a note deleted is.
         Some("trash") => match args.get(1).map(std::path::Path::new).map(vault::trash) {
             Some(Ok(())) => 0,
@@ -100,53 +95,11 @@ fn main() {
             }
         }
         _ => {
-            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to> [replace]] | trash <path> | pdf <note> <out> <fonts> | --try-update <version> <bundle>");
+            eprintln!("usage: onyx-core paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to> [replace]] | trash <path> | --try-update <version> <bundle>");
             2
         }
     };
     std::process::exit(code);
-}
-
-/// A note set as a PDF with no window, in the carried faces under
-/// `fonts`, with the settings file's options.
-#[cfg(not(target_os = "ios"))]
-fn pdf_of(args: &[String]) -> i32 {
-    let [note, out, fonts] = args else {
-        eprintln!("usage: onyx-core pdf <note> <out.pdf or .png> <fonts folder>");
-        return 2;
-    };
-    let faces: Vec<&'static [u8]> = std::fs::read_dir(fonts).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "ttf" || x == "otf")).filter_map(|p| std::fs::read(p).ok()).map(|b| &*Vec::leak(b)).collect();
-    pdf::carry(Vec::leak(faces));
-    let path = std::path::Path::new(note);
-    let Ok(text) = vault::read(path) else {
-        eprintln!("onyx-core: {note} could not be read");
-        return 1;
-    };
-    let title = vault::title(path);
-    let look = pdf::Look { words: vec!["Inter".into(), "Noto Sans SC".into()], code: vec!["JetBrains Mono".into(), "Noto Sans SC".into()], fallbacks: vec!["PingFang SC".into(), "Apple Color Emoji".into(), "Noto Color Emoji".into(), "Segoe UI Emoji".into()], accent: "#277580".into(), link: "#1F6F79".into() };
-    let mut options = Config::load().pdf;
-    // A picture of the note, one long page, when the name asks for one.
-    let png = out.to_ascii_lowercase().ends_with(".png");
-    if png {
-        options.format = "image".into();
-    }
-    let paper = if options.paper.is_empty() { "a4" } else { &options.paper };
-    let started = std::time::Instant::now();
-    let made = pdf::lay_out(&pdf::Note { text: &text, title: &title, path, vault: path.parent() }, &look, &options, paper).and_then(|laid| {
-        let bytes = if png { laid.png(2.)? } else { laid.pdf()? };
-        paths::write_atomic(std::path::Path::new(out), &bytes).map_err(|e| e.to_string())?;
-        Ok((laid.pages(), bytes.len()))
-    });
-    match made {
-        Ok((pages, size)) => {
-            println!("{pages} pages, {} KB, in {:?}", size / 1024, started.elapsed());
-            0
-        }
-        Err(e) => {
-            eprintln!("onyx-core: {e}");
-            1
-        }
-    }
 }
 
 /// What of Obsidian's is in `from`, and with `to` the same copied there as

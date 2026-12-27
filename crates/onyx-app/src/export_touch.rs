@@ -6,11 +6,12 @@
 //! code is one on every system. Its menu entries are left out
 //! (`menu::NOT_HERE`).
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::time::Duration;
 
 use gpui::{AppContext as _, Context, Window};
-use onyx_core::{pdf, vault};
+use file_core::export::{self, Options, Text};
+use onyx_core::vault;
 
 use crate::i18n::{t, tf};
 use crate::shell::Shell;
@@ -38,22 +39,22 @@ impl Shell {
             return;
         }
         let look = crate::fonts::pdf_look(&self.cfg);
-        let options = onyx_core::config::PdfConfig::default();
-        let paper = pdf::paper_of_locale(&sys_locale::get_locale().unwrap_or_default()).to_string();
+        let options = Options { paper: export::paper_of_locale(&sys_locale::get_locale().unwrap_or_default()).into(), ..Default::default() };
         let title = vault::title(&path);
-        let root = self.vault_root().map(Path::to_path_buf);
+        let links = crate::note::links();
         let held = self.text_of_tab(&path, cx);
         let made = cx.background_spawn(async move {
             let text = match held {
                 Some(text) => text,
                 None => vault::read(&path).map_err(|e| e.to_string())?,
             };
-            let laid = pdf::lay_out(&pdf::Note { text: &text, title: &title, path: &path, vault: root.as_deref() }, &look, &options, &paper);
-            let bytes = laid.and_then(|laid| laid.pdf());
+            let of = Text { text: &text, title: &title, path: &path, links: &*links, quarto: false, math: file_core::math::Dialect::Tex };
+            let laid = export::set::lay_out(&of, &look, &options, &options.paper);
+            let bytes = laid.map(|laid| laid.bytes().clone());
             // What Typst keeps is for a sheet's next layout, and there is none.
-            pdf::forget();
+            export::forget();
             let file = shared_dir().map_err(|e| e.to_string())?.join(format!("{}.pdf", title.replace(['/', ':'], "-")));
-            std::fs::write(&file, bytes?).map_err(|e| e.to_string())?;
+            std::fs::write(&file, &*bytes?).map_err(|e| e.to_string())?;
             Ok::<PathBuf, String>(file)
         });
         self.sharing += 1;

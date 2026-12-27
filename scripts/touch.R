@@ -17,8 +17,8 @@ repo <- normalizePath(file.path(dirname(sub("--file=", "", grep("--file=", comma
 sim <- a[1]
 steps <- strsplit(a[2], ";", fixed = TRUE)[[1]]
 vars <- a[-(1:2)]
-work <- file.path(tempdir(), "touch")
-dir.create(work, showWarnings = FALSE)
+work <- file.path(repo, "target", "touch")
+dir.create(work, showWarnings = FALSE, recursive = TRUE)
 built <- file.path(work, "dd")
 run <- list.files(file.path(built, "Build", "Products"), "\\.xctestrun$", full.names = TRUE)
 fresh <- length(run) == 0 || file.mtime(run[1]) < max(file.mtime(list.files(file.path(repo, "scripts", "touch"), recursive = TRUE, full.names = TRUE)))

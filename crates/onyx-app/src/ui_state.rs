@@ -71,17 +71,14 @@ pub struct UiState {
     pub emaki_w: Option<f32>,
     /// The folder the last PDF went to, handed to the export sheet once
     /// (`files`).
-    #[cfg(not(target_os = "ios"))]
     #[serde(skip_serializing)]
     pub export_folder: Option<PathBuf>,
     /// The file browser as it was left: its view, its columns, its places
     /// (`browser.rs`); and the folders it was last used in, the latest
     /// first.
-    #[cfg(not(target_os = "ios"))]
     pub browser: Option<file_browser::Kept>,
     /// How the studio's panes were left: the export sheet's choices, a long
     /// line's wrap.
-    #[cfg(not(target_os = "ios"))]
     pub files: file_view::Kept,
     pub panel_recent: Vec<PathBuf>,
     /// The panel's before that browser: the folders pinned in it and its

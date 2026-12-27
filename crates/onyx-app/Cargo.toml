@@ -10,7 +10,7 @@ name = "Onyx"
 path = "src/main.rs"
 
 [dependencies]
-# A few pictures decoded at a time (`layout::DECODING`), the version gpui
+# A few pictures decoded at a time (`pictures.rs`), the version gpui
 # already builds.
 async-lock = "3"
 # A GIF played a frame at a time (`pictures.rs`), the version the image
@@ -27,7 +27,7 @@ serde_json.workspace = true
 # gpui's official release, with what we changed in vendor/gpui patched in by the root's [patch.crates-io] (vendor/gpui/UPSTREAM.md).
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
-gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c", features = ["tree-sitter-languages"] }
+gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 # The window's text selection layer, to end a drag a swallowed click would leave open.
 gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
@@ -37,33 +37,26 @@ rust-embed = { version = "8", features = ["debug-embed", "include-exclude"] }
 opener = "0.7"
 # The system's preferred languages, for the window's (`i18n::pick`).
 sys-locale = "0.3"
-# A code block's text as the highlighter takes it.
-ropey = "2.0.0-beta.1"
 futures = "0.3"
-# Markdown read for the live preview: every span with where it stands in the text.
-pulldown-cmark = { version = "0.13", default-features = false }
-# A caret steps by grapheme, not by byte or by char.
-unicode-segmentation = "1"
 # A fetched face's file read in place (`fonts::add_fetched`), the version
 # gpui already builds.
 memmap2 = "0.9"
 # The hour, for the vault page's greeting.
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
-# The studio's panel for a folder, a file or a place to save; an iPhone and an iPad ask in the system's own.
-[target.'cfg(not(target_os = "ios"))'.dependencies]
-file-browser = { path = "../file-browser" }
-# What a note and every other file is shown, written in and exported with (`note/`); an iPhone and an iPad keep the editor of their own.
+# What a note and every other file is shown, written in and exported with (`note/`), the same on every system.
 # Without the panes a Word document, a workbook and a deck are written in, and without the formatters: Onyx only looks at such a file, and tidies none up.
 file-core = { path = "../file-core", default-features = false }
 file-view = { path = "../file-view", default-features = false }
+# The studio's panel for a folder, a file or a place to save; an iPhone and an iPad ask in the system's own, and carry how it was left.
+file-browser = { path = "../file-browser" }
+
+[target.'cfg(not(target_os = "ios"))'.dependencies]
+# An iPhone's and an iPad's program is kept under what a phone's network lets through (docs/ios.md, The size), and has neither.
+file-core = { path = "../file-core", default-features = false, features = ["parquet"] }
+file-view = { path = "../file-view", default-features = false, features = ["parquet", "languages"] }
 # The account's name, for the greeting.
 whoami = "1"
-
-# A video or a sound in the preview, played by the system's own web view
-# set in the window (`media.rs`), after Emaki's.
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-wry = "0.57"
 
 [target.'cfg(windows)'.dependencies]
 # Velopack's installer runs the app with a hook to answer at start (`main`).
@@ -97,12 +90,10 @@ foreign-types = "0.5"
 # to set, and the rest is asked of UIKit and Foundation, at the versions
 # gpui already builds.
 [target.'cfg(target_os = "ios")'.dependencies]
-# R's grammar and queries, which the toolkit does not carry (`look::install_languages`).
-tree-sitter-r = "1.3"
 gpui_platform_ios = "0.3.0"
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSFileManager", "NSDictionary", "NSData", "NSArray", "NSMetadata", "NSMetadataAttributes", "NSNotification", "NSPredicate", "NSDate", "NSRange"] }
-objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIResponder", "UIView", "UIWindow", "UIColor", "UIDevice", "UIVisualEffect", "UIVisualEffectView", "UIBlurEffect", "UIGlassEffect", "UIImage", "UIImageView", "UIInterface", "UICornerConfiguration", "UICornerRadius", "UIEditMenuInteraction", "UIInteraction", "UIMenu", "UIMenuElement", "UIAction", "UITextLoupeSession", "UITextChecker", "UIScreen", "UITraitCollection", "block2", "objc2-core-foundation", "objc2-quartz-core"] }
+objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIResponder", "UIView", "UIWindow", "UIColor", "UIDevice", "UIVisualEffect", "UIVisualEffectView", "UIBlurEffect", "UIGlassEffect", "UIImage", "UIImageView", "UIInterface", "UICornerConfiguration", "UICornerRadius", "UIScreen", "UITraitCollection", "block2", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-core-foundation = "0.3"
 objc2-quartz-core = { version = "0.3", features = ["CALayer"] }
 block2 = "0.6"

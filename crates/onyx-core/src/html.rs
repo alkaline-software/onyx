@@ -1,14 +1,6 @@
-//! The HTML a note may hold, read one way for the canvas and for paper.
-//!
-//! Markdown lets HTML stand in a note: a tag among the words (`<br>`,
-//! `<u>`, `<span style="color: red">`) and a whole block (`<table>`,
-//! `<details>`, `<p align="center">`). `read_tag` says what one tag
-//! means. `to_markdown` turns a block into the markdown that reads the
-//! same, tags among the words kept as they are, so the editor and
-//! `pdf.rs` draw it by the road every note takes and cannot differ.
-//!
-//! Nothing here runs anything: a script, a style sheet or a frame is
-//! left out, and an unknown tag stands for its words.
+//! The HTML a note may hold, as far as its links go: a picture or a card alone
+//! on its line written as HTML, which ends its block (`parts`), and a text's
+//! entities. How it is drawn is the panes' (`file-view`).
 
 use std::ops::Range;
 
@@ -159,24 +151,6 @@ pub enum Width {
     Share(u32),
 }
 
-impl Width {
-    /// Its width in a room of `room` pixels.
-    pub fn in_room(self, room: f32) -> f32 {
-        match self {
-            Width::Px(w) => w as f32,
-            Width::Share(n) => room * n as f32 / 100.,
-        }
-    }
-
-    /// As an attribute's value: `300`, or `100%`.
-    pub fn written(self) -> String {
-        match self {
-            Width::Px(w) => w.to_string(),
-            Width::Share(n) => format!("{n}%"),
-        }
-    }
-}
-
 /// What one tag means, written whole with its `<` and `>`.
 pub fn read_tag(tag: &str) -> Tag {
     if tag.starts_with("<!--") {
@@ -299,138 +273,6 @@ pub enum Across {
     End,
 }
 
-/// A block of HTML as markdown, and how it stands.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Block {
-    pub markdown: String,
-    pub across: Across,
-}
-
-#[derive(Debug)]
-enum Node {
-    Text(String),
-    Element { name: String, raw: String, kids: Vec<Node> },
-}
-
-const VOID: &[&str] = &["area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "source", "track", "wbr"];
-const DROPPED: &[&str] = &["script", "style", "head", "title", "iframe", "object", "embed", "video", "audio", "svg", "canvas", "noscript", "template", "form", "select", "textarea", "button"];
-const BLOCKS: &[&str] = &["address", "article", "aside", "blockquote", "center", "dd", "details", "div", "dl", "dt", "figcaption", "figure", "footer", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "li", "main", "nav", "ol", "p", "pre", "section", "summary", "table", "ul"];
-
-/// The tags an opening tag closes where one was left open: `<li>` after
-/// `<li>`, as a page writes them.
-fn closes(open: &str, coming: &str) -> bool {
-    match open {
-        "li" => coming == "li",
-        "dt" | "dd" => matches!(coming, "dt" | "dd"),
-        "td" | "th" => matches!(coming, "td" | "th" | "tr" | "tbody" | "tfoot"),
-        "tr" => matches!(coming, "tr" | "tbody" | "tfoot"),
-        "thead" | "tbody" => matches!(coming, "tbody" | "tfoot"),
-        "p" => BLOCKS.contains(&coming),
-        _ => false,
-    }
-}
-
-/// The tree of a block, as forgiving as a browser: a tag left open ends
-/// with what holds it, and a closing tag with no opening one is passed by.
-fn tree(src: &str) -> Vec<Node> {
-    let mut stack: Vec<(String, String, Vec<Node>)> = vec![(String::new(), String::new(), Vec::new())];
-    fn fold(stack: &mut Vec<(String, String, Vec<Node>)>) {
-        if let Some((name, raw, kids)) = stack.pop() {
-            if let Some(top) = stack.last_mut() {
-                top.2.push(Node::Element { name, raw, kids });
-            }
-        }
-    }
-    let mut at = 0;
-    while at < src.len() {
-        let rest = &src[at..];
-        let Some(lt) = rest.find('<') else {
-            if let Some(top) = stack.last_mut() {
-                top.2.push(Node::Text(rest.to_string()));
-            }
-            break;
-        };
-        if lt > 0 {
-            if let Some(top) = stack.last_mut() {
-                top.2.push(Node::Text(rest[..lt].to_string()));
-            }
-            at += lt;
-            continue;
-        }
-        let end = if rest.starts_with("<!--") { rest.find("-->").map(|e| e + 3) } else { tag_end(rest) };
-        let Some(end) = end else {
-            if let Some(top) = stack.last_mut() {
-                top.2.push(Node::Text("<".to_string()));
-            }
-            at += 1;
-            continue;
-        };
-        let raw = &rest[..end];
-        at += end;
-        match read_tag(raw) {
-            Tag::Comment => {}
-            Tag::Not => {
-                if let Some(top) = stack.last_mut() {
-                    top.2.push(Node::Text(raw.to_string()));
-                }
-            }
-            Tag::Close { name } => {
-                if let Some(depth) = stack.iter().rposition(|(n, _, _)| *n == name) {
-                    if depth > 0 {
-                        while stack.len() > depth {
-                            fold(&mut stack);
-                        }
-                    }
-                }
-            }
-            Tag::Break => {
-                if let Some(top) = stack.last_mut() {
-                    top.2.push(Node::Element { name: "br".to_string(), raw: raw.to_string(), kids: Vec::new() });
-                }
-            }
-            Tag::Image { .. } => {
-                if let Some(top) = stack.last_mut() {
-                    top.2.push(Node::Element { name: "img".to_string(), raw: raw.to_string(), kids: Vec::new() });
-                }
-            }
-            Tag::Open { name, .. } => {
-                while stack.len() > 1 && stack.last().is_some_and(|(open, _, _)| closes(open, &name)) {
-                    fold(&mut stack);
-                }
-                if VOID.contains(&name.as_str()) || raw.ends_with("/>") {
-                    if let Some(top) = stack.last_mut() {
-                        top.2.push(Node::Element { name, raw: raw.to_string(), kids: Vec::new() });
-                    }
-                } else {
-                    stack.push((name, raw.to_string(), Vec::new()));
-                }
-            }
-        }
-    }
-    while stack.len() > 1 {
-        fold(&mut stack);
-    }
-    stack.pop().map(|(_, _, kids)| kids).unwrap_or_default()
-}
-
-/// Where a tag at the start of `s` ends, past a `>` inside a quoted value.
-fn tag_end(s: &str) -> Option<usize> {
-    let mut quote = None;
-    for (i, c) in s.char_indices() {
-        match (quote, c) {
-            (Some(q), _) if c == q => quote = None,
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '>') => return Some(i + 1),
-            _ => {}
-        }
-    }
-    None
-}
-
-fn is_block(node: &Node) -> bool {
-    matches!(node, Node::Element { name, .. } if BLOCKS.contains(&name.as_str()))
-}
-
 /// How a tag asks its block to stand.
 fn across_of(raw: &str, name: &str) -> Option<Across> {
     if name == "center" {
@@ -504,33 +346,6 @@ pub fn picture_line(line: &str) -> Option<PictureLine> {
     Some(PictureLine { src: entities(&src), alt: at + alt.start..at + alt.end, width, across, embed })
 }
 
-/// A picture as a note writes it, from its source, its words, its width
-/// and where it stands. With neither a width nor a place it is markdown,
-/// `![words](src)`; with either it is HTML any app reads: an `<img>` with
-/// its `width`, or for a PDF an `<embed>`, in a `<p align>` when it is
-/// centered or to the right.
-pub fn picture_markup(src: &str, words: &str, width: Option<Width>, across: Across, embed: bool) -> String {
-    if width.is_none() && across == Across::Start {
-        let mut alt = String::new();
-        for c in words.chars() {
-            if matches!(c, '[' | ']' | '\\') {
-                alt.push('\\');
-            }
-            alt.push(c);
-        }
-        return if src.contains([' ', '(', ')', '<', '>']) { format!("![{alt}](<{src}>)") } else { format!("![{alt}]({src})") };
-    }
-    let quoted = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
-    let src = quoted(&src.replace(' ', "%20"));
-    let wide = width.map(|w| format!(" width=\"{}\"", w.written())).unwrap_or_default();
-    let tag = if embed { format!("<embed src=\"{src}\" title=\"{}\"{wide}>", quoted(words)) } else { format!("<img src=\"{src}\" alt=\"{}\"{wide}>", quoted(words)) };
-    match across {
-        Across::Start => tag,
-        Across::Center => format!("<p align=\"center\">{tag}</p>"),
-        Across::End => format!("<p align=\"right\">{tag}</p>"),
-    }
-}
-
 /// How large a link stands as a card on a line of its own, as Craft's
 /// link and file blocks have it (`data-card` on an `<a>`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -544,13 +359,6 @@ pub enum CardSize {
 }
 
 impl CardSize {
-    pub fn written(self) -> &'static str {
-        match self {
-            CardSize::Small => "small",
-            CardSize::Medium => "medium",
-            CardSize::Large => "large",
-        }
-    }
 
     pub fn read(s: &str) -> Option<CardSize> {
         match s.trim().to_ascii_lowercase().as_str() {
@@ -619,20 +427,6 @@ pub fn card_line(line: &str) -> Option<CardLine> {
     Some(CardLine { href, words: at..at + close, size, across: None })
 }
 
-/// A link as a card of a size: `<a href data-card>`, which any app reads
-/// as the link it is, in a `<p align>` when it is centered or to the
-/// right.
-pub fn card_markup(href: &str, words: &str, size: CardSize, across: Across) -> String {
-    let quoted = |s: &str| s.replace('&', "&amp;").replace('"', "&quot;").replace('<', "&lt;").replace('>', "&gt;");
-    let words = words.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    let tag = format!("<a href=\"{}\" data-card=\"{}\">{words}</a>", quoted(&href.replace(' ', "%20")), size.written());
-    match across {
-        Across::Start => tag,
-        Across::Center => format!("<p align=\"center\">{tag}</p>"),
-        Across::End => format!("<p align=\"right\">{tag}</p>"),
-    }
-}
-
 /// Where a note is read in parts by a markdown parser, so a line that is
 /// a picture or a card alone, written as HTML, ends its block of HTML.
 /// Markdown's rule runs a block that opens with a tag alone on its line
@@ -679,334 +473,31 @@ pub fn parts(text: &str, options: pulldown_cmark::Options) -> Vec<Range<usize>> 
     }
 }
 
-/// A link as markdown, `[words](href)`.
-pub fn link_markup(href: &str, words: &str) -> String {
-    let mut text = String::new();
-    for c in words.chars() {
-        if matches!(c, '[' | ']' | '\\') {
-            text.push('\\');
-        }
-        text.push(c);
-    }
-    if href.contains([' ', '(', ')', '<', '>']) {
-        format!("[{text}](<{href}>)")
-    } else {
-        format!("[{text}]({href})")
-    }
-}
-
-/// A picture as markdown, its width after its alt text, as Obsidian
-/// writes one.
-fn picture(raw: &str) -> String {
-    let Tag::Image { src, width, alt } = read_tag(raw) else { return String::new() };
-    let mut words = String::new();
-    if let Some(alt) = raw.get(alt) {
-        escaped(&entities(alt), &mut words);
-    }
-    if let Some(w) = width {
-        words.push_str(&format!("|{}", w.written()));
-    }
-    let src = entities(&src);
-    if src.contains([' ', '(', ')']) {
-        format!("![{words}](<{src}>)")
-    } else {
-        format!("![{words}]({src})")
-    }
-}
-
-/// The words of nodes on one line, tags among the words kept as written.
-fn inline(nodes: &[Node], out: &mut String) {
-    for node in nodes {
-        match node {
-            Node::Text(text) => {
-                let mut space = false;
-                let text = entities(text);
-                let mut piece = String::new();
-                for c in text.chars() {
-                    if c.is_ascii_whitespace() {
-                        space = true;
-                    } else {
-                        if space && !(piece.is_empty() && (out.is_empty() || out.ends_with(' ') || out.ends_with('\n'))) {
-                            piece.push(' ');
-                        }
-                        space = false;
-                        piece.push(c);
-                    }
-                }
-                if space && !piece.is_empty() {
-                    piece.push(' ');
-                } else if space && !out.is_empty() && !out.ends_with(' ') {
-                    out.push(' ');
-                }
-                escaped(&piece, out);
-            }
-            Node::Element { name, raw, kids } => match name.as_str() {
-                "br" => out.push_str("<br>"),
-                "img" => out.push_str(&picture(raw)),
-                n if DROPPED.contains(&n) => {}
-                _ => {
-                    let keep = matches!(read_tag(raw), Tag::Open { style, .. } if style != Style::Plain);
-                    if keep {
-                        out.push_str(&raw.replace('\n', " "));
-                    }
-                    inline(kids, out);
-                    if keep {
-                        out.push_str(&format!("</{name}>"));
-                    }
-                }
-            },
-        }
-    }
-}
-
-fn plain_text(nodes: &[Node], out: &mut String) {
-    for node in nodes {
-        match node {
-            Node::Text(t) => out.push_str(&entities(t)),
-            Node::Element { name, kids, .. } if name == "br" && kids.is_empty() => out.push('\n'),
-            Node::Element { kids, .. } => plain_text(kids, out),
-        }
-    }
-}
-
-struct Writer {
-    across: Option<Across>,
-}
-
-impl Writer {
-    /// A run of nodes as blocks: words between blocks are a paragraph.
-    fn blocks(&mut self, nodes: &[Node], out: &mut Vec<String>) {
-        let mut words: Vec<&[Node]> = Vec::new();
-        let mut from = 0;
-        for (i, node) in nodes.iter().enumerate() {
-            if is_block(node) {
-                if from < i {
-                    words.push(&nodes[from..i]);
-                }
-                for run in words.drain(..) {
-                    paragraph(run, out);
-                }
-                self.block(node, out);
-                from = i + 1;
-            }
-        }
-        if from < nodes.len() {
-            paragraph(&nodes[from..], out);
-        }
-    }
-
-    fn block(&mut self, node: &Node, out: &mut Vec<String>) {
-        let Node::Element { name, raw, kids } = node else { return };
-        if self.across.is_none() {
-            self.across = across_of(raw, name);
-        }
-        match name.as_str() {
-            "h1" | "h2" | "h3" | "h4" | "h5" | "h6" => {
-                let level = name[1..].parse::<usize>().unwrap_or(1);
-                let mut words = String::new();
-                inline(kids, &mut words);
-                let words = words.trim();
-                if !words.is_empty() {
-                    out.push(format!("{} {words}", "#".repeat(level)));
-                }
-            }
-            "hr" => out.push("---".to_string()),
-            "ul" | "ol" => {
-                let mut lines = Vec::new();
-                list(name == "ol", kids, 0, &mut lines);
-                if !lines.is_empty() {
-                    out.push(lines.join("\n"));
-                }
-            }
-            "blockquote" => {
-                let mut inner = Vec::new();
-                self.blocks(kids, &mut inner);
-                let text = inner.join("\n\n");
-                if !text.is_empty() {
-                    out.push(text.lines().map(|l| if l.is_empty() { ">".to_string() } else { format!("> {l}") }).collect::<Vec<_>>().join("\n"));
-                }
-            }
-            "pre" => {
-                let mut code = String::new();
-                plain_text(kids, &mut code);
-                let lang = kids.iter().find_map(|k| match k {
-                    Node::Element { name, raw, .. } if name == "code" => raw.split("language-").nth(1).map(|r| r.chars().take_while(|c| c.is_alphanumeric() || matches!(c, '-' | '+' | '#')).collect::<String>()),
-                    _ => None,
-                });
-                let fence = "`".repeat(code.lines().map(|l| l.chars().take_while(|c| *c == '`').count()).max().unwrap_or(0).max(2) + 1);
-                out.push(format!("{fence}{}\n{}\n{fence}", lang.unwrap_or_default(), code.trim_matches('\n')));
-            }
-            "table" => {
-                if let Some(table) = table(kids) {
-                    out.push(table);
-                }
-            }
-            "details" => {
-                for kid in kids {
-                    if let Node::Element { name, kids: inner, .. } = kid {
-                        if name == "summary" {
-                            let mut words = String::new();
-                            inline(inner, &mut words);
-                            out.push(format!("**▾ {}**", words.trim()));
-                        }
-                    }
-                }
-                let rest: Vec<&Node> = kids.iter().filter(|k| !matches!(k, Node::Element { name, .. } if name == "summary")).collect();
-                for node in rest {
-                    self.blocks(std::slice::from_ref(node), out);
-                }
-            }
-            "summary" => {
-                let mut words = String::new();
-                inline(kids, &mut words);
-                out.push(format!("**▾ {}**", words.trim()));
-            }
-            n if DROPPED.contains(&n) => {}
-            _ => self.blocks(kids, out),
-        }
-    }
-}
-
-fn paragraph(nodes: &[Node], out: &mut Vec<String>) {
-    let mut words = String::new();
-    inline(nodes, &mut words);
-    let words = words.trim();
-    if words.is_empty() || words.split("<br>").all(|w| w.trim().is_empty()) {
-        return;
-    }
-    // Lines of the paragraph; `<br>` is kept, so the words stay one block.
-    out.push(words.to_string());
-}
-
-fn list(ordered: bool, nodes: &[Node], depth: usize, lines: &mut Vec<String>) {
-    let mut n = 0;
-    for node in nodes {
-        let Node::Element { name, kids, .. } = node else { continue };
-        if name != "li" {
-            continue;
-        }
-        n += 1;
-        let marker = if ordered { format!("{n}. ") } else { "- ".to_string() };
-        let pad = " ".repeat(depth);
-        let mut words = String::new();
-        let lower: Vec<&Node> = kids.iter().filter(|k| matches!(k, Node::Element { name, .. } if name == "ul" || name == "ol")).collect();
-        let upper: Vec<&Node> = kids.iter().filter(|k| !matches!(k, Node::Element { name, .. } if name == "ul" || name == "ol")).collect();
-        for k in upper {
-            inline(std::slice::from_ref(k), &mut words);
-        }
-        lines.push(format!("{pad}{marker}{}", words.trim()));
-        for k in lower {
-            if let Node::Element { name, kids, .. } = k {
-                list(name == "ol", kids, depth + marker.len(), lines);
-            }
-        }
-    }
-}
-
-/// The rows of a table as a pipe table, the first row its head. Each
-/// column aligned as its first cell asks.
-fn table(nodes: &[Node]) -> Option<String> {
-    fn rows<'a>(nodes: &'a [Node], out: &mut Vec<&'a [Node]>) {
-        for node in nodes {
-            if let Node::Element { name, kids, .. } = node {
-                match name.as_str() {
-                    "tr" => out.push(kids),
-                    "thead" | "tbody" | "tfoot" => rows(kids, out),
-                    _ => {}
-                }
-            }
-        }
-    }
-    let mut found = Vec::new();
-    rows(nodes, &mut found);
-    let mut lines: Vec<Vec<String>> = Vec::new();
-    let mut aligns: Vec<Option<Across>> = Vec::new();
-    for row in found {
-        let mut cells = Vec::new();
-        for cell in row {
-            let Node::Element { name, raw, kids } = cell else { continue };
-            if name != "td" && name != "th" {
-                continue;
-            }
-            if lines.is_empty() {
-                aligns.push(across_of(raw, name));
-            }
-            let mut words = String::new();
-            for kid in kids {
-                if is_block(kid) {
-                    if let Node::Element { kids: inner, .. } = kid {
-                        if !words.is_empty() {
-                            words.push_str("<br>");
-                        }
-                        inline(inner, &mut words);
-                    }
-                } else {
-                    inline(std::slice::from_ref(kid), &mut words);
-                }
-            }
-            cells.push(words.trim().replace('\n', "<br>"));
-        }
-        if !cells.is_empty() {
-            lines.push(cells);
-        }
-    }
-    let columns = lines.iter().map(Vec::len).max()?;
-    let mut text = String::new();
-    for (ix, line) in lines.iter().enumerate() {
-        let mut cells = line.clone();
-        cells.resize(columns, String::new());
-        text.push_str(&format!("| {} |\n", cells.join(" | ")));
-        if ix == 0 {
-            let marks: Vec<&str> = (0..columns)
-                .map(|c| match aligns.get(c).copied().flatten() {
-                    Some(Across::Center) => ":---:",
-                    Some(Across::End) => "---:",
-                    Some(Across::Start) => ":---",
-                    None => "---",
-                })
-                .collect();
-            text.push_str(&format!("| {} |\n", marks.join(" | ")));
-        }
-    }
-    Some(text.trim_end().to_string())
-}
-
-/// A block of HTML as the markdown that reads the same.
-pub fn to_markdown(src: &str) -> Block {
-    let nodes = tree(src);
-    let mut writer = Writer { across: None };
-    let mut out = Vec::new();
-    writer.blocks(&nodes, &mut out);
-    Block { markdown: out.join("\n\n"), across: writer.across.unwrap_or_default() }
-}
-
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_picture_line_is_read_as_it_is_written() {
-        use super::{picture_line, picture_markup, Across, Width};
-        let line = picture_markup("../.onyx/assets/a b.png", "A \"cat\"", Some(Width::Px(480)), Across::Center, false);
-        assert_eq!(line, "<p align=\"center\"><img src=\"../.onyx/assets/a%20b.png\" alt=\"A &quot;cat&quot;\" width=\"480\"></p>");
-        let p = picture_line(&line).unwrap();
-        assert_eq!((p.src.as_str(), p.width, p.across, p.embed), ("../.onyx/assets/a%20b.png", Some(Width::Px(480)), Some(Across::Center), false));
-        assert_eq!(&line[p.alt.clone()], "A &quot;cat&quot;");
-        let right = picture_markup("x.pdf", "Plan", None, Across::End, true);
-        assert_eq!(right, "<p align=\"right\"><embed src=\"x.pdf\" title=\"Plan\"></p>");
-        let p = picture_line(&format!("  {right}")).unwrap();
-        assert_eq!((p.across, p.embed, p.width), (Some(Across::End), true, None));
-        assert_eq!(&format!("  {right}")[p.alt.clone()], "Plan");
-        let alone = picture_markup("a.png", "a", Some(Width::Px(200)), Across::Start, false);
-        assert_eq!(alone, "<img src=\"a.png\" alt=\"a\" width=\"200\">");
-        assert_eq!(picture_line(&alone).unwrap().across, None);
-        assert_eq!(picture_markup("a b.png", "a [1]", None, Across::Start, false), "![a \\[1\\]](<a b.png>)");
-        // Full: a share of the words' width, as any app reads it.
-        let full = picture_markup("a.png", "a", Some(Width::Share(100)), Across::Start, false);
-        assert_eq!(full, "<img src=\"a.png\" alt=\"a\" width=\"100%\">");
-        assert_eq!(picture_line(&full).unwrap().width, Some(Width::Share(100)));
+        let line = "  <p align=\"right\"><embed src=\"x.pdf\" title=\"Plan\"></p>";
+        let p = picture_line(line).unwrap();
+        assert_eq!((p.src.as_str(), p.across, p.embed, p.width, &line[p.alt.clone()]), ("x.pdf", Some(Across::End), true, None, "Plan"));
+        assert_eq!(picture_line("<img src=\"a.png\" alt=\"a\" width=\"200\">").unwrap().across, None);
         assert_eq!(picture_line("<img src=\"a.png\" style=\"width: 50%\">").unwrap().width, Some(Width::Share(50)));
         assert!(picture_line("<p align=\"center\"><img src=\"a.png\"> and words</p>").is_none());
         assert!(picture_line("<img src=\"a.png\"> words").is_none());
         assert!(picture_line("<span><img src=\"a.png\"></span>").is_none());
+    }
+
+    #[test]
+    fn a_card_line_is_read_as_it_is_written() {
+        let line = "  <a href=\"https://craft.do/a%20b?x=1&amp;y=2\" data-card=\"medium\">Craft &amp; co</a>";
+        let c = card_line(line).unwrap();
+        assert_eq!((c.href.as_str(), c.size, &line[c.words.clone()]), ("https://craft.do/a%20b?x=1&y=2", CardSize::Medium, "Craft &amp; co"));
+        assert_eq!(card_line("<p align=\"center\"><a href=\"x.pdf\" data-card=\"large\">Plan</a></p>").unwrap().across, Some(Across::Center));
+        for no in ["<a href=\"x.pdf\">x.pdf</a>", "<a href=\"x.pdf\" data-card=\"huge\">x</a>", "<a href=\"x.pdf\" data-card=\"small\">x</a> and words", "<a href=\"x.pdf\" data-card=\"small\"><b>x</b></a>"] {
+            assert!(card_line(no).is_none(), "{no}");
+        }
     }
 
     #[test]
@@ -1019,29 +510,6 @@ mod tests {
         assert_eq!(heads, 2);
         assert_eq!(super::parts("<div>\nwords\n</div>", Options::empty()), vec![0..18]);
     }
-
-    #[test]
-    fn a_card_line_is_read_as_it_is_written() {
-        use super::{card_line, card_markup, link_markup, Across, CardSize};
-        let line = card_markup("https://craft.do/a b?x=1&y=2", "Craft & co", CardSize::Medium, Across::Start);
-        assert_eq!(line, "<a href=\"https://craft.do/a%20b?x=1&amp;y=2\" data-card=\"medium\">Craft &amp; co</a>");
-        let c = card_line(&format!("  {line}")).unwrap();
-        assert_eq!((c.href.as_str(), c.size), ("https://craft.do/a%20b?x=1&y=2", CardSize::Medium));
-        assert_eq!(&format!("  {line}")[c.words.clone()], "Craft &amp; co");
-        assert_eq!(card_line("<a data-card=\"small\" href=\"x.pdf\">x.pdf</a>").unwrap().size, CardSize::Small);
-        assert!(card_line("<a href=\"x.pdf\">x.pdf</a>").is_none());
-        assert!(card_line("<a href=\"x.pdf\" data-card=\"huge\">x</a>").is_none());
-        assert!(card_line("<a href=\"x.pdf\" data-card=\"small\">x</a> and words").is_none());
-        assert!(card_line("<a href=\"x.pdf\" data-card=\"small\"><b>x</b></a>").is_none());
-        assert_eq!(link_markup("a b.pdf", "Plan [1]"), "[Plan \\[1\\]](<a b.pdf>)");
-        let placed = card_markup("x.pdf", "Plan", CardSize::Large, Across::Center);
-        assert_eq!(placed, "<p align=\"center\"><a href=\"x.pdf\" data-card=\"large\">Plan</a></p>");
-        let c = card_line(&placed).unwrap();
-        assert_eq!((c.size, c.across, &placed[c.words.clone()]), (CardSize::Large, Some(Across::Center), "Plan"));
-        assert!(card_line("<p><a href=\"x.pdf\" data-card=\"large\">Plan</a> more</p>").is_none());
-    }
-
-    use super::*;
 
     #[test]
     fn a_tag_says_what_it_does() {
@@ -1074,54 +542,5 @@ mod tests {
     #[test]
     fn entities_are_written_out() {
         assert_eq!(entities("a &amp; b &lt;c&gt; &#65;&#x42; &nope; & d"), "a & b <c> AB &nope; & d");
-    }
-
-    #[test]
-    fn a_block_becomes_the_markdown_that_reads_the_same() {
-        assert_eq!(to_markdown("<h2>Title <b>x</b></h2>\n<p>One *two*</p>").markdown, "## Title <b>x</b>\n\nOne \\*two\\*");
-        assert_eq!(to_markdown("<ul>\n<li>a<li>b\n<ul><li>c</li></ul></li></ul>").markdown, "- a\n- b\n  - c");
-        assert_eq!(to_markdown("<ol><li>a</li><li>b</li></ol>").markdown, "1. a\n2. b");
-        assert_eq!(to_markdown("<blockquote><p>a</p><p>b</p></blockquote>").markdown, "> a\n>\n> b");
-        assert_eq!(to_markdown("<pre><code class=\"language-rust\">let a = 1;\n</code></pre>").markdown, "```rust\nlet a = 1;\n```");
-        assert_eq!(to_markdown("<hr>").markdown, "---");
-        assert_eq!(to_markdown("<!-- only a note -->").markdown, "");
-        assert_eq!(to_markdown("</div>").markdown, "");
-    }
-
-    #[test]
-    fn a_table_becomes_a_pipe_table() {
-        let t = "<table><thead><tr><th align=\"center\">A</th><th>B</th></tr></thead><tbody><tr><td>1<br>2</td><td>x|y</td></tr><tr><td>only</td></tr></tbody></table>";
-        assert_eq!(to_markdown(t).markdown, "| A | B |\n| :---: | --- |\n| 1<br>2 | x\\|y |\n| only |  |");
-    }
-
-    #[test]
-    fn a_block_knows_how_it_stands() {
-        let b = to_markdown(r#"<p align="center"><img src="a.png" width="200" alt="x"></p>"#);
-        assert_eq!(b.markdown, "![x|200](a.png)");
-        assert_eq!(b.across, Across::Center);
-        assert_eq!(to_markdown("<center>words</center>").across, Across::Center);
-        assert_eq!(to_markdown(r#"<div style="text-align: right">words</div>"#).across, Across::End);
-    }
-
-    #[test]
-    fn what_could_run_is_left_out() {
-        let b = to_markdown("<script>alert(1)</script><style>p{}</style><iframe src=x></iframe><p onclick=\"x()\">words</p>");
-        assert_eq!(b.markdown, "words");
-    }
-
-    #[test]
-    fn details_show_their_summary_and_their_words() {
-        assert_eq!(to_markdown("<details><summary>More</summary>Inside</details>").markdown, "**▾ More**\n\nInside");
-    }
-
-    #[test]
-    fn broken_html_loses_nothing_and_never_panics() {
-        assert_eq!(to_markdown("<p>one<p>two").markdown, "one\n\ntwo");
-        assert_eq!(to_markdown("<b>open").markdown, "<b>open</b>");
-        assert_eq!(to_markdown("a < b").markdown, "a \\< b");
-        for s in ["<", "<a", "<a href=\"", "<!--", "</", "<>", "<é>", "<a é=é>", "&", "&#xffffffff;", "<td>", "</td>"] {
-            let _ = to_markdown(s);
-            let _ = read_tag(s);
-        }
     }
 }

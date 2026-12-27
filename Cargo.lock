@@ -856,16 +856,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "atoi_simd"
-version = "0.18.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f3cdb3708a128e559a30fb830e8a77a5022ee6902806925c216658652b452a44"
-dependencies = [
- "debug_unsafe",
- "rustversion",
-]
-
-[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2052,23 +2042,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "calamine"
-version = "0.36.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5fa68281b1a76b54a62156474adb06bb380a67e07dd60656e3217152b42183f3"
-dependencies = [
- "atoi_simd",
- "byteorder",
- "codepage",
- "encoding_rs",
- "fast-float2",
- "log",
- "quick-xml 0.41.0",
- "serde",
- "zip 8.6.0",
-]
-
-[[package]]
 name = "calloop"
 version = "0.14.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2405,15 +2378,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0fa961b519f0b462e3a3b4a34b64d119eeaca1d59af726fe450bbba07a9fc0a1"
 dependencies = [
  "thiserror 2.0.21",
-]
-
-[[package]]
-name = "codepage"
-version = "0.1.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdff162541cd8b79de82e2edcc7eff3a8c2a6dc3d75152636028f96d93de3b26"
-dependencies = [
- "encoding_rs",
 ]
 
 [[package]]
@@ -3528,12 +3492,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "da220af51a1a335e9a930beaaef53d261e41ea9eecfb3d973a3ddae1a7284b9c"
 
 [[package]]
-name = "debug_unsafe"
-version = "0.1.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eed2c4702fa172d1ce21078faa7c5203e69f5394d48cc436d25928394a867a2"
-
-[[package]]
 name = "deckcraft-anim"
 version = "0.6.0"
 source = "git+https://github.com/storytold/deckcraft?rev=0ec0cc5e815caea982a7deec51bc437f3ba187ad#0ec0cc5e815caea982a7deec51bc437f3ba187ad"
@@ -4632,12 +4590,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "fast-float2"
-version = "0.2.4"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c6e8948ce679d00a02a94739ea185595dca7118ed04feb991127e443bd3d761f"
-
-[[package]]
 name = "fastrand"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4834,6 +4786,7 @@ dependencies = [
  "objc2-core-foundation",
  "objc2-core-video",
  "objc2-foundation 0.3.2",
+ "objc2-ui-kit",
  "opener",
  "pulldown-cmark",
  "raw-window-handle",
@@ -9719,54 +9672,35 @@ dependencies = [
  "objc2-ui-kit",
  "onyx-core",
  "opener",
- "pulldown-cmark",
  "raw-window-handle",
  "resvg 0.49.0",
- "ropey",
  "rust-embed",
  "serde",
  "serde_json",
  "sys-locale",
- "tree-sitter-r",
- "unicode-segmentation",
  "velopack",
  "whoami",
  "winresource",
- "wry",
 ]
 
 [[package]]
 name = "onyx-core"
 version = "1.1.0"
 dependencies = [
- "anyhow",
- "calamine",
- "comemo",
  "dirs 5.0.1",
- "fontdb 0.23.0",
- "harper-core",
- "hayro 0.7.1",
  "image",
  "libc",
- "mitex",
  "notify",
  "objc2 0.6.4",
  "objc2-foundation 0.3.2",
  "pulldown-cmark",
- "quick-xml 0.41.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",
- "similar",
  "tempfile",
  "trash",
- "typst",
- "typst-layout",
- "typst-pdf",
- "typst-render",
  "unicode-normalization",
  "ureq 2.12.1",
- "url",
  "velopack",
  "zip 8.6.0",
 ]
@@ -10338,15 +10272,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pixglyph"
-version = "0.6.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47945e80a49d08350e4a007ac4294c6498d23956c18ea5e6ff480dc93d31643c"
-dependencies = [
- "ttf-parser",
-]
-
-[[package]]
 name = "pkg-config"
 version = "0.3.34"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -10738,7 +10663,6 @@ version = "0.41.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e660451e55124f798a69a5af3f49ccfbefbd41910eefd25caf2393e1f3473ec1"
 dependencies = [
- "encoding_rs",
  "memchr",
 ]
 
@@ -14636,29 +14560,6 @@ dependencies = [
  "typst-library",
  "typst-macros",
  "typst-syntax",
- "typst-timing",
- "typst-utils",
-]
-
-[[package]]
-name = "typst-render"
-version = "0.15.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "de8a657a5fa5b9b7d3d458f482978674de910b54889d46f3bb55ca89f570f83e"
-dependencies = [
- "bytemuck",
- "comemo",
- "hayro 0.7.1",
- "image",
- "libm",
- "pixglyph",
- "resvg 0.47.0",
- "tiny-skia",
- "ttf-parser",
- "typst-assets",
- "typst-layout",
- "typst-library",
- "typst-macros",
  "typst-timing",
  "typst-utils",
 ]

@@ -146,7 +146,7 @@ pub fn add_fetched(key: &str, cx: &mut App) {
     if faces.is_empty() {
         return;
     }
-    onyx_core::pdf::carry(&faces);
+    file_core::export::carry(&faces);
     if let Err(e) = cx.text_system().add_fonts(faces.into_iter().map(Cow::Borrowed).collect()) {
         eprintln!("onyx: {key} did not load: {e}");
         return;
@@ -222,7 +222,6 @@ fn system_fallbacks(serif: bool) -> &'static [&'static str] {
 /// The CJK face the notes are set in, known to the system too: the panes set
 /// it behind the words' face, and a face behind another is found by name among
 /// those Core Text knows, never among the app's own.
-#[cfg(not(target_os = "ios"))]
 pub fn carry_cjk(family: &str) {
     static DONE: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
     let Some(face) = CJK.iter().find(|f| f.family == family) else { return };
@@ -245,7 +244,7 @@ pub fn carry_cjk(family: &str) {
 /// faces where it names one, else the note's, each with its Chinese face
 /// behind it as the editor has it, and the accent's light shades.
 #[cfg(target_os = "ios")]
-pub fn pdf_look(cfg: &onyx_core::config::Config) -> onyx_core::pdf::Look {
+pub fn pdf_look(cfg: &onyx_core::config::Config) -> file_core::export::Look {
     let (e, o) = (&cfg.editor, &cfg.pdf);
     let words = if o.face.is_empty() { text_family(&e.text_face, &e.text_custom) } else { text_family(&o.face, "") };
     let code = if o.mono.is_empty() { mono_family(&e.mono_face, &e.mono_custom) } else { mono_family(&o.mono, "") };
@@ -255,7 +254,7 @@ pub fn pdf_look(cfg: &onyx_core::config::Config) -> onyx_core::pdf::Look {
         own.into_iter().chain([cjk_family(&e.cjk_face, serif).to_string()]).collect::<Vec<_>>()
     };
     let accent = crate::look::accent(&cfg.app.accent);
-    onyx_core::pdf::Look {
+    file_core::export::Look {
         words: std::iter::once(words.to_string()).chain(behind(serif)).collect(),
         code: std::iter::once(code.to_string()).chain(behind(false)).collect(),
         fallbacks: system_fallbacks(serif).iter().map(|f| f.to_string()).collect(),
@@ -267,10 +266,9 @@ pub fn pdf_look(cfg: &onyx_core::config::Config) -> onyx_core::pdf::Look {
 /// Load the carried faces, and the fetched ones that are here. Called
 /// once at start.
 pub fn install(cx: &mut App) {
-    onyx_core::pdf::carry(FACES);
+    file_core::export::carry(FACES);
     let faces = FACES.iter().map(|b| Cow::Borrowed(*b));
     // What a formula is set in.
-    #[cfg(not(target_os = "ios"))]
     let faces = faces.chain([Cow::Borrowed(file_core::math::FACE)]);
     let faces = faces.collect();
     if let Err(e) = cx.text_system().add_fonts(faces) {
@@ -524,32 +522,11 @@ pub fn system_families_of(names: Vec<String>) -> Families {
     Families { cjk: all.clone(), mono: all.clone(), all, native: Default::default() }
 }
 
-fn u16_at(data: &[u8], at: usize) -> Option<u16> {
-    data.get(at..at + 2).map(|b| u16::from_be_bytes([b[0], b[1]]))
-}
-
-/// A name of a `name` table by its id, in the first of `langs` it has.
-fn name_of(name: &[u8], id: u16, langs: &[u16]) -> Option<String> {
-    let (count, strings) = (u16_at(name, 2)? as usize, u16_at(name, 4)? as usize);
-    let mut found: Vec<(usize, String)> = Vec::new();
-    for ix in 0..count {
-        let rec = 6 + ix * 12;
-        let (platform, lang, nid) = (u16_at(name, rec)?, u16_at(name, rec + 4)?, u16_at(name, rec + 6)?);
-        if nid != id || platform == 1 {
-            continue;
-        }
-        let (len, at) = (u16_at(name, rec + 8)? as usize, strings + u16_at(name, rec + 10)? as usize);
-        let Some(raw) = name.get(at..at + len) else { continue };
-        let text = String::from_utf16_lossy(&raw.chunks_exact(2).map(|b| u16::from_be_bytes([b[0], b[1]])).collect::<Vec<_>>());
-        found.push((langs.iter().position(|l| *l == lang).unwrap_or(langs.len()), text));
-    }
-    found.into_iter().min_by_key(|(rank, _)| *rank).map(|(_, text)| text)
-}
-
 /// What a family is called in Chinese, Japanese or Korean where its file
 /// says, the window's language first: none where that is the English.
 #[cfg(target_os = "macos")]
 fn native_of(name: &[u8]) -> Option<String> {
+    use file_view::fonts::name_of;
     const HANS: &[u16] = &[0x804, 0x1004];
     const HANT: &[u16] = &[0x404, 0xC04, 0x1404];
     const JA: &[u16] = &[0x411];
@@ -570,22 +547,15 @@ fn native_of(name: &[u8]) -> Option<String> {
 
 /// The family code among words is set in for the mono family `family`: its
 /// smaller cut once made (`cut_mono`), else none.
-#[cfg(not(target_os = "ios"))]
 pub fn inline_family(family: &str) -> Option<SharedString> {
     file_view::fonts::inline_family(family)
 }
 
 /// The smaller cut of the mono family in use, made once.
-#[cfg(not(target_os = "ios"))]
 pub fn cut_mono(family: &str, cx: &mut App) {
     file_view::fonts::cut_mono(family, FACES, cx);
 }
 
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod cut;
-#[cfg(target_os = "ios")]
-pub use cut::{cut_mono, inline_family};
 
 #[cfg(test)]
 mod tests {

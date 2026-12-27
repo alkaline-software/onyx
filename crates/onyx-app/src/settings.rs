@@ -585,7 +585,7 @@ impl Shell {
                                     .relative()
                                     .flex_1()
                                     .min_h_0()
-                                    .child(v_flex().id("settings-body").flex_1().min_h_0().relative().top(self.scrollers.stretch_of(&self.settings_scroll)).overflow_y_scroll().track_scroll(&self.settings_scroll).px(page_x).pt(px(2.)).pb(px(24.) + if narrow { crate::widgets::reach().1 } else { px(0.) }).child(page_in(format!("page-{section}"), v_flex().gap(px(18.)).children(rows))))
+                                    .child(v_flex().id("settings-body").flex_1().min_h_0().relative().top(self.scrollers.stretches.of(&self.settings_scroll)).overflow_y_scroll().track_scroll(&self.settings_scroll).px(page_x).pt(px(2.)).pb(px(24.) + if narrow { crate::widgets::reach().1 } else { px(0.) }).child(page_in(format!("page-{section}"), v_flex().gap(px(18.)).children(rows))))
                                     .vertical_scrollbar(&self.settings_scroll)
                             }),
                     ),
@@ -1836,7 +1836,7 @@ impl Shell {
     /// General, Text's spelling and grammar: what it reads in, and the
     /// check on or off, on one row.
     /// English is read here, for grammar too; the others are the system's
-    /// spelling (`docs/editor.md`).
+    /// spelling (`crates/file-view/docs/editor.md`).
     fn spelling_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let on = self.cfg.editor.check_writing;

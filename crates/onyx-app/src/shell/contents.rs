@@ -629,7 +629,7 @@ impl Draw<'_, '_> {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretch_of(scroll)).overflow_y_scroll().track_scroll(scroll).child(body.h(px(y + self.s.pad))))
+                    .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).child(body.h(px(y + self.s.pad))))
                     .child(super::edge_fade(scroll, self.ground, true, px(0.)))
                     // Square: the frame's own corners are drawn over it.
                     .child(super::edge_fade(scroll, self.ground, false, px(0.)))

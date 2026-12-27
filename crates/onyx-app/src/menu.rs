@@ -33,11 +33,10 @@ use std::time::{Duration, Instant};
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
 use gpui_component::scroll::ScrollableElement as _;
-use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use crate::i18n::t;
-use crate::widgets::{chosen, float_shadow_at, ground, hover_layer, lift, lit, mix, swallow_click, Flyout, Lights as _, MENU_IN, MENU_OUT};
+use crate::widgets::{float_shadow_at, ground, hover_layer, lift, swallow_click, Flyout, Lights as _, MENU_IN, MENU_OUT};
 
 /// One line of a menu.
 #[derive(Clone)]
@@ -50,11 +49,6 @@ pub enum Entry {
     Of { id: SharedString, icon: &'static str, label: SharedString, color: crate::widgets::Gem },
     /// A choice that takes something away, last and in the danger's ink.
     Danger { id: SharedString, icon: &'static str, label: SharedString },
-    /// Choices of one kind in one row, as icons after the kind's name:
-    /// how a link shows, a size, a place. Each icon's words come with
-    /// the pointer, and the one chosen stands lit.
-    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-    Icons { label: SharedString, items: Vec<Tool> },
     /// A vault, with its mark in the icon's place (`library::Badge`).
     /// `place` is where it is kept, pale at the line's end.
     Mark { id: SharedString, mark: crate::shell::library::Badge, label: SharedString, place: SharedString, chosen: bool },
@@ -71,41 +65,24 @@ pub enum Entry {
     Rule,
 }
 
-/// One icon of a row of `Entry::Icons`.
-#[derive(Clone)]
-pub struct Tool {
-    pub id: SharedString,
-    pub icon: &'static str,
-    pub label: SharedString,
-    pub chosen: bool,
-}
-
-impl Tool {
-    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-    pub fn new(id: impl Into<SharedString>, icon: &'static str, label: impl Into<SharedString>, chosen: bool) -> Self {
-        Tool { id: id.into(), icon, label: label.into(), chosen }
-    }
-}
-
 impl Entry {
     fn id(&self) -> Option<&SharedString> {
         match self {
             Entry::Choice { id, .. } | Entry::Of { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
-            Entry::Icons { .. } | Entry::Place { .. } | Entry::Rule => None,
+            Entry::Place { .. } | Entry::Rule => None,
         }
     }
 
     fn label(&self) -> Option<&SharedString> {
         match self {
-            Entry::Choice { label, .. } | Entry::Of { label, .. } | Entry::Danger { label, .. } | Entry::Icons { label, .. } | Entry::Mark { label, .. } | Entry::More { label, .. } | Entry::At { label, .. } => Some(label),
+            Entry::Choice { label, .. } | Entry::Of { label, .. } | Entry::Danger { label, .. } | Entry::Mark { label, .. } | Entry::More { label, .. } | Entry::At { label, .. } => Some(label),
             Entry::Quiet { .. } | Entry::Place { .. } | Entry::Rule => None,
         }
     }
 
-    /// What the stop `at` of it is answered by.
-    fn answer(&self, at: usize) -> Option<SharedString> {
+    /// What it is answered by, where a press on it is an answer.
+    fn answer(&self) -> Option<SharedString> {
         match self {
-            Entry::Icons { items, .. } => items.get(at).map(|t| t.id.clone()),
             Entry::Quiet { .. } | Entry::More { .. } => None,
             _ => self.id().cloned(),
         }
@@ -200,24 +177,20 @@ pub struct Menu {
     pub born: std::cell::Cell<Option<Instant>>,
     second: Rc<RefCell<Second>>,
     /// The stop the keys are on, and in the second menu when they are there.
-    lit: Rc<Cell<Option<Stop>>>,
-    deep: Rc<Cell<Option<Stop>>>,
+    lit: Rc<Cell<Option<usize>>>,
+    deep: Rc<Cell<Option<usize>>>,
     /// What takes the keys, from its first draw until it is put away.
     keys: Rc<RefCell<Option<Subscription>>>,
     /// Where its lines are scrolled to, where it has more than its room.
     rows: ScrollHandle,
 }
 
-/// Where the keys stop: a line, and which icon of it, the first in a line
-/// that has none.
-type Stop = (usize, usize);
-
 /// What a key does in a menu.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Struck {
-    /// The keys are on this stop now.
-    To(Stop),
-    Take(Stop),
+    /// The keys are on this line now.
+    To(usize),
+    Take(usize),
     /// Into the menu this line opens.
     Into(usize),
     /// Back to the menu this one is of, or away.
@@ -229,57 +202,40 @@ enum Struck {
     Past,
 }
 
-/// How many stops a line has.
-fn stops(e: &Entry) -> usize {
-    match e {
-        Entry::Rule | Entry::Place { .. } | Entry::Quiet { .. } => 0,
-        Entry::Icons { items, .. } => items.len(),
-        _ => 1,
-    }
+/// Whether the keys stop at a line.
+fn stops(e: &Entry) -> bool {
+    !matches!(e, Entry::Rule | Entry::Place { .. } | Entry::Quiet { .. })
 }
 
-/// What a key does among a menu's lines, `lit` being the stop it is on.
-fn by_key(entries: &[Entry], lit: Option<Stop>, key: &Keystroke) -> Struck {
+/// What a key does among a menu's lines, `lit` being the one it is on.
+fn by_key(entries: &[Entry], lit: Option<usize>, key: &Keystroke) -> Struck {
     let m = &key.modifiers;
     if m.platform || m.control || m.function {
         return Struck::Past;
     }
-    let lines: Vec<usize> = (0..entries.len()).filter(|ix| stops(&entries[*ix]) > 0).collect();
+    let lines: Vec<usize> = (0..entries.len()).filter(|ix| stops(&entries[*ix])).collect();
     let (Some(first), Some(last)) = (lines.first().copied(), lines.last().copied()) else {
         return if key.key == "escape" { Struck::Away } else { Struck::None };
     };
-    // A row of icons is come to at the one chosen.
-    let to = |line: usize| match &entries[line] {
-        Entry::Icons { items, .. } => Struck::To((line, items.iter().position(|t| t.chosen).unwrap_or(0))),
-        _ => Struck::To((line, 0)),
-    };
-    let line = lit.map(|(line, _)| line);
     match key.key.as_str() {
         "escape" => Struck::Away,
-        "down" => to(lines.iter().copied().find(|ix| line.is_none_or(|at| *ix > at)).unwrap_or(first)),
-        "up" => to(lines.iter().rev().copied().find(|ix| line.is_none_or(|at| *ix < at)).unwrap_or(last)),
+        "down" => Struck::To(lines.iter().copied().find(|ix| lit.is_none_or(|at| *ix > at)).unwrap_or(first)),
+        "up" => Struck::To(lines.iter().rev().copied().find(|ix| lit.is_none_or(|at| *ix < at)).unwrap_or(last)),
         "tab" => by_key(entries, lit, &Keystroke { key: if m.shift { "up" } else { "down" }.into(), modifiers: Modifiers::default(), key_char: None }),
-        "home" | "pageup" => to(first),
-        "end" | "pagedown" => to(last),
-        "right" => match lit.map(|(line, at)| (line, at, &entries[line])) {
-            Some((line, _, Entry::More { .. })) => Struck::Into(line),
-            Some((line, at, e)) if at + 1 < stops(e) => Struck::To((line, at + 1)),
-            _ => Struck::None,
-        },
-        "left" => match lit {
-            Some((line, at)) if at > 0 => Struck::To((line, at - 1)),
-            _ => Struck::Back,
-        },
+        "home" | "pageup" => Struck::To(first),
+        "end" | "pagedown" => Struck::To(last),
+        "right" => lit.filter(|line| matches!(entries[*line], Entry::More { .. })).map_or(Struck::None, Struck::Into),
+        "left" => Struck::Back,
         "enter" | "space" => match lit {
-            Some((line, _)) if matches!(entries[line], Entry::More { .. }) => Struck::Into(line),
-            Some(stop) => Struck::Take(stop),
+            Some(line) if matches!(entries[line], Entry::More { .. }) => Struck::Into(line),
+            Some(line) => Struck::Take(line),
             None => Struck::None,
         },
         _ => {
             let typed = key.key_char.as_deref().unwrap_or(&key.key).to_lowercase();
             let begins = |ix: &usize| typed.chars().count() == 1 && entries[*ix].label().is_some_and(|l| l.to_lowercase().starts_with(&typed));
-            let after = lines.iter().filter(|ix| line.is_some_and(|at| **ix > at)).chain(lines.iter()).copied().find(|ix| begins(ix));
-            after.map_or(Struck::None, to)
+            let after = lines.iter().filter(|ix| lit.is_some_and(|at| **ix > at)).chain(lines.iter()).copied().find(|ix| begins(ix));
+            after.map_or(Struck::None, Struck::To)
         }
     }
 }
@@ -290,7 +246,6 @@ fn line_tall(e: &Entry) -> f32 {
     match e {
         Entry::Rule => hand(9.),
         Entry::Place { .. } => if in_hand { 40. } else { 28. },
-        Entry::Icons { .. } => if in_hand { 44. } else { 32. },
         _ => if in_hand { 44. } else { 30. },
     }
 }
@@ -339,7 +294,7 @@ pub struct Menus {
 /// in, no other app to hand one to but by sharing, no container to
 /// choose, no printing panel but the share sheet's, and no Export, whose
 /// PDF Share makes. Share is theirs alone.
-const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "file-reveal", "open-app", "file-open-app", "canvas-print", "export-pdf", "canvas-export"] } else { &["share"] };
+const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "open-app", "export-pdf"] } else { &["share"] };
 
 /// A menu's lines as this system has them: the choices of `NOT_HERE`
 /// left out, and no line between groups left at an end or doubled.
@@ -469,24 +424,24 @@ fn take_keys<V: 'static>(m: &Menu, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut 
         }
         let _ = this.update(cx, |this, cx| {
             match struck {
-                Struck::To(stop) => {
-                    at.set(Some(stop));
-                    if inner.is_some() { show_line(&second.borrow().scroll, lines, stop.0) } else { show_line(&rows, lines, stop.0) }
+                Struck::To(line) => {
+                    at.set(Some(line));
+                    if inner.is_some() { show_line(&second.borrow().scroll, lines, line) } else { show_line(&rows, lines, line) }
                 }
                 Struck::Into(line) => {
                     if let Entry::More { id, items, .. } = &lines[line] {
                         let mut s = second.borrow_mut();
                         s.left = None;
                         s.open = Some(id.clone());
-                        deep.set(items.iter().position(|e| stops(e) > 0).map(|line| (line, 0)));
+                        deep.set(items.iter().position(stops));
                     }
                 }
                 Struck::Back if inner.is_some() => {
                     deep.set(None);
                     second.borrow_mut().open = None;
                 }
-                Struck::Take((line, stop)) => {
-                    if let Some(id) = lines[line].answer(stop) {
+                Struck::Take(line) => {
+                    if let Some(id) = lines[line].answer() {
                         pick(this, what, id, window, cx);
                     }
                 }
@@ -499,13 +454,12 @@ fn take_keys<V: 'static>(m: &Menu, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut 
 }
 
 /// One line of a menu as drawn. `second` is the menu's own, for a line of
-/// its first level; none for one of the second. `at` is the stop of it the
-/// keys are on.
-fn line<V: 'static>(entry: &Entry, what: &'static str, at: Option<usize>, going: bool, second: Option<&Rc<RefCell<Second>>>, pick: &Pick<V>, cx: &mut Context<V>) -> AnyElement {
+/// its first level; none for one of the second. `on` is
+/// whether the keys are on it.
+fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, second: Option<&Rc<RefCell<Second>>>, pick: &Pick<V>, cx: &mut Context<V>) -> AnyElement {
     let theme = cx.theme().clone();
     let wash = if theme.mode.is_dark() { theme.foreground.opacity(0.11) } else { theme.sidebar_accent };
     let key = |id: &SharedString| format!("menu-{what}-{id}");
-    let dark = theme.mode.is_dark();
     let compact = crate::widgets::compact();
     // The pointer over another line starts the second menu's going.
     let leave = second.cloned().filter(|_| !compact);
@@ -566,7 +520,7 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, at: Option<usize>, going:
                 .whitespace_nowrap()
                 .text_color(theme.popover_foreground)
                 .cursor_pointer()
-                .lights_or(light, open && !compact || at.is_some(), wash, wash)
+                .lights_or(light, open && !compact || on, wash, wash)
                 .children(crate::widgets::press_light(hand(6.)))
                 .child(canvas(move |b, _, _| { place.borrow_mut().rows.insert(at_id.clone(), b); }, |_, _, _, _| ()).absolute().inset_0())
                 .child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(theme.muted_foreground))
@@ -608,7 +562,7 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, at: Option<usize>, going:
                 .whitespace_nowrap()
                 .text_color(theme.popover_foreground)
                 .cursor_pointer()
-                .lights_or(key(&id), at.is_some(), wash, wash)
+                .lights_or(key(&id), on, wash, wash)
                 .children(crate::widgets::press_light(hand(6.)))
                 .child(Icon::default().path("icons/file-text.svg").with_size(px(hand(15.))).flex_shrink_0().text_color(theme.muted_foreground))
                 .child(div().flex_1().min_w_0().max_w(px(hand(240.))).truncate().child(label))
@@ -636,52 +590,6 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, at: Option<usize>, going:
             .child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(theme.muted_foreground))
             .child(h_flex().child(div().text_color(theme.muted_foreground).child(parents)).child(div().font_weight(FontWeight::MEDIUM).text_color(theme.popover_foreground).child(name)))
             .into_any_element(),
-        Entry::Icons { label, items } => {
-            let on = theme.primary.opacity(if dark { 0.24 } else { 0.14 });
-            let tools = items.into_iter().enumerate().map(|(ix, tool)| {
-                let light = key(&tool.id);
-                // The keys on it, as the pointer's wash; on the one chosen, an edge.
-                let under = lit(&light).max(chosen(&format!("{light}-keys"), at == Some(ix)));
-                let there = chosen(&light, tool.chosen);
-                let pick = pick.clone();
-                let id = tool.id.clone();
-                let words = tool.label.clone();
-                div()
-                    .id(ElementId::Name(format!("menu-{what}-{}", tool.id).into()))
-                    .size(px(if in_hand { 36. } else { 26. }))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(if crate::glass::on() && in_hand { 13. } else { hand(6.) }))
-                    .cursor_pointer()
-                    .bg(mix(wash.opacity(wash.a * under), on, there))
-                    .border_1()
-                    .border_color(theme.primary.opacity(if at == Some(ix) { 0.6 * there } else { 0. }))
-                    .child(hover_layer(format!("{light}-keys")))
-                    .child(hover_layer(light))
-                    .children(crate::widgets::press_light(hand(6.)).filter(|_| !tool.chosen))
-                    .child(Icon::default().path(tool.icon).with_size(px(hand(15.))).text_color(mix(theme.muted_foreground, theme.link, there)))
-                    .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
-                    .when(!going, |d| {
-                        d.on_click(cx.listener(move |this, _, window, cx| {
-                            swallow_click(window, cx);
-                            pick(this, what, id.clone(), window, cx)
-                        }))
-                    })
-            });
-            h_flex()
-                .h(px(if in_hand { 44. } else { 32. }))
-                .pl(px(hand(10.)))
-                .pr(px(3.))
-                .gap(px(16.))
-                .items_center()
-                .text_size(px(hand(13.)))
-                .whitespace_nowrap()
-                .text_color(theme.popover_foreground)
-                .child(div().flex_1().child(label))
-                .child(h_flex().gap(px(2.)).children(tools))
-                .into_any_element()
-        }
         entry => {
             // In the dark appearance the palette's hover is a shade off the
             // card and cannot be seen: a wash of the ink is.
@@ -698,7 +606,7 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, at: Option<usize>, going:
                 Entry::Of { id, icon, label, color } => (id, icon, label, false, false, Some(color.ink), None),
                 Entry::Danger { id, icon, label } => (id, icon, label, false, false, Some(theme.danger), None),
                 Entry::Mark { id, mark, label, chosen, .. } => (id, "", label, false, chosen, None, Some(mark)),
-                Entry::Rule | Entry::Icons { .. } | Entry::Place { .. } | Entry::Quiet { .. } | Entry::More { .. } | Entry::At { .. } => unreachable!(),
+                Entry::Rule | Entry::Place { .. } | Entry::Quiet { .. } | Entry::More { .. } | Entry::At { .. } => unreachable!(),
             };
             let pick = pick.clone();
             let id2 = id.clone();
@@ -720,7 +628,7 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, at: Option<usize>, going:
                 .text_color(ink.unwrap_or(theme.popover_foreground))
                 .cursor_pointer()
                 // On a menu going too, so the row pressed goes as it was.
-                .bg(ground(&key(&id), at.is_some(), wash, wash))
+                .bg(ground(&key(&id), on, wash, wash))
                 .child(hover_layer(key(&id)))
                 .children(crate::widgets::press_light(hand(6.)))
                 .map(|d| if let Some(mark) = mark { d.child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.)))) } else if picture { d.child(img(icon).w(px(hand(17.))).h(px(hand(12.))).flex_shrink_0()) } else { d.child(Icon::default().path(icon).with_size(px(hand(15.))).text_color(ink.unwrap_or(theme.muted_foreground))) })
@@ -768,7 +676,7 @@ fn second<V: 'static>(m: &Menu, of: Option<(usize, SharedString, SharedString, V
     for (ix, by) in inside {
         let Some(Entry::More { items, .. }) = m.entries.get(ix) else { continue };
         let on = Some(ix) == showing;
-        let lines: Vec<AnyElement> = items.iter().enumerate().map(|(i, e)| line(e, m.what, m.deep.get().filter(|(line, _)| on && *line == i).map(|(_, at)| at), !on || of.is_none(), None, pick, cx)).collect();
+        let lines: Vec<AnyElement> = items.iter().enumerate().map(|(i, e)| line(e, m.what, on && m.deep.get() == Some(i), !on || of.is_none(), None, pick, cx)).collect();
         let list = v_flex().id(("menu-second-lines", ix)).p(px(5.)).h(px(tall(items) - 2.)).when(on, |d| d.overflow_y_scroll().track_scroll(&scroll)).child(v_flex().flex_shrink_0().children(lines));
         lists = lists.child(if on { div().opacity(by).child(list) } else { div().absolute().top_0().left_0().right_0().opacity(by).child(list).child(div().absolute().inset_0().occlude()) });
     }
@@ -811,7 +719,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
             _ => None,
         })
     });
-    let stop = |on: &Cell<Option<Stop>>, ix: usize| on.get().filter(|(line, _)| *line == ix).map(|(_, at)| at);
+    let stop = |on: &Cell<Option<usize>>, ix: usize| on.get() == Some(ix);
     let rows: Vec<AnyElement> = match opened.as_ref().filter(|_| compact) {
         // Those in sight: a container's vaults may be any number.
         None => {
@@ -846,7 +754,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
                     back.borrow_mut().open = None;
                     cx.notify();
                 }));
-            let mut rows = vec![head.into_any_element(), line(&Entry::Rule, what, None, going.is_some(), None, &pick, cx)];
+            let mut rows = vec![head.into_any_element(), line(&Entry::Rule, what, false, going.is_some(), None, &pick, cx)];
             rows.extend(items.iter().enumerate().map(|(ix, e)| line(e, what, stop(&m.deep, ix), going.is_some(), None, &pick, cx)));
             rows
         }
@@ -858,7 +766,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
     // A Mac draws its three lights over all of a window: a menu as tall as
     // the window ends under them.
     let mut margin = crate::widgets::float_margin(8.);
-    let mut most = (view - 40.).max(120.);
+    let mut most = (view - 24. - f32::from(margin.top + margin.bottom)).max(120.);
     if cfg!(target_os = "macos") && m.at.x < px(100.) && m.entries.iter().map(line_tall).sum::<f32>() > most - LIGHTS {
         margin.top = px(LIGHTS);
         most = (most - LIGHTS).max(120.);
@@ -874,7 +782,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
             router.name_over(&m.rows);
             // As wide as its longest line wherever it is scrolled to.
             let longest = m.entries.iter().max_by_key(|e| e.label().map_or(0, |l| l.chars().map(|c| if crate::fonts::is_cjk(c) { 2 } else { 1 }).sum::<usize>()));
-            let wide = longest.map(|e| div().h(px(0.)).overflow_hidden().opacity(0.).child(line(e, "menu-width", None, true, None, &pick, cx)));
+            let wide = longest.map(|e| div().h(px(0.)).overflow_hidden().opacity(0.).child(line(e, "menu-width", false, true, None, &pick, cx)));
             v_flex()
                 .relative()
                 .children(wide)
@@ -935,12 +843,16 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
         .into_any_element(),
         Some(_) => sheet.into_any_element(),
     };
+    let at = match m.corner {
+        Anchor::TopLeft | Anchor::TopRight => file_view::touch::over_the_keys(m.at, whole_lines(&m.entries, most) + 12.),
+        _ => m.at,
+    };
     div()
         .absolute()
         .inset_0()
         .child(sheet)
         // Kept inside the window, so the room at its right is the room at its left.
-        .child(anchored().position(m.at).anchor(m.corner).snap_to_window_with_margin(margin).child(body))
+        .child(anchored().position(at).anchor(m.corner).snap_to_window_with_margin(margin).child(body))
         .children(beside)
         .into_any_element()
 }
@@ -948,7 +860,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
 #[cfg(test)]
 mod tests {
     // Named, not `super::*`: gpui's glob brings its own `test` attribute.
-    use super::{by_key, whole_lines, Entry, Keystroke, Struck, Tool};
+    use super::{by_key, whole_lines, Entry, Keystroke, Struck};
 
     #[test]
     fn the_keys_go_along_a_menu() {
@@ -956,26 +868,16 @@ mod tests {
             Entry::place("icons/folder.svg", "Notes/", "a"),
             Entry::choice("a", "icons/plus.svg", "Rename"),
             Entry::Rule,
-            Entry::Icons { label: "Size".into(), items: vec![Tool::new("s", "icons/card-small.svg", "Small", false), Tool::new("m", "icons/card-medium.svg", "Medium", true), Tool::new("l", "icons/card-large.svg", "Large", false)] },
             Entry::More { id: "used".into(), icon: "icons/link.svg", label: "Show in Note".into(), items: vec![Entry::choice("n", "icons/file-text.svg", "One")] },
             Entry::danger("t", "icons/trash.svg", "Move to Trash"),
         ];
         let of = |lit, k: &str| by_key(&list, lit, &Keystroke::parse(k).unwrap());
-        assert_eq!(of(None, "down"), Struck::To((1, 0)));
-        assert_eq!(of(None, "up"), Struck::To((5, 0)));
-        // A row of icons is come to at the one chosen, and gone along.
-        assert_eq!(of(Some((1, 0)), "down"), Struck::To((3, 1)));
-        assert_eq!(of(Some((3, 1)), "right"), Struck::To((3, 2)));
-        assert_eq!(of(Some((3, 2)), "right"), Struck::None);
-        assert_eq!(of(Some((3, 1)), "left"), Struck::To((3, 0)));
-        assert_eq!(of(Some((4, 0)), "right"), Struck::Into(4));
-        assert_eq!(of(Some((4, 0)), "enter"), Struck::Into(4));
-        assert_eq!(of(Some((5, 0)), "down"), Struck::To((1, 0)));
-        assert_eq!(of(None, "m"), Struck::To((5, 0)));
-        assert_eq!(of(Some((3, 2)), "enter"), Struck::Take((3, 2)));
-        assert_eq!(of(None, "enter"), Struck::None);
-        assert_eq!((of(None, "escape"), of(None, "cmd-c")), (Struck::Away, Struck::Past));
-        assert_eq!((of(Some((5, 0)), "left"), of(None, "x")), (Struck::Back, Struck::None));
+        assert_eq!((of(None, "down"), of(None, "up")), (Struck::To(1), Struck::To(4)));
+        assert_eq!((of(Some(1), "down"), of(Some(4), "down"), of(Some(3), "up")), (Struck::To(3), Struck::To(1), Struck::To(1)));
+        assert_eq!((of(Some(3), "right"), of(Some(3), "enter"), of(Some(1), "right")), (Struck::Into(3), Struck::Into(3), Struck::None));
+        assert_eq!((of(None, "m"), of(None, "x")), (Struck::To(4), Struck::None));
+        assert_eq!((of(Some(1), "enter"), of(None, "enter")), (Struck::Take(1), Struck::None));
+        assert_eq!((of(None, "escape"), of(None, "cmd-c"), of(Some(4), "left")), (Struck::Away, Struck::Past, Struck::Back));
         assert_eq!(by_key(&[Entry::Rule], None, &Keystroke::parse("enter").unwrap()), Struck::None);
     }
 

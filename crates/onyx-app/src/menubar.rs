@@ -22,7 +22,7 @@
 //!
 //! **One writer per note.** While the main window has the same note in a
 //! tab, the two editors hold one text: what is typed in either is taken by
-//! the other as it is typed (`Editor::follow_text`), and the tab alone
+//! the other as it is typed, and the tab alone
 //! writes the file, on its own clock. With no such tab, this note writes
 //! itself: two seconds after its first change, and as it closes.
 
@@ -263,10 +263,8 @@ pub(crate) struct MenuNote {
     arrow_x: f32,
     menus: Menus,
     /// What scrolls in its notes.
-    #[cfg(not(target_os = "ios"))]
     note_scrollers: Rc<note::Scrollers>,
     /// Where the page was last laid out, for the wheel.
-    #[cfg(not(target_os = "ios"))]
     page_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// What a menu was opened on.
     pressed: Option<PathBuf>,
@@ -315,9 +313,7 @@ impl MenuNote {
             shut: None,
             arrow_x: NOTE_W / 2.,
             menus: Menus::default(),
-            #[cfg(not(target_os = "ios"))]
             page_at: Default::default(),
-            #[cfg(not(target_os = "ios"))]
             note_scrollers: Default::default(),
             pressed: None,
             scrollers: Rc::new(Scrollers::default()),
@@ -474,7 +470,7 @@ impl MenuNote {
                             }
                         }
                         // Pinned behind another app, its caret stops; in
-                        // front again, it starts (`Editor::active`).
+                        // front again, it starts.
                         cx.notify();
                     });
                 })
@@ -561,9 +557,6 @@ impl MenuNote {
                 .update(cx, |this, cx| {
                     if this.going.take().is_some() {
                         // No iPhone has this window.
-                        #[cfg(target_os = "ios")]
-                        let _ = cx;
-                        #[cfg(not(target_os = "ios"))]
                         for h in &this.tabs {
                             h.note.window_gone(cx);
                         }
@@ -807,32 +800,23 @@ impl MenuNote {
                 cx.notify();
             }
             Said::Name(name) => self.open_note_link(name, cx),
-            #[cfg(target_os = "ios")]
-            Said::Link(_) | Said::Menu(..) | Said::FileMenu(_) | Said::View(_) | Said::AskLink(_) => {}
-            #[cfg(not(target_os = "ios"))]
             Said::Open(file) => match vault::is_note(&file) {
                 true => self.open_tab(file, cx),
                 false => self.open_link_in_onyx(Link::File("open".into(), file), cx),
             },
-            #[cfg(not(target_os = "ios"))]
             Said::Choice("page-export", _) => self.open_link_in_onyx(Link::Export, cx),
-            #[cfg(not(target_os = "ios"))]
             Said::Choice("page-print", _) => self.open_link_in_onyx(Link::Print, cx),
-            #[cfg(not(target_os = "ios"))]
             Said::Choice(id, file) => match crate::insert::kind(id) {
                 Some(kind) => self.with_window(move |_, window, cx| crate::insert::bring(note.clone(), kind, window, cx), cx),
                 None => self.open_link_in_onyx(Link::File(id.into(), file), cx),
             },
-            #[cfg(not(target_os = "ios"))]
             Said::Bad(words) | Said::Done(words, _) => self.say(words, cx),
-            #[cfg(not(target_os = "ios"))]
             Said::Joined => {
                 if let Some(i) = self.tabs.iter().position(|h| h.note == note) {
                     self.say_joined(i, cx);
                 }
             }
             // The menu bar's note has no sheet: the link is begun in place.
-            #[cfg(not(target_os = "ios"))]
             Said::AskLink(_) => note.begin_link(cx),
             Said::Drawn => cx.notify(),
             Said::Pressed => self.caret = true,
@@ -2342,7 +2326,6 @@ impl Render for MenuNote {
         crate::widgets::set_in_hand(false);
         crate::widgets::drawing(window, cx);
         self.scrollers.begin();
-        #[cfg(not(target_os = "ios"))]
         note::begin(&self.note_scrollers, window, cx);
         cx.set_global(crate::scroll::Router(self.scrollers.clone()));
         // Under the folder's sheet nothing scrolls but its grid.
@@ -2394,18 +2377,6 @@ impl Render for MenuNote {
                         .into_any_element(),
                     None => div().font(title_font).text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).text_color(theme.foreground).child(vault::title(&path)).into_any_element(),
                 };
-                // The words with room round them. The editor fills the
-                // card from its first line down (`Editor::fill_page`), so a
-                // press under the words is its own and puts the caret at
-                // their end, as a page of paper is written on; one beside
-                // them keeps the keyboard in the note and moves nothing.
-                let press = cx.listener({
-                    let note = note.clone();
-                    move |this, _: &MouseDownEvent, window, cx| {
-                        this.finish_naming(false, cx);
-                        note.focus(window, cx);
-                    }
-                });
                 note.page(
                     note::Page {
                         id: "menu-note-scroll",
@@ -2414,17 +2385,13 @@ impl Render for MenuNote {
                         sides: px(GUTTER),
                         top: px((line * 0.6).round()),
                         foot: px(GUTTER),
-                        fill: (line * 3. - GUTTER).max(0.),
                         covered: 0.,
-                        beside: 0.,
                         ground,
                         head: Corners::default(),
                         round: Corners { bottom_right: corner, bottom_left: if shown > 0. { px(0.) } else { corner }, ..Default::default() },
                         bar: px(0.),
-                        pulled: px(0.),
                         room: size(px(NOTE_W - if shown > 0. { tree_w * shown } else { 0. } - 2.), page_h),
                         under: self.menus.open.is_some() || self.delete_ask.is_some() || self.folder_look.is_some(),
-                        press: Some(Box::new(press)),
                     },
                     window,
                     cx,
@@ -2456,7 +2423,6 @@ impl Render for MenuNote {
                 .border_color(rim.opacity(shown))
                 .child(v_flex().w(px(tree_w)).h_full().bg(side).rounded_bl(corner).opacity(shown).relative().child(head).child(rows).children(foot).children(why))
         });
-        #[cfg(not(target_os = "ios"))]
         let page = {
             let at = self.page_at.clone();
             div().relative().flex_1().min_w_0().h_full().flex().child(canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0()).child(page)
@@ -2468,7 +2434,6 @@ impl Render for MenuNote {
             cx.notify();
         });
         let menu = self.menus.render(pick, close, window, cx);
-        #[cfg(not(target_os = "ios"))]
         let over = note::over(window, cx);
         let head = self.render_head(window, cx);
         // The card's own shadow, a popover's: a soft wide one a little
@@ -2512,7 +2477,6 @@ impl Render for MenuNote {
             .on_action(cx.listener(|this, _: &gpui_component::input::Redo, window, cx| if this.focus.is_focused(window) { this.files_step(true, cx) } else { cx.propagate() }))
             // Escape: the menu goes, then a name being given.
             .on_action(cx.listener(|this, _: &crate::shell::Escape, _window, cx| {
-                #[cfg(not(target_os = "ios"))]
                 if note::escape(_window, cx) {
                     return cx.notify();
                 }
@@ -2585,9 +2549,6 @@ impl Render for MenuNote {
                     .children(menu),
             )
             .map(|d| {
-                #[cfg(target_os = "ios")]
-                return d.child(crate::scroll::router(&self.scrollers, cx.entity_id()));
-                #[cfg(not(target_os = "ios"))]
                 {
                     let at = self.page_at.clone();
                     note::serve(d, window).children(over).child(note::router(&self.scrollers, move |p| at.get().contains(p), cx.entity_id()))

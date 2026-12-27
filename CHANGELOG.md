@@ -2,7 +2,7 @@
 
 ## v1.1.1
 
-1. **One editor with Sekai and Emaki.** On the Mac, notes, their source, and the files in them are written and shown by the studio's own editor, with spelling, code in color and formulas among the words.
+1. **One editor with Sekai and Emaki,** on the Mac, iPhone and iPad. Notes and the files in them are written and shown by the studio's own editor, with spelling, code in color and formulas among the words.
 2. **More in a note's frames.** Word documents, decks and workbooks stand in a note beside pictures, PDFs and other notes.
 3. **Export and print** as in Sekai: PDF, Word, web page, picture and more, with a preview and the linked files if you want them.
 4. **The file browser** of the family, with pictures of your files in every view and ⌘1 to ⌘3.
@@ -11,9 +11,11 @@
 7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
 8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
 9. **A new front page on iPhone and iPad.** The vault's name is its title: press it for every vault in every container. Under it are the notes you wrote last, your folders and your notes, with Search and New Note under the thumb.
+10. **Files on iPhone and iPad.** Word documents, decks, workbooks, PDFs and HEIC photos show in a note and on a page of their own, with tools a finger's size.
 
 **Fixes**
 
+- A callout with a title of its own (`> [!note] Title`) reads as one, and is exported as one.
 - A note with Windows line ends keeps them.
 - Quitting from the Dock, logging out and shutting down ask about a note that could not be written, and say why.
 - One note open in the main window and the menu bar keeps every letter typed in either.

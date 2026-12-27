@@ -2,9 +2,9 @@
 //! from the Editing Tools (`shell/editing.rs`) or from one short menu
 //! (`entries`): the note's right click, an iPhone's More at the page's
 //! foot, and the system's edit menu at a finger's caret. A picture or a
-//! file comes in as a paste of it does (`Editor::attach_files`): kept
+//! file comes in as a paste of it does (`Note::put_files`): kept
 //! in the vault's assets and referred to at the caret in standard
-//! markdown. A table is the editor's own (`Editor::insert_table`).
+//! markdown. A table is the editor's own.
 //!
 //! What is chosen comes from the system's own pickers. On a Mac one panel
 //! has pictures and files alike, so Insert File… brings either

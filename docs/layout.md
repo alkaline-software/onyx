@@ -11,24 +11,19 @@ crates/onyx-core/          everything without a window
   src/first.rs               a note's first words with no marks, for its card on an iPhone's and an iPad's vault page
   src/faces.rs               a face fetched when asked: its pack checked and unpacked; packs.rs, written in the standards, holds each pack's sum
   src/you.rs                 the person's name and picture, one for every app of the studio (~/.alkaline/you)
-  src/marks.rs               what the editor reads that the parser does not (==highlights==, a picture's width)
   src/paths.rs               ~/.alkaline/onyx (~/.onyx moved there at the first launch), overridden by ONYX_HOME; atomic writes
   src/update.rs              the newest release and its installer
-  src/link_card.rs           a web link's card: the page's head read, its pictures kept in the cache
   src/process.rs             every child process, with no console window on Windows
   src/shortcut.rs            a shortcut as keys and as the config's text, Mado's
-  src/pdf.rs                 a note set as a PDF by Typst, for an iPhone's and an iPad's Share; pdf/ holds its template, code theme and math
-  src/rhythm.rs              the note's vertical measures, for the canvas and the page
+  src/rhythm.rs              the measures of a note's name over its words
   src/fsops.rs               what was done to the files, kept to take back and do again; Emaki's journal
   src/intake.rs              files on their way to where they belong: brought in from outside, or loose in a vault
   src/obsidian.rs            an Obsidian container copied as an Onyx one: its vaults told, its attachment settings read, every link followed
   src/shelves.rs             the assets' own folders, one a category and one for what nothing uses, and what is out of its place
   src/uses.rs                every place in the notes that leads to a file, and every file they lead to
-  src/html.rs                the HTML a note may hold, read one way for both
-  src/merge.rs               a note changed on the disk and in the window at once, joined
-  src/check.rs               spelling and grammar
-  src/preview.rs             any file read for the preview: as markdown where it can be (code, CSV, notebooks, HTML, Office), else its kind; a PDF's pages
-  src/bin/onyx-core.rs       paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to>] | trash <path> | pdf <note> <out> <fonts>
+  src/html.rs                the links in a note's HTML
+  src/preview.rs             what a file of a vault is, by its name, and a picture's size
+  src/bin/onyx-core.rs       paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to>] | trash <path>
   tests/core.rs, tests/kept.rs
 crates/onyx-app/           the window
   src/main.rs                menus, key bindings, the main window, the probe's variables
@@ -47,10 +42,9 @@ crates/onyx-app/           the window
   src/export.rs              the way to the studio's export sheet and to printing (export_touch.rs, Share, on an iPhone and an iPad)
   src/browser.rs             Onyx's side of the studio's file browser: each thing asked for, and what it keeps (browser_touch.rs in its place on an iPhone and an iPad)
   src/note.rs                an open note as a window holds one, with all that shows and writes it behind it
-  src/note/shared.rs         a note in the studio's panes, on a computer; shared/host.rs, what the panes ask of Onyx; shared/stand.rs, where a window draws them
-  src/note/own.rs            a note in the editor of an iPhone and an iPad; own/file.rs, any other file of the vault there
+  src/note/shared.rs         a note in the studio's panes; shared/host.rs, what the panes ask of Onyx; shared/stand.rs, where a window draws them
   src/emaki.rs               Emaki's panel at the page's right: finding it, starting it, its frames, the pointer and the keys, and what is said without it
-  src/menubar.rs             the note in the menu bar: MiniNotes' window under Onyx's item, one file, Onyx's editor
+  src/menubar.rs             the note in the menu bar: MiniNotes' window under Onyx's item, one file
   src/folder_look.rs         a folder's icon and color: the sheet, the vault's .onyx/folders.json, the drawing
   src/file_undo.rs           a removal, a move and a rename taken back and done again, for both windows; the holding folder
   src/insert.rs              Insert's menu: a table, pictures and files at the caret, from the system's pickers
@@ -67,26 +61,9 @@ crates/onyx-app/           the window
   src/file_icons.rs          which icon a file of the vault wears
   src/i18n.rs                the window's words in eight languages
   src/licenses.rs            the notices of what the app is made with (assets/licenses.txt), opened from About
-  src/sys.rs                 per-system calls; sys/: the menu bar item, the hot key, the shortcut's recorder (Mado's), iCloud Drive as the Finder shows it, the edit menu and loupe on an iPhone and an iPad, and the folder chosen there for a container (container_touch.rs)
+  src/sys.rs                 per-system calls; sys/: the menu bar item, the hot key, the shortcut's recorder (Mado's), iCloud Drive as the Finder shows it, and the folder chosen there for a container (container_touch.rs)
   src/csd.rs                 the window's own buttons where the system draws none
   src/ui_state.rs            what the window remembers: bounds, sidebar, vault, tabs, note, source, widths, recent vaults, the menu bar note
-  (an iPhone's and an iPad's editor, built on a computer for its tests alone)
-  src/media.rs               a video or a sound in the preview, played by the system's web view
-  src/viewer.rs              a note's picture over the window, grown from where it stands
-  src/embed.rs               a file a note embeds, in a frame: a PDF's pages, a note, a document; the bar every embedded file has, a picture's too; zoom, selection, sidebar
-  src/editor.rs              the live-preview editor: paint, the caret, the keys, the input method
-  src/editor/cells.rs        a table on the canvas: the caret in its cells, its handles and edges
-  src/source.rs              the note's source in a pane beside it, a code editor that follows the note and is followed
-  src/sublime.rs             Sublime Text's keys in the source pane, as Emaki's editor has them
-  src/note_menu.rs           a note's right-click menu, for the main window and the menu bar note
-  src/card.rs                a link alone on its line as a card, small, medium or large: a file's, a web page's
-  src/editor/cards.rs        a link shown as a link, a card or the whole file: its line written again
-  src/editor/touch.rs        a finger in the words on an iPhone and an iPad: the hold and its loupe, the handles, the system's edit menu
-  src/editor/writing.rs      a note's spelling and grammar, off the window's thread
-  src/layout.rs              a note laid out: Rhythm, Reader, Flow, the rows, the grid
-  src/tables.rs              a table's lines changed as a whole, as text
-  src/lines.rs               a note's text as lines: places, graphemes, edits, undo
-  src/markdown.rs            what each line is and every inline span with its marks
   assets/ themes/ locales/   Onyx's own icons, a folder's to choose from (folder-icons/), fonts, the app icon; the palette; the words
   macos/ windows/ linux/     what each system's package needs
   ios/                       an iPhone's and an iPad's bundle: Info.plist, the entitlements, the privacy manifest, the asset catalog (the icon, the launch color); store/: the App Store page's words in each language and the sample vault its pictures are taken on

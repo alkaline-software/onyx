@@ -258,7 +258,6 @@ impl Shell {
     /// The assets read again, off the main thread; the squares of
     /// pictures still there are kept.
     pub(crate) fn reread_assets(&mut self, cx: &mut Context<Self>) {
-        #[cfg(not(target_os = "ios"))]
         crate::note::library_changed(cx);
         if self.library.kept.is_none() {
             self.library.kept = Some(crate::pictures::Kept::new(cx));
@@ -842,7 +841,7 @@ impl Shell {
                     .pt(px(super::LIST_TOP))
                     .pb(px(12.))
                     .relative()
-                    .top(self.scrollers.stretch_of(&self.library.scroll))
+                    .top(self.scrollers.stretches.of(&self.library.scroll))
                     .overflow_y_scroll()
                     .track_scroll(&self.library.scroll)
                     .children(sections),
@@ -1072,23 +1071,6 @@ impl Shell {
         }
     }
 
-    /// Each tab's player shown only while its tab shows with nothing of
-    /// the window's over it, and once the page has faded in: the system's
-    /// view is drawn over the window's drawing.
-    #[cfg(target_os = "ios")]
-    pub(crate) fn sync_players(&mut self, window: &mut Window) {
-        let over = self.menus.open.is_some() || self.search_open || self.rail_fly.is_some();
-        let shown = self.shown.clone();
-        // The keyboard back to the window as a player goes from sight, not
-        // at every frame one stays hidden: a call into the system a frame.
-        let mut hid = false;
-        for tab in &self.tabs {
-            hid |= tab.note.sync_player(shown.as_deref() == Some(tab.path.as_path()) && !over);
-        }
-        if hid {
-            crate::sys::keys_to_window(window);
-        }
-    }
 
     /// An asset renamed, and the notes' links to it with it: an open
     /// note's through its editor, from what the editor holds, as one step
@@ -1121,13 +1103,6 @@ impl Shell {
         Ok(new)
     }
 
-    /// For a probe: what the shown asset's player has read.
-    #[cfg(target_os = "ios")]
-    pub(crate) fn print_player(&self) {
-        if let Some(file) = self.shown_file() {
-            file.print_player();
-        }
-    }
 }
 
 /// The container a configuration names, while it is there

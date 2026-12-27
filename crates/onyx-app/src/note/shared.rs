@@ -27,7 +27,9 @@ use super::{Aids, AssetDrag, Here, List, Look, Make, Page, Said, Set, Took, Writ
 pub(crate) use file_view::live::LinkAsk;
 pub(crate) use file_view::scroll::Scrollers;
 pub(crate) use host::{install, keep_mono, library_changed, settle};
-pub(crate) use stand::{begin, covers, escape, export, over, print, router, serve, wheel};
+#[cfg(target_os = "ios")]
+pub(crate) use host::links;
+pub(crate) use stand::{begin, covers, escape, export, footed, over, print, router, serve, wheel};
 
 /// The key context of a note being written in.
 pub(crate) const EDITOR_CONTEXT: &str = live::LIVE_CONTEXT;
@@ -436,6 +438,12 @@ impl Note {
         Here { heading, bold, italic, underline, strike, code, link, list, quote, undo, redo, piece: table }
     }
 
+    /// Where a menu at the caret drops from, under a finger's.
+    #[cfg(target_os = "ios")]
+    pub fn caret_box(&self, cx: &App) -> Option<Bounds<Pixels>> {
+        self.pane().and_then(|p| p.read(cx).caret_box(cx))
+    }
+
     /// The note made into another file, on the export sheet; or printed.
     pub fn export(&self, cx: &mut App) {
         self.soon(cx, |_, window, cx| export(window, cx));
@@ -561,8 +569,8 @@ impl Note {
     }
 
     /// The page of a file that is no note.
-    pub fn file_page(&self, room: Size<Pixels>, round: Pixels, under: bool, window: &mut Window, cx: &mut App) -> AnyElement {
-        stand::file(self, room, round, under, window, cx)
+    pub fn file_page(&self, room: Size<Pixels>, round: Pixels, foot: f32, under: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+        stand::file(self, room, round, foot, under, window, cx)
     }
 
     /// A picture or a PDF drawn a step larger or smaller, or as it opened.

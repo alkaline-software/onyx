@@ -43,7 +43,7 @@ fi
 
 TARGET=aarch64-apple-ios
 if (( BUILD )); then
-  cargo build --release --locked -p onyx-app --target "$TARGET"
+  cargo build --profile ios --locked -p onyx-app --target "$TARGET"
 fi
 VERSION=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 export ONYX_BUILD="${ONYX_BUILD:-$(git rev-list --count HEAD)}"
@@ -51,7 +51,7 @@ STAGE=dist/ios-staging
 APP="$STAGE/Payload/Onyx.app"
 rm -rf "$STAGE" "$OUT"
 mkdir -p "$STAGE/Payload" "$(dirname "$OUT")"
-scripts/ios-bundle.sh "target/$TARGET/release/Onyx" iphoneos com.alkalinesoftware.onyx "$APP"
+scripts/ios-bundle.sh "target/$TARGET/ios/Onyx" iphoneos com.alkalinesoftware.onyx "$APP"
 
 # The store's signature: the entitlements with the team's ID, read from
 # the profile, in place of TEAM_ID, and the two keys Xcode adds to a

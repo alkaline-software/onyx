@@ -8,7 +8,7 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **A pass has three aims:** the best speed; the least use of the computer (CPU, memory, power, wakeups, disk, processes); and nothing Onyx does lost. The third is never traded for the other two: a change that saves time and changes what a person sees or can do is not made.
 - **Measured before and after,** the same way both times, and the numbers go in the log. A release build of the commit before the pass is kept beside the new one, and both run on the same scratch vault (`docs/probing.md`). The first guess is often wrong: this pass's first measure blamed the layout for a note idling at 23% CPU, and it was the first grammar check of that note.
 - **Incremental.** A pass starts from the log's last entry and looks only at what changed since the commit that entry names (`git diff <commit>..`), plus what an entry left for later. A pass that is not logged did not happen as far as the next one knows.
-- **A note on a computer is the studio's panes** (`file-core`, `file-view`, `docs/notes.md`), which every product shares: what is slow in them is mended in the standards' copy and goes to all. The rules below that name `Editor`, `Embed` and `Pictures` are of the editor an iPhone and an iPad keep.
+- **A note is the studio's panes** (`file-core`, `file-view`, `docs/notes.md`), which every product shares: what is slow in them is mended in the standards' copy and goes to all. The rules below that name `Editor`, `Embed` and `Pictures` are of the editor an iPhone and an iPad keep.
 - **Nothing slow is asked while a frame is built,** and that includes what a row asks for: a row's call runs once a row a frame, and the window is drawn at every frame of a motion, every key and every blink of a caret. No disk read, `Config::load`, `read_dir`, `is_dir`, JSON parse or copy of a list or of a note's text in `render` or in a row.
 - **A frame's time is taken to the window's thread free, not to its paint's end** (`stamp … turn ends` after `shell render begins`, `docs/ios.md`, Checking): on an iPhone a frame whose work took 1.5 ms slept another 6.5 waiting for its drawable, and only the turn's end showed it. The window is paced by a link that brings the drawable with the frame (`vendor/gpui_ios/UPSTREAM.md`).
 - **Nothing on the window's thread reads a file whose contents are not on the device** (`vault::at_hand`, one `lstat`). A file in iCloud may be here by its name alone, and its first read waits for the network: a second and more on an iPhone for a note of a few lines. A vault is asked for whole as it is shown (`sys::bring_vault`), and what is pressed or laid out before it has come is waited for off the thread (`Shell::await_note`, `Pictures::waiting`). A Mac keeps its files, so only a device shows it (`docs/ios.md`, What a device showed).
@@ -46,6 +46,22 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 ## Log
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
+
+### The shared editor on an iPhone and an iPad, 2026-12-28
+
+Covers from the entry below to the commit that adds this one: the old editor, PDF and web page code gone for the shared crates on iOS, a finger's part in them, the new front page, and the shared crates' own pass, which is timed in Sekai (`sekai/docs/optimize.md`). A note of 5,000 lines and 410 KB, a debug build in a simulator, so on the Mac's processor and no measure of a phone's.
+
+| | Time |
+|---|---|
+| A letter typed and drawn | 5.0 ms, 6.5 with marks under words |
+| A flick | 0.3 to 0.4 ms |
+| The first frame on opening | 166 ms |
+
+The program for a device came out at 253 MB and is 188.9: the profile `ios` builds small what no frame asks for, and the features `languages` and `parquet` are off there (`docs/ios.md`, The size). A note at rest draws nothing two seconds after it opens.
+
+Left as it is: one frame of 88 ms as the marks first come on that note, whose words are random, so nearly every line has one.
+
+Left for later: every measure on a device, idle CPU and wakeups among them.
 
 ### The foot of a file and the check of a long text, 2026-12-27
 

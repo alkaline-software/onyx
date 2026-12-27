@@ -9,14 +9,6 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| std::env::var_os("ONYX_TRACE").is_some())
 }
 
-/// What something cost, since `since`.
-#[cfg(any(target_os = "ios", test))]
-pub(crate) fn cost(what: &str, since: Instant) {
-    if on() {
-        eprintln!("trace {what} {:.2}ms", since.elapsed().as_secs_f64() * 1000.);
-    }
-}
-
 /// A stamp on the app's own clock, for the gap between an event and the paint after it.
 pub(crate) fn stamp(what: &str) {
     if on() {

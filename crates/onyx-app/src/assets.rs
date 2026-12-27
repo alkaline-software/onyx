@@ -36,10 +36,7 @@ impl AssetSource for Assets {
             return Ok(crate::folder_look::svg(path).map(Cow::Owned));
         }
         // What the studio's panes alone draw.
-        #[cfg(not(target_os = "ios"))]
         let theirs = file_view::load(path);
-        #[cfg(target_os = "ios")]
-        let theirs = None;
         if let Some(own) = Own::get(path).map(|f| f.data).or(theirs).or_else(|| icons::load(path)) {
             return Ok(Some(own));
         }

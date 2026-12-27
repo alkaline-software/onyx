@@ -459,7 +459,7 @@ impl Shell {
         div()
             .size_full()
             .relative()
-            .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretch_of(scroll)).overflow_y_scroll().track_scroll(scroll).child(div().relative().w_full().h(px(b.y + foot + 26.)).children(b.out)))
+            .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).child(div().relative().w_full().h(px(b.y + foot + 26.)).children(b.out)))
             .child(edge_fade(scroll, self.hand_page_ground(theme), true, px(0.)))
             .child(self.hand_fade(theme))
             .when(bar, |d| d.child(div().absolute().left_0().right_0().top(px(8.)).bottom(px(foot + 8.)).vertical_scrollbar(scroll)))
@@ -1214,7 +1214,7 @@ impl Shell {
             .top(px(head))
             .bottom(px(if self.compact && self.keys_out { foot } else { 0. }))
             // Cut at its own top, pulled past its end or not.
-            .child(div().size_full().overflow_hidden().child(div().id("hand-vaults").size_full().relative().top(self.scrollers.stretch_of(scroll)).overflow_y_scroll().track_scroll(scroll).child(v_flex().children(rows).child(div().h(px(if self.keys_out { 12. } else { under })).flex_shrink_0()))))
+            .child(div().size_full().overflow_hidden().child(div().id("hand-vaults").size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).child(v_flex().children(rows).child(div().h(px(if self.keys_out { 12. } else { under })).flex_shrink_0()))))
             // In from the card's sides: its corners are rounder than the fade is tall.
             .child(div().absolute().top_0().bottom_0().left(px(12.)).right(px(12.)).child(edge_fade(scroll, ground, true, px(0.))))
             .child(edge_fade(scroll, ground, false, px(if self.compact { 0. } else { 17. })));

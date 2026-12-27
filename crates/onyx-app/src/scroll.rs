@@ -52,25 +52,14 @@
 //!
 //! All of that is the studio's (the template's `scroll.rs`). Onyx's own:
 //!
-//! A scroller inside another (a frame in a note, `embed.rs`) owns a
-//! gesture begun over it only while it can move the gesture's way: one
-//! already at its end hands a new gesture to the scroller around it, as
-//! a page in a browser takes the wheel from a frame scrolled to its end.
-//! A gesture under way stays where it began. A scroller that moves both
-//! ways is moved both ways.
-//!
 //! What floats over the page and is no part of what scrolls under it (the
 //! bar at a compact window's foot, the buttons at its top) says where it
 //! is (`fixed`): a gesture begun on it moves nothing, as one begun on a
 //! bar of the system's does not scroll the list behind it.
 //!
-//! On an iPhone and an iPad a scroller is pulled past its end as a list
-//! of the system's is, and springs back (`stretch`): a finger that goes
-//! on past the end draws the scroller after it, less the further it goes;
-//! let go, it springs back; a fling that reaches the end carries on past
-//! it by its speed and comes back. gpui holds a scroller's offset to its
-//! ends at each frame, so the scroller itself is moved, by `stretch_of`,
-//! where it is laid out.
+//! On an iPhone and an iPad a scroller is pulled past its end and springs
+//! back (`file_view::touch`): one that stretches is moved by
+//! `stretches.of` where it is laid out.
 
 use std::cell::{Cell, RefCell};
 use std::ops::Range;
@@ -94,16 +83,14 @@ pub type Wheel = Rc<dyn Fn(&ScrollEvent, &mut Window, &mut App)>;
 /// zooms may be wider than its room, and goes both ways.
 #[derive(Clone)]
 enum Scroller {
-    /// With the room around it that is its own too, where it has one (the
-    /// page beside a note's sheet).
-    Handle(ScrollHandle, Option<Wheel>, Option<Rc<Cell<Bounds<Pixels>>>>),
+    Handle(ScrollHandle, Option<Wheel>),
     Own(Rc<Cell<Bounds<Pixels>>>, Wheel, bool),
 }
 
 impl Scroller {
     fn contains(&self, at: &gpui::Point<Pixels>) -> bool {
         match self {
-            Scroller::Handle(h, _, room) => h.bounds().contains(at) || room.as_ref().is_some_and(|r| r.get().contains(at)),
+            Scroller::Handle(h, _) => h.bounds().contains(at),
             Scroller::Own(b, ..) => b.get().contains(at),
         }
     }
@@ -111,24 +98,14 @@ impl Scroller {
     /// Whether it has anything to scroll: a place of its own always may.
     fn scrolls(&self) -> bool {
         match self {
-            Scroller::Handle(h, zoom, _) => h.max_offset().y > px(0.) || zoom.is_some() && h.max_offset().x > px(0.),
+            Scroller::Handle(h, zoom) => h.max_offset().y > px(0.) || zoom.is_some() && h.max_offset().x > px(0.),
             Scroller::Own(..) => true,
-        }
-    }
-
-    /// Whether it has room to go `dy` further: up (above 0) while it is not
-    /// at its top, down while it is not at its foot.
-    fn can_go(&self, dy: Pixels) -> bool {
-        match self {
-            Scroller::Handle(h, ..) if dy > px(0.) => h.offset().y < px(0.),
-            Scroller::Handle(h, ..) if dy < px(0.) => h.offset().y > -h.max_offset().y,
-            _ => true,
         }
     }
 
     /// Whether ⌘ and the wheel zooms it.
     fn zooms(&self) -> bool {
-        matches!(self, Scroller::Own(_, _, true) | Scroller::Handle(_, Some(_), _))
+        matches!(self, Scroller::Own(_, _, true) | Scroller::Handle(_, Some(_)))
     }
 }
 
@@ -184,52 +161,9 @@ pub struct Scrollers {
     fixed: RefCell<Vec<Rc<Cell<Bounds<Pixels>>>>>,
     /// While set, what is named stands over the window (`lift`).
     lifted: Cell<bool>,
-    /// Whether the last event routed moved nothing, its owner being at
-    /// its end that way (`spent`).
-    spent: Cell<bool>,
-    /// The scroller pulled past its end, and how (`stretch`).
-    stretch: RefCell<Option<Stretch>>,
-    /// Whether the finger of the gesture under way has lifted: what comes
-    /// after is its fling.
-    flung: Cell<bool>,
+    /// The scroller a finger pulls past its end (`file_view::touch`).
+    pub stretches: file_view::touch::Stretches,
 }
-
-/// A scroller pulled past an end: which (its width, its height and its
-/// left, which a pull does not change), how far the finger has gone past
-/// the end (down at the top above 0, up at the foot below), and, once it
-/// is let go or a fling struck the end, how it comes back.
-struct Stretch {
-    key: (Pixels, Pixels, Pixels),
-    pull: f32,
-    span: f32,
-    back: Option<Back>,
-}
-
-#[derive(Clone, Copy)]
-enum Back {
-    /// Let go at `from` points out: it comes back as a spring does.
-    Spring { since: Instant, from: f32 },
-    /// A fling struck the end: out to `reach` and back.
-    Bounce { since: Instant, reach: f32 },
-}
-
-/// How long a spring takes, in seconds, to come most of the way.
-const SPRING: f32 = 0.11;
-
-fn key_of(h: &ScrollHandle) -> (Pixels, Pixels, Pixels) {
-    let b = h.bounds();
-    (b.size.width, b.size.height, b.origin.x)
-}
-
-/// How far a scroller shows past its end for a finger `pull` past it:
-/// UIKit's curve, less and less the further it goes, never more than
-/// the scroller's height.
-fn rubber(pull: f32, span: f32) -> f32 {
-    let d = span.max(1.);
-    let x = pull.abs();
-    (1. - 1. / (x * 0.55 / d + 1.)) * d * pull.signum()
-}
-
 
 impl Scrollers {
     /// At the start of a view's draw: the scrollers it names are this
@@ -249,21 +183,13 @@ impl Scrollers {
 
     /// A scroller drawn now.
     pub fn name(&self, handle: &ScrollHandle) {
-        self.push(Scroller::Handle(handle.clone(), None, None));
-    }
-
-    /// A scroller drawn now that a gesture begun in the room around it
-    /// moves too. What stands in that room with a scroller of its own is
-    /// named after it.
-    #[cfg(target_os = "ios")]
-    pub fn name_in(&self, handle: &ScrollHandle, room: Rc<Cell<Bounds<Pixels>>>) {
-        self.push(Scroller::Handle(handle.clone(), None, Some(room)));
+        self.push(Scroller::Handle(handle.clone(), None));
     }
 
     /// A scroller drawn now that ⌘ and the wheel zooms, by `zoom`.
     #[allow(dead_code)] // the studio's, for one that zooms
     pub fn name_zoom(&self, handle: &ScrollHandle, zoom: Wheel) {
-        self.push(Scroller::Handle(handle.clone(), Some(zoom), None));
+        self.push(Scroller::Handle(handle.clone(), Some(zoom)));
     }
 
     /// A place drawn now that scrolls by a count of its own: where it is
@@ -287,7 +213,7 @@ impl Scrollers {
     /// A scroller of what stands over the window.
     pub fn name_over(&self, handle: &ScrollHandle) {
         self.covered.set(true);
-        self.over.borrow_mut().push(Scroller::Handle(handle.clone(), None, None));
+        self.over.borrow_mut().push(Scroller::Handle(handle.clone(), None));
     }
 
     /// A thing drawn now over the page's scrollers that is no part of
@@ -297,7 +223,7 @@ impl Scrollers {
     }
 
     /// Whether a place is on such a thing, with nothing over the window.
-    fn on_fixed(&self, at: &gpui::Point<Pixels>) -> bool {
+    pub fn on_fixed(&self, at: &gpui::Point<Pixels>) -> bool {
         !self.covered.get() && self.fixed.borrow().iter().any(|b| b.get().contains(at))
     }
 
@@ -323,119 +249,10 @@ impl Scrollers {
         self.lifted.set(on);
     }
 
-    /// Whether the last event routed asked its owner to move and could
-    /// not, the owner standing at its end that way. A finger's fling goes
-    /// on by gpui's own count for as long as its speed lasts, whether
-    /// anything still moves or not, and a touch in that time is read as
-    /// one that stops the fling, never a tap: the window ends a fling
-    /// that is spent (`Shell::end_fling`).
-    pub fn spent(&self) -> bool {
-        self.spent.get()
-    }
-
-    /// How far the scroller of `handle` is drawn past its end now: down at
-    /// its top above 0, up at its foot below. Nothing off an iPhone and an
-    /// iPad, or for any other scroller.
-    pub fn stretch_of(&self, handle: &ScrollHandle) -> Pixels {
-        let mut stretch = self.stretch.borrow_mut();
-        let Some(st) = stretch.as_mut() else { return px(0.) };
-        if st.key != key_of(handle) {
-            return px(0.);
-        }
-        let shown = match st.back {
-            None => rubber(st.pull, st.span),
-            Some(Back::Spring { since, from }) => {
-                let t = waits(since, 1.);
-                from * (1. + t) * (-t).exp()
-            }
-            Some(Back::Bounce { since, reach }) => {
-                let t = waits(since, 0.9);
-                reach * t * (1. - t).exp()
-            }
-        };
-        if st.back.is_some() && shown.abs() < 0.3 && match st.back {
-            Some(Back::Spring { since, .. } | Back::Bounce { since, .. }) => since.elapsed().as_secs_f32() > SPRING * 2.,
-            None => false,
-        } {
-            *stretch = None;
-            return px(0.);
-        }
-        px(shown)
-    }
-
-    /// Whether a scroller is past its end, coming back: the window draws
-    /// another frame while it is.
-    pub fn stretching(&self) -> bool {
-        self.stretch.borrow().as_ref().is_some_and(|s| s.back.is_some())
-    }
-
-    /// A gesture's step on a scroller at an end: what of `dy` the end did
-    /// not take goes into the stretch, and what a stretch gives back first
-    /// comes out of it. Returns what is left to scroll the content by.
-    fn pull(&self, h: &ScrollHandle, was: Pixels, dy: Pixels, begins: bool) -> Pixels {
-        if !cfg!(target_os = "ios") {
-            return dy;
-        }
-        let key = key_of(h);
-        let span = f32::from(h.bounds().size.height);
-        let max = h.max_offset().y;
-        let mut stretch = self.stretch.borrow_mut();
-        // A new gesture takes hold of a stretch coming back where it is.
-        if let Some(st) = stretch.as_mut().filter(|st| st.key == key && st.back.is_some() && begins) {
-            let now = drop_back(st);
-            st.pull = unrubber(now, span);
-            st.back = None;
-        }
-        let mut dy = f32::from(dy);
-        if self.flung.get() {
-            // The fling's own steps: one that reaches past the end bounces
-            // there, by how fast it came, and the fling is spent.
-            let y = f32::from(was) + dy;
-            let past = if y > 0. { y } else if y < -f32::from(max) { y + f32::from(max) } else { 0. };
-            if past != 0. && stretch.as_ref().is_none_or(|st| st.back.is_none()) {
-                let reach = (dy.abs() * 5.).clamp(10., span * 0.12) * past.signum();
-                *stretch = Some(Stretch { key, pull: 0., span, back: Some(Back::Bounce { since: Instant::now(), reach }) });
-            }
-            return px(dy);
-        }
-        if let Some(st) = stretch.as_mut().filter(|st| st.key == key && st.back.is_none()) {
-            // A pull past an end gives way first to a step back toward it.
-            if (st.pull > 0. && dy < 0.) || (st.pull < 0. && dy > 0.) {
-                let after = st.pull + dy;
-                if after.signum() == st.pull.signum() {
-                    st.pull = after;
-                    dy = 0.;
-                } else {
-                    dy = after;
-                    st.pull = 0.;
-                }
-            } else {
-                st.pull += dy;
-                dy = 0.;
-            }
-            return px(dy);
-        }
-        let y = f32::from(was) + dy;
-        let past = if y > 0. { y } else if y < -f32::from(max) { y + f32::from(max) } else { 0. };
-        if past != 0. {
-            *stretch = Some(Stretch { key, pull: past, span, back: None });
-            return px(dy - past);
-        }
-        px(dy)
-    }
-
-    /// The finger lifted: a stretch it held springs back.
-    fn let_go(&self) {
-        if let Some(st) = self.stretch.borrow_mut().as_mut().filter(|st| st.back.is_none()) {
-            st.back = Some(Back::Spring { since: Instant::now(), from: rubber(st.pull, st.span) });
-            st.pull = 0.;
-        }
-    }
-
     /// While a panel of the system's stands over the window nothing scrolls,
     /// and a gesture under way ends.
     pub fn stop(&self) -> Route {
-        self.spent.set(false);
+        self.stretches.stop();
         self.zoom.set(false);
         *self.owner.borrow_mut() = Owner::None;
         Route::Stop
@@ -451,7 +268,6 @@ impl Scrollers {
     /// what goes sideways alone under the pointer, and `on_card` whether the
     /// pointer is on something that takes it from all that is under it.
     pub fn route(&self, e: &ScrollEvent, side: Option<Wheel>, on_card: bool) -> Route {
-        self.spent.set(false);
         let now = Instant::now();
         let since = self.last.get().map(|at| now.duration_since(at));
         let fresh = since.is_none_or(|since| since > GAP);
@@ -462,16 +278,7 @@ impl Scrollers {
             TouchPhase::Moved => fresh,
             TouchPhase::Ended | TouchPhase::Cancelled => false,
         };
-        if e.source == gpui::ScrollSource::Touch {
-            match e.touch_phase {
-                TouchPhase::Started => self.flung.set(false),
-                TouchPhase::Ended | TouchPhase::Cancelled if !self.flung.get() => {
-                    self.flung.set(true);
-                    self.let_go();
-                }
-                _ => {}
-            }
-        }
+        self.stretches.hear(e);
         let covered = self.covered.get();
         let side = side.filter(|_| !covered);
         let list = if covered { self.over.borrow().clone() } else { self.live.borrow().clone() };
@@ -502,11 +309,8 @@ impl Scrollers {
             self.owed.set(gone - delta);
             let across = gone.x.abs() > gone.y.abs();
             // The top scroller under the pointer with something to scroll,
-            // or to zoom: a page that fits its room scrolls nowhere. Of
-            // those one in another, the top one that can go the gesture's
-            // way, where any can.
-            let there: Vec<&Scroller> = list.iter().rev().filter(|s| s.contains(&e.position) && (s.scrolls() || held && s.zooms())).collect();
-            let under = there.iter().find(|s| held && s.zooms() || s.can_go(gone.y)).or(there.first()).map(|s| (*s).clone()).filter(|_| !self.on_fixed(&e.position));
+            // or to zoom: a page that fits its room scrolls nowhere.
+            let under = list.iter().rev().find(|s| s.contains(&e.position) && (s.scrolls() || held && s.zooms())).filter(|_| !self.on_fixed(&e.position)).cloned();
             self.zoom.set(held && under.as_ref().is_some_and(Scroller::zooms));
             self.owner_over.set(covered);
             *self.owner.borrow_mut() = match side.filter(|_| across && !self.zoom.get()) {
@@ -526,7 +330,7 @@ impl Scrollers {
         if self.zoom.get() {
             return match owner {
                 _ if !command(&e.modifiers) => Route::Stop,
-                Owner::Some(Scroller::Handle(_, Some(zoom), _)) => Route::Give(zoom, true),
+                Owner::Some(Scroller::Handle(_, Some(zoom))) => Route::Give(zoom, true),
                 Owner::Some(Scroller::Own(bounds, wheel, _)) if !bounds.get().contains(&e.position) => Route::Give(wheel, true),
                 _ => Route::Pass,
             };
@@ -557,13 +361,11 @@ impl Scrollers {
                 let (was, most) = (owner.offset(), owner.max_offset());
                 // A scroll down the page that leans a little stays down it.
                 let dx = if delta.x.abs() < delta.y.abs() * 0.35 { px(0.) } else { delta.x };
-                let dy = if e.source == gpui::ScrollSource::Touch { self.pull(&owner, was.y, delta.y, told) } else { delta.y };
+                let dy = if e.source == gpui::ScrollSource::Touch { self.stretches.pull(&owner, was.y, delta.y, told) } else { delta.y };
                 let x = if dx == px(0.) { was.x } else { (was.x + dx).clamp(-most.x, px(0.)) };
                 let y = (was.y + dy).clamp(-most.y, px(0.));
                 owner.set_offset(point(x, y));
-                // A finger drawing the scroller past its end has not spent its gesture.
-                let held = !self.flung.get() && self.stretch.borrow().as_ref().is_some_and(|s| s.back.is_none());
-                self.spent.set(!held && (delta.x != px(0.) || delta.y != px(0.)) && x == was.x && y == was.y);
+                self.stretches.moved(delta, was, point(x, y));
                 Route::Stop
             }
         }
@@ -670,34 +472,6 @@ pub fn show_row(handle: &ScrollHandle, lead: f32, each: f32, ix: usize) {
     } else if room > 0. && foot > off + room {
         handle.set_offset(point(handle.offset().x, px(room - foot)));
     }
-}
-
-/// Where a stretch coming back is now.
-fn drop_back(st: &Stretch) -> f32 {
-    match st.back {
-        Some(Back::Spring { since, from }) => {
-            let t = waits(since, 1.);
-            from * (1. + t) * (-t).exp()
-        }
-        Some(Back::Bounce { since, reach }) => {
-            let t = waits(since, 0.9);
-            reach * t * (1. - t).exp()
-        }
-        None => rubber(st.pull, st.span),
-    }
-}
-
-/// How many of its times (`SPRING`, `by` as long) a spring has come: no share
-/// of a way, so no `Glide`.
-fn waits(since: Instant, by: f32) -> f32 {
-    since.elapsed().as_secs_f32().max(0.) / SPRING / by
-}
-
-/// The finger's pull that `rubber` shows as `shown`.
-fn unrubber(shown: f32, span: f32) -> f32 {
-    let d = span.max(1.);
-    let x = (shown.abs() / d).min(0.99);
-    (x / (1. - x)) * d / 0.55 * shown.signum()
 }
 
 /// The part of a list in sight, for one whose rows are laid one after another

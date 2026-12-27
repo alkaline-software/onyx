@@ -1,9 +1,7 @@
-//! What a finger has in words on an iPhone and an iPad, as the system's
-//! own text views have it: the edit menu over a selection or a caret
-//! (`UIEditMenuInteraction`, the system's Cut, Copy and Paste bar) and the
-//! loupe that rises over the finger while it moves the caret or an end of
-//! the selection (`UITextLoupeSession`). gpui reads the finger and the
-//! editor places the selection; these are the system's pieces it shows.
+//! UIKit's side of a finger in words: the edit menu over a selection or a caret
+//! (`UIEditMenuInteraction`) and the loupe that rises over the finger while it
+//! moves the caret or an end of the selection (`UITextLoupeSession`). gpui reads
+//! the finger and the editor places the selection.
 
 use std::cell::{Cell, RefCell};
 use std::ptr::NonNull;
@@ -17,22 +15,25 @@ use objc2_foundation::{NSArray, NSString};
 use objc2_ui_kit::{UIAction, UIEditMenuConfiguration, UIEditMenuInteraction, UIEditMenuInteractionAnimating, UIEditMenuInteractionDelegate, UIMenu, UIMenuElement, UITextLoupeSession, UIView};
 use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-use super::EditChoice;
+use futures::channel::oneshot;
+
+use super::Choice;
 
 thread_local! {
     static MENU: RefCell<Option<(Retained<UIEditMenuInteraction>, Retained<MenuDelegate>, usize)>> = const { RefCell::new(None) };
     /// What the menu stands over, in the window's points, and what it offers.
     static AT: Cell<CGRect> = const { Cell::new(CGRect { origin: CGPoint { x: 0., y: 0. }, size: CGSize { width: 0., height: 0. } }) };
-    static CHOICES: RefCell<Vec<EditChoice>> = const { RefCell::new(Vec::new()) };
+    static CHOICES: RefCell<Vec<Choice>> = const { RefCell::new(Vec::new()) };
     static SHOWN: Cell<bool> = const { Cell::new(false) };
     static LOUPE: RefCell<Option<Retained<UITextLoupeSession>>> = const { RefCell::new(None) };
-    static SAYS: RefCell<Option<futures::channel::mpsc::UnboundedSender<EditChoice>>> = const { RefCell::new(None) };
+    /// Where what is chosen goes, once.
+    static SAYS: RefCell<Option<oneshot::Sender<Choice>>> = const { RefCell::new(None) };
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OnyxEditMenuDelegate"]
+    #[name = "FileViewEditMenuDelegate"]
     struct MenuDelegate;
 
     unsafe impl NSObjectProtocol for MenuDelegate {}
@@ -42,13 +43,11 @@ define_class!(
         fn menu(&self, _interaction: &UIEditMenuInteraction, _configuration: &UIEditMenuConfiguration, _suggested: &NSArray<UIMenuElement>) -> Option<Retained<UIMenu>> {
             let mtm = self.mtm();
             let items: Vec<Retained<UIMenuElement>> = CHOICES.with(|c| c.borrow().clone()).into_iter().map(|choice| {
-                let title = NSString::from_str(&choice.word());
+                let title = NSString::from_str(&choice.words());
                 let handler = block2::RcBlock::new(move |_: NonNull<UIAction>| {
-                    SAYS.with(|s| {
-                        if let Some(tx) = s.borrow().as_ref() {
-                            let _ = tx.unbounded_send(choice.clone());
-                        }
-                    });
+                    if let Some(tell) = SAYS.take() {
+                        let _ = tell.send(choice.clone());
+                    }
                 });
                 // SAFETY: a block UIKit copies, alive through the call, on the main thread.
                 let action = unsafe { UIAction::actionWithTitle_image_identifier_handler(&title, None, None, &*handler as *const _ as *mut _, mtm) };
@@ -73,13 +72,6 @@ define_class!(
         }
     }
 );
-
-/// Where the menu's choices go: one listener, the window's.
-pub fn listen() -> futures::channel::mpsc::UnboundedReceiver<EditChoice> {
-    let (tx, rx) = futures::channel::mpsc::unbounded();
-    SAYS.with(|s| *s.borrow_mut() = Some(tx));
-    rx
-}
 
 fn host(window: &gpui::Window) -> Option<&UIView> {
     let handle = HasWindowHandle::window_handle(window).ok()?;
@@ -109,9 +101,11 @@ fn interaction(window: &gpui::Window, mtm: MainThreadMarker) -> Option<Retained<
     })
 }
 
-pub fn show(window: &gpui::Window, at: Bounds<Pixels>, choices: Vec<EditChoice>) {
-    let Some(mtm) = MainThreadMarker::new() else { return };
-    let Some(menu) = interaction(window, mtm) else { return };
+pub fn show(window: &gpui::Window, at: Bounds<Pixels>, choices: Vec<Choice>) -> Option<oneshot::Receiver<Choice>> {
+    let mtm = MainThreadMarker::new()?;
+    let menu = interaction(window, mtm)?;
+    let (tell, told) = oneshot::channel();
+    SAYS.set(Some(tell));
     AT.with(|a| a.set(rect(at)));
     CHOICES.with(|c| *c.borrow_mut() = choices);
     let r = rect(at);
@@ -122,6 +116,7 @@ pub fn show(window: &gpui::Window, at: Bounds<Pixels>, choices: Vec<EditChoice>)
     // SAFETY: an NSInteger property of the configuration, on the main thread.
     let _: () = unsafe { msg_send![&*configuration, setPreferredArrowDirection: 2isize] };
     menu.presentEditMenuWithConfiguration(&configuration);
+    Some(told)
 }
 
 pub fn follow(at: Bounds<Pixels>) {

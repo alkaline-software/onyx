@@ -1,7 +1,7 @@
 //! The main window: one view (`Shell`) that draws the frame, the sidebar
 //! on it, and the content as a card with rounded corners. The sidebar is
 //! the vault's tree: its folders and notes, as the disk has them. The
-//! card is the note open in the editor (`editor.rs`) under a strip with
+//! card is the note open in the editor (`note.rs`) under a strip with
 //! its name and how it is shown, or, with no vault open, the landing
 //! page. It also holds what the settings window draws (`settings.rs`),
 //! so a change shows in both windows at once.
@@ -32,8 +32,6 @@ use onyx_core::{update, vault};
 
 use crate::ambient::Ambient;
 use crate::note::{self, Aids, LinkAsk, Look, Note, Said as Heard, Set, WeakNote};
-#[cfg(target_os = "ios")]
-use crate::note::{MenuAt, MenuIssue, SourcePress};
 use crate::emaki::{EmakiEvent, EmakiPanel};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
@@ -449,7 +447,7 @@ pub struct Shell {
     /// its turn and a line about one that is done is never said.
     #[cfg(target_os = "ios")]
     pub(crate) sharing: u32,
-    /// The note's source in a pane at the page's left (`source.rs`), for
+    /// The note's source in a pane at the page's left, for
     /// every note, kept: whether it shows; its coming or going; its share of
     /// the card; and whether its edge is held.
     source_on: bool,
@@ -490,10 +488,8 @@ pub struct Shell {
     /// out: a wheel anywhere on it is the note's.
     note_room: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// What scrolls in its notes.
-    #[cfg(not(target_os = "ios"))]
     note_scrollers: Rc<note::Scrollers>,
     /// Where its source's sheet was last laid out, for the wheel.
-    #[cfg(not(target_os = "ios"))]
     source_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// The color the window's own ground was last set to, so it is set
     /// once and not at every frame.
@@ -574,10 +570,8 @@ pub struct Shell {
     /// the window is to hand (`Shell::rename_entry`).
     pending_rename: Option<(PathBuf, String)>,
     /// A file a note's link leads to, opened at the next draw.
-    #[cfg(not(target_os = "ios"))]
     pending_open: Option<PathBuf>,
     /// One of `file_choices`, picked in a menu of the note's.
-    #[cfg(not(target_os = "ios"))]
     pending_choice: Option<(&'static str, PathBuf)>,
     /// Entries the menu bar note renamed, for everything here that knows
     /// them by their path to follow at the next frame (`moved_elsewhere`).
@@ -586,9 +580,6 @@ pub struct Shell {
     /// the one showing, and its place in the row: open again there when
     /// ⌘Z brings the file back.
     gone_tabs: Vec<(PathBuf, bool, usize)>,
-    /// What a note's menu was opened on (`note_menu.rs`).
-    #[cfg(target_os = "ios")]
-    canvas: crate::note_menu::NoteMenu,
     /// The words the person has settled with the check.
     /// A rename under way: the entry, and the field for its name.
     rename: Option<PathBuf>,
@@ -634,11 +625,6 @@ pub struct Shell {
     in_front: bool,
     /// Files on their way to where they belong (`intake.rs`).
     pub(crate) intake: intake::Intake,
-    /// A picture over the window, and the keyboard while it is.
-    #[cfg(target_os = "ios")]
-    pub(crate) viewer: Option<note::Viewer>,
-    #[cfg(target_os = "ios")]
-    pub(crate) viewer_focus: FocusHandle,
     /// When the window's bounds were last written.
     bounds_saved: Option<Instant>,
     pub(crate) settings: Option<AnyWindowHandle>,
@@ -865,7 +851,7 @@ impl Shell {
         // Every note with changes is written as the window is left for
         // another app, which may read it next.
         // Drawn again either way: the caret blinks only in the window in
-        // front (`Editor::active`), and stops or starts here.
+        // front (`live::Editor`), and stops or starts here.
         cx.observe_window_activation(window, |this, window, cx| {
             // A vault deleted or added in Finder meanwhile shows in the
             // lists at once, and the one shown, gone, is let go.
@@ -997,40 +983,6 @@ impl Shell {
             })
             .detach();
         }
-        // The system's edit menu over a finger's selection: each choice is
-        // the action of the words that have the keyboard's focus; a marked
-        // word's are the shown note's, at its caret.
-        #[cfg(target_os = "ios")]
-        if let Some(mut heard) = crate::sys::listen_edit_menu() {
-            cx.spawn_in(window, async move |this, cx| {
-                use futures::StreamExt as _;
-                while let Some(choice) = heard.next().await {
-                    let done = this.update_in(cx, |this, window, cx| {
-                        use crate::sys::EditChoice;
-                        let action: Box<dyn gpui::Action> = match choice {
-                            EditChoice::Fix(_) | EditChoice::Learn | EditChoice::Ignore => {
-                                this.settle_mark(choice, cx);
-                                return;
-                            }
-                            EditChoice::Insert => {
-                                this.insert_at_caret(cx);
-                                return;
-                            }
-                            EditChoice::Cut => Box::new(gpui_component::input::Cut),
-                            EditChoice::Copy => Box::new(gpui_component::input::Copy),
-                            EditChoice::Paste => Box::new(gpui_component::input::Paste),
-                            EditChoice::Select => Box::new(note::act::SelectWord),
-                            EditChoice::SelectAll => Box::new(note::act::SelectEverything),
-                        };
-                        window.dispatch_action(action, cx);
-                    });
-                    if done.is_err() {
-                        break;
-                    }
-                }
-            })
-            .detach();
-        }
         // A quit writes every note with changes first, and waits for
         // what the window remembers to be on the disk.
         cx.on_app_quit(|this, cx| {
@@ -1075,9 +1027,7 @@ impl Shell {
             find_t: 0.,
             sheet_top: 0.,
             note_room: Default::default(),
-            #[cfg(not(target_os = "ios"))]
             source_at: Default::default(),
-            #[cfg(not(target_os = "ios"))]
             note_scrollers: Default::default(),
             cfg,
             motion: Motion::default(),
@@ -1173,14 +1123,10 @@ impl Shell {
             pressed: None,
             menu_focus: None,
             pending_rename: None,
-            #[cfg(not(target_os = "ios"))]
             pending_open: None,
-            #[cfg(not(target_os = "ios"))]
             pending_choice: None,
             pending_moves: Vec::new(),
             gone_tabs: Vec::new(),
-            #[cfg(target_os = "ios")]
-            canvas: Default::default(),
             rename: None,
             made: None,
             rename_input,
@@ -1199,11 +1145,6 @@ impl Shell {
             link_href,
             notice: None,
             last_notice: None,
-            #[cfg(target_os = "ios")]
-            #[cfg(target_os = "ios")]
-            viewer: None,
-            #[cfg(target_os = "ios")]
-            viewer_focus: cx.focus_handle(),
             bounds_saved: None,
             settings: None,
             settings_section: crate::settings::section_named(ui.settings_section.as_deref().unwrap_or("general")),
@@ -1645,7 +1586,6 @@ impl Shell {
         if only_words && touched.is_empty() {
             return;
         }
-        #[cfg(not(target_os = "ios"))]
         if !only_words {
             note::library_changed(cx);
         }
@@ -1681,7 +1621,7 @@ impl Shell {
     fn disk_text(&mut self, path: &Path, text: String, cx: &mut Context<Self>) {
         let Some(note) = self.note_at(path) else { return };
         match note.disk_has(text, cx) {
-            note::Took::Nothing | note::Took::Whole => return,
+            note::Took::Nothing => return,
             note::Took::Joined => {}
         }
         self.say_joined(path, cx);
@@ -1724,7 +1664,6 @@ impl Shell {
     }
 
     fn reread_tree(&mut self, cx: &mut Context<Self>) {
-        #[cfg(not(target_os = "ios"))]
         note::library_changed(cx);
         if let Some(v) = self.vault.as_mut() {
             v.tree = vault::tree(&v.root);
@@ -1970,36 +1909,20 @@ impl Shell {
     fn listen(note: &Note, cx: &mut Context<Self>) -> Subscription {
         note.hear(cx, |this, note, said, cx| match said {
             Heard::Changed => this.note_changed(&note.path(), cx),
-            #[cfg(target_os = "ios")]
-            Heard::Link(url) => this.open_link(&url, cx),
             Heard::Name(name) => this.open_wikilink(&name, cx),
-            #[cfg(target_os = "ios")]
-            Heard::Menu(at, what) => this.canvas_menu(note, at, what, cx),
-            #[cfg(target_os = "ios")]
-            Heard::FileMenu(at) => {
-                this.menu_at = if crate::sys::one_file() { NameAt::Title } else { NameAt::Tab };
-                this.show_asset_menu(note.path(), at, true, cx)
-            }
-            #[cfg(target_os = "ios")]
-            Heard::View(viewing) => this.open_viewer(viewing, cx),
-            #[cfg(not(target_os = "ios"))]
             Heard::Open(path) => {
                 this.pending_open = Some(path);
                 cx.notify();
             }
-            #[cfg(not(target_os = "ios"))]
             Heard::Choice(id, file) => {
                 this.pending_choice = Some((id, file));
                 cx.notify();
             }
-            #[cfg(not(target_os = "ios"))]
             Heard::Bad(words) => this.say(words, cx),
-            #[cfg(not(target_os = "ios"))]
             Heard::Done(words, file) => match file {
                 Some(file) => this.say_done(words, file, cx),
                 None => this.say_quietly(words, "icons/check.svg", cx),
             },
-            #[cfg(not(target_os = "ios"))]
             Heard::Joined => this.say_joined(&note.path(), cx),
             Heard::Drawn => cx.notify(),
             Heard::Rename(file, name) => {
@@ -2585,33 +2508,9 @@ impl Shell {
         }
     }
 
-    #[cfg(target_os = "ios")]
-    fn open_link(&mut self, url: &str, cx: &mut Context<Self>) {
-        if url.contains("://") || url.starts_with("mailto:") {
-            self.open_outside(url, cx);
-            return;
-        }
-        // A path from the note, or a file of the vault by its name: a
-        // note opens here, anything else with the system's app.
-        let Some(from) = self.shown.clone() else { return };
-        let Some(path) = vault::find_file(self.vault_root(), &from, url) else { return };
-        if vault::is_note(&path) {
-            let weak = cx.entity().downgrade();
-            cx.defer(move |cx| {
-                let _ = cx.active_window().map(|w| {
-                    w.update(cx, |_, window, cx| {
-                        let _ = weak.update(cx, |s, cx| s.open_note(path, window, cx));
-                    })
-                });
-            });
-        } else {
-            self.open_outside(&path.to_string_lossy(), cx);
-        }
-    }
 
     /// A file a link leads to: a note, or a file of the vault in a tab of its
     /// own; any other in the app the system has for it.
-    #[cfg(not(target_os = "ios"))]
     fn open_named(&mut self, file: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let ours = self.vault_root().is_some_and(|r| file.starts_with(r));
         if ours || vault::is_note(&file) {
@@ -2623,13 +2522,14 @@ impl Shell {
 
     /// A choice of `page_entries` or `note_choices`, for the note showing.
     /// False for one that is a file's.
-    #[cfg(not(target_os = "ios"))]
     fn page_pick(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(note) = self.shown_file().filter(Note::is_note) else { return false };
         match (id, crate::insert::kind(id)) {
             (_, Some(kind)) => crate::insert::bring(note, kind, window, cx),
             ("page-export", _) => note.export(cx),
             ("page-print", _) => note.print(cx),
+            #[cfg(target_os = "ios")]
+            ("insert", _) => self.insert_at_caret(cx),
             _ => return false,
         }
         true
@@ -2637,9 +2537,6 @@ impl Shell {
 
     /// Whether something a note opened stands over the window.
     fn note_over(&self, _window: &Window) -> bool {
-        #[cfg(target_os = "ios")]
-        return self.viewer.is_some();
-        #[cfg(not(target_os = "ios"))]
         note::covers(_window)
     }
 
@@ -3032,18 +2929,6 @@ impl Shell {
         cx.notify();
     }
 
-    /// The note's words: on a link, what it goes to and what it gives the
-    /// clipboard; anywhere else what a text offers, in a note that takes
-    /// no change only what leaves it as it is.
-    #[cfg(target_os = "ios")]
-    fn canvas_menu(&mut self, note: Note, at: Point<Pixels>, what: MenuAt, cx: &mut Context<Self>) {
-        let (items, file) = self.canvas.entries(note, what, self.shown.is_some(), cx);
-        if file.is_some() {
-            self.pressed = file;
-        }
-        self.menus.show("canvas", at, items);
-        cx.notify();
-    }
 
     /// What the settings ask of a note's writing.
     pub(crate) fn writing_aids(&self) -> Aids {
@@ -3054,33 +2939,13 @@ impl Shell {
     pub(crate) fn push_writing(&mut self, cx: &mut Context<Self>) {
         let writing = self.writing_aids();
         // With no note open too.
-        #[cfg(not(target_os = "ios"))]
         note::settle(&self.look, &writing, cx);
         for tab in self.tabs.iter().chain(&self.parked).filter(|t| t.note.is_note()) {
             tab.note.set_writing(&writing, cx);
         }
     }
 
-    /// A marked word learned for every note, or let be: a spelling for
-    /// as long as the app runs, a grammar's rule for good.
-    #[cfg(target_os = "ios")]
-    fn settle_issue(&mut self, issue: MenuIssue, learn: bool, cx: &mut Context<Self>) {
-        note::settle(&issue, learn);
-        self.push_writing(cx);
-    }
 
-    /// A marked word's choice from the system's edit menu on an iPhone
-    /// and an iPad: its correction, or the word learned or let be.
-    #[cfg(target_os = "ios")]
-    fn settle_mark(&mut self, choice: crate::sys::EditChoice, cx: &mut Context<Self>) {
-        let Some(note) = self.shown_file() else { return };
-        let Some(issue) = note.issue_at_caret(cx) else { return };
-        match choice {
-            crate::sys::EditChoice::Fix(with) => note.fix(&issue, &with, cx),
-            crate::sys::EditChoice::Learn => self.settle_issue(issue, true, cx),
-            _ => self.settle_issue(issue, false, cx),
-        }
-    }
 
     /// A text field's menu, handed to the field for its right click. The
     /// field calls this from inside its own update, where it cannot be
@@ -3247,39 +3112,9 @@ impl Shell {
                     crate::sys::reveal(&p);
                 }
             }
-            #[cfg(not(target_os = "ios"))]
             ("page", id) => {
                 self.page_pick(id, window, cx);
             }
-            #[cfg(target_os = "ios")]
-            ("canvas", id) => match self.canvas.pick(id, window, cx) {
-                crate::note_menu::Asked::Done => {}
-                crate::note_menu::Asked::Link(link) => {
-                    if let Some(url) = &link.url {
-                        self.open_link(url, cx);
-                    } else if let Some(note) = &link.note {
-                        self.open_wikilink(note, cx);
-                    }
-                }
-                crate::note_menu::Asked::File(what) => {
-                    if let Some(p) = pressed {
-                        self.asset_pick(&what, p, window, cx);
-                    }
-                }
-                crate::note_menu::Asked::Export => {
-                    if let Some(p) = self.shown.clone() {
-                        self.open_export(p, window, cx);
-                    }
-                }
-                crate::note_menu::Asked::Print => {
-                    if let Some(p) = self.shown.clone() {
-                        self.print_note(p, window, cx);
-                    }
-                }
-                crate::note_menu::Asked::Learn(issue) => self.settle_issue(issue, true, cx),
-                crate::note_menu::Asked::Ignore(issue) => self.settle_issue(issue, false, cx),
-                crate::note_menu::Asked::Insert(kind, note) => crate::insert::bring(note, kind, window, cx),
-            },
             ("edit", id) => {
                 if let Some(focus) = self.menu_focus.take() {
                     crate::menu::do_edit(id, &focus, window, cx);
@@ -3436,7 +3271,7 @@ impl Shell {
     /// after, kept across launches (`UiState::reading`). As it reads a
     /// note is the same page with nothing to type in and no keyboard, its
     /// name with it: a touch scrolls, selects, follows a link or ticks a
-    /// box (`Mode::Reading`, `docs/editor.md`). A file's tab reads either way.
+    /// box (`Mode::Reading`, `crates/file-view/docs/editor.md`). A file's tab reads either way.
     pub(crate) fn toggle_reading(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.set_reading(!self.reading, window, cx);
     }
@@ -3526,7 +3361,7 @@ impl Shell {
         if e.touch_phase == TouchPhase::Started {
             let d = e.delta.pixel_delta(px(20.));
             let caught = d.x == px(0.) && d.y == px(0.);
-            self.pan = Some(FingerPan { from: e.position, gone: point(px(0.), px(0.)), free: false, beside: caught && !self.scrollers.owned_at(&e.position) });
+            self.pan = Some(FingerPan { from: e.position, gone: point(px(0.), px(0.)), free: false, beside: caught && !self.scrollers.owned_at(&e.position) && (self.scrollers.on_fixed(&e.position) || !self.note_scrollers.owned_at(&e.position)) });
         }
     }
 
@@ -3542,12 +3377,12 @@ impl Shell {
     /// button on the bar while the note still coasts) and stayed within
     /// a tap's own reach. A pan over nothing that scrolls leaves no
     /// fling to count either.
-    fn finger_pan(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+    fn finger_pan(&mut self, e: &ScrollEvent, noted: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(pan) = self.pan.as_mut() else { return };
         pan.gone += e.delta.pixel_delta(px(20.));
         match e.touch_phase {
             // Whose the gesture is may be told only once it has gone a little.
-            TouchPhase::Started | TouchPhase::Moved => pan.free |= self.scrollers.nowhere(),
+            TouchPhase::Started | TouchPhase::Moved => pan.free |= if noted { self.note_scrollers.nowhere() } else { self.scrollers.nowhere() },
             TouchPhase::Cancelled => self.pan = None,
             TouchPhase::Ended => {
                 let Some(pan) = self.pan.take() else { return };
@@ -4214,7 +4049,7 @@ impl Shell {
                             .pt(px(LIST_TOP))
                             .pb(px(12.))
                             .relative()
-                            .top(self.scrollers.stretch_of(&self.side_scroll))
+                            .top(self.scrollers.stretches.of(&self.side_scroll))
                             .overflow_y_scroll()
                             .track_scroll(&self.side_scroll)
                             .children(rows),
@@ -4757,7 +4592,6 @@ impl Shell {
 
     pub(crate) fn find_in_note(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         // A file that is no note is looked through by its own.
-        #[cfg(not(target_os = "ios"))]
         if let Some(file) = self.shown_file().filter(|n| !n.is_note()) {
             return file.find_in_file(window, cx);
         }
@@ -5019,7 +4853,7 @@ impl Shell {
             .id("search-results")
             .size_full()
             .relative()
-            .top(self.scrollers.stretch_of(&self.search_scroll))
+            .top(self.scrollers.stretches.of(&self.search_scroll))
             .overflow_y_scroll()
             .track_scroll(&self.search_scroll)
             .px(px(8.))
@@ -5341,6 +5175,7 @@ impl Shell {
         let done = n.done.clone();
         let (seen, ask) = (n.seen.clone(), n.ask.clone());
         let quiet = done.is_some() || n.icon.is_some();
+        let stacked = ask.is_some() && crate::widgets::compact();
         let pill = h_flex()
             .id("notice")
             .occlude()
@@ -5351,6 +5186,7 @@ impl Shell {
             .gap(px(hand(7.)))
             .px(px(hand(14.)))
             .rounded_full()
+            .when(stacked, |d| d.h_auto().flex_col().items_start().gap(px(12.)).p(px(14.)).rounded(px(22.)))
             .bg(theme.popover)
             .border_1()
             .border_color(theme.border)
@@ -5358,7 +5194,7 @@ impl Shell {
             .text_size(px(hand(12.5)))
             .text_color(if quiet { mix(theme.muted_foreground, theme.foreground, if done.is_some() || !seen.is_empty() { lit("notice") } else { 0. }) } else { theme.danger })
             .child(hover_layer("notice"))
-            .when_some(n.icon, |d, icon| d.child(Icon::default().path(icon).with_size(px(hand(14.))).text_color(theme.muted_foreground)))
+            .when_some(n.icon.filter(|_| !stacked), |d, icon| d.child(Icon::default().path(icon).with_size(px(hand(14.))).text_color(theme.muted_foreground)))
             .when_some(done, |d, file| {
                 d.cursor_pointer().on_click(move |_, window, cx| {
                     swallow_click(window, cx);
@@ -5371,19 +5207,23 @@ impl Shell {
                     this.show_in_assets(seen.clone(), window, cx);
                 }))
             })
-            .child(div().min_w_0().truncate().child(n.words))
+            .child(div().min_w_0().map(|d| if stacked { d.w_full().px(px(4.)).line_height(relative(1.4)) } else { d.truncate() }).child(n.words))
             .when_some(ask, |d, root| {
                 let (yes, no) = (root.clone(), root);
-                d.h(px(hand(NOTICE_H + 8.)))
-                    .pr(px(6.))
-                    .child(small_pill("loose-move", "icons/image.svg", t("Move to Assets"), Press::Primary, false, theme).ml(px(6.)).on_click(cx.listener(move |this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.loose_answered(&yes, true, cx);
-                    })))
-                    .child(small_pill("loose-leave", "icons/close.svg", t("Leave Them"), Press::Quiet, false, theme).on_click(cx.listener(move |this, _, window, cx| {
-                        swallow_click(window, cx);
-                        this.loose_answered(&no, false, cx);
-                    })))
+                let yes = small_pill("loose-move", "icons/image.svg", t("Move to Assets"), Press::Primary, false, theme).on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.loose_answered(&yes, true, cx);
+                }));
+                let no = small_pill("loose-leave", "icons/close.svg", t("Leave Them"), Press::Quiet, false, theme).on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.loose_answered(&no, false, cx);
+                }));
+                // A phone's width does not hold the question beside its
+                // answers: they stand under it.
+                if stacked {
+                    return d.child(h_flex().w_full().justify_end().flex_wrap().gap(px(8.)).child(no).child(yes));
+                }
+                d.h(px(hand(NOTICE_H + 8.))).pr(px(6.)).child(yes.ml(px(6.))).child(no)
             });
         let k = moving.unwrap_or(1.);
         Some(div().absolute().top(px(8.)).left_0().right_0().flex().justify_center().opacity(k).child(pill).children(moving.map(|_| crate::widgets::next_frame())).into_any_element())
@@ -5441,7 +5281,7 @@ impl Shell {
 
     /// The bar at a compact window's foot, over the note's page and above
     /// the home indicator, where a thumb reaches: Search, Reading and
-    /// More, the menu of the note showing (`entry_menu`, the one its row
+    /// More, the menu of the file showing (`entry_menu`, the one its row
     /// in the sidebar opens), which rises from the bar. More keeps its
     /// place with no note showing, dimmed, so the bar is one width. It
     /// goes while the keyboard is out, which has the window's foot then,
@@ -5461,7 +5301,7 @@ impl Shell {
         // marks (`glass.rs`); elsewhere a round bar of the popover's ground.
         let glass = crate::glass::on();
         let ink = theme.foreground.opacity(if glass { 0.86 } else { 0.8 });
-        let note = self.shown.as_deref().is_some_and(vault::is_note);
+        let note = self.shown.is_some();
         let button = |id: &'static str, icon: &'static str, lit: bool, dim: bool| {
             div()
                 .id(id)
@@ -5525,7 +5365,8 @@ impl Shell {
             )
             .child(button("foot-more", "icons/menu.svg", listed, !note).when(!note, |d| d.cursor_default()).on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
-                let Some(path) = this.shown.clone().filter(|p| vault::is_note(p)) else { return };
+                let Some(path) = this.shown.clone() else { return };
+                let note = vault::is_note(&path);
                 if this.menus.open.as_ref().is_some_and(|m| m.what == "entry") {
                     this.menus.close(cx);
                     cx.notify();
@@ -5538,6 +5379,10 @@ impl Shell {
                 this.show_entry_menu_led(path, point(b.right(), b.top() - px(6.)), lead, cx);
                 if let Some(m) = this.menus.open.as_mut() {
                     m.corner = Anchor::BottomRight;
+                    // Only a note has its name on its page, to be written anew there.
+                    if !note {
+                        m.entries.drain(..m.entries.iter().position(|e| matches!(e, Entry::Rule)).map_or(0, |ix| ix + 1));
+                    }
                 }
             })))
             .child(canvas(move |b, _, _| place.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
@@ -5654,7 +5499,6 @@ impl Shell {
         if let Some(note) = self.shown_file().filter(Note::is_note) {
             if !self.source_shown() {
                 note.back_from_source(window, cx);
-                #[cfg(not(target_os = "ios"))]
                 note.source_away(cx);
             } else if note.focused(window, cx) {
                 note.go_to_source(&self.look, &Self::source_menu(cx), window, cx);
@@ -5744,24 +5588,8 @@ impl Shell {
         }
     }
 
-    /// A right click in the source: a marked word's corrections, then the
-    /// text's own choices, acting on the pane's words; a correction is
-    /// made in the note, and so comes there.
-    #[cfg(target_os = "ios")]
-    fn source_menu(cx: &mut Context<Self>) -> note::SourceMenu {
-        let this = cx.entity().downgrade();
-        Rc::new(move |note: Note, press: SourcePress, cx: &mut App| {
-            let _ = this.update(cx, |this, cx| {
-                let at = press.at;
-                let items = this.canvas.for_source(note, press);
-                this.menus.show("canvas", at, items);
-                cx.notify();
-            });
-        })
-    }
 
     /// The source's menu is its own.
-    #[cfg(not(target_os = "ios"))]
     fn source_menu(_: &mut Context<Self>) -> note::SourceMenu {}
 
     /// The source pane at the page's left, `w` wide at this draw: a sheet
@@ -5811,13 +5639,8 @@ impl Shell {
                             .pt(px(SOURCE_HEAD))
                             .pb(px(BAR_INSET))
                             .map(|d| {
-                                #[cfg(target_os = "ios")]
-                                return d;
-                                #[cfg(not(target_os = "ios"))]
-                                {
-                                    let at = self.source_at.clone();
-                                    d.child(canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0())
-                                }
+                                let at = self.source_at.clone();
+                                d.child(canvas(move |b, _, _| at.set(b), |_, _, _, _| ()).absolute().inset_0())
                             })
                             .child(source.words)
                             // Under an open find bar its words end at the
@@ -6251,10 +6074,6 @@ impl Shell {
     /// has its scrollbar inside, and takes its find bar in at its top. A
     /// wheel over the page beside the sheet scrolls the note.
     fn render_note(&mut self, note: Note, field: Entity<TextareaState>, path: &Path, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        #[cfg(target_os = "ios")]
-        let scroll = note.scroll(cx);
-        #[cfg(target_os = "ios")]
-        self.scrollers.name_in(&scroll, self.note_room.clone());
         let theme = cx.theme().clone();
         let title: SharedString = Self::tab_title(path).into();
         let text_px = self.cfg.editor.text_sizes().note;
@@ -6317,20 +6136,13 @@ impl Shell {
                 sides: px(gutter + sides),
                 top: px(if compact { (line * 0.5).round() } else { line }),
                 foot: px(gutter + foot_room),
-                fill: (line * 4. - gutter).max(0.),
                 covered,
-                beside: sides,
                 ground,
                 head: Corners { top_left: head, top_right: head, ..Default::default() },
                 round: Corners { bottom_left: round, bottom_right: round, ..Default::default() },
                 bar: px(BAR_INSET),
-                #[cfg(target_os = "ios")]
-                pulled: self.scrollers.stretch_of(&scroll),
-                #[cfg(not(target_os = "ios"))]
-                pulled: px(0.),
                 room,
                 under,
-                press: None,
             },
             window,
             cx,
@@ -6355,18 +6167,7 @@ impl Shell {
                         cx.notify();
                     }))
                     .map(|d| {
-                        #[cfg(target_os = "ios")]
-                        return d.on_mouse_down(MouseButton::Right, cx.listener({
-                            // Off the words nothing moves until a choice asks for
-                            // the keyboard (`menu::do_edit`).
-                            let note = note.clone();
-                            move |this, ev: &MouseDownEvent, window, cx| {
-                                swallow_click(window, cx);
-                                this.canvas_menu(note.clone(), ev.position, MenuAt::default(), cx);
-                            }
-                        }));
                         // Off the words the menu has what is Onyx's own.
-                        #[cfg(not(target_os = "ios"))]
                         d.on_mouse_down(MouseButton::Right, cx.listener(|this, ev: &MouseDownEvent, window, cx| {
                             swallow_click(window, cx);
                             this.menus.show("page", ev.position, page_entries());
@@ -6390,10 +6191,9 @@ impl Shell {
 
     /// A wheel's event over the note, its source or a file, which they route
     /// themselves, unless something of the window's stands over them.
-    #[cfg(not(target_os = "ios"))]
     fn note_wheel(&mut self, e: &ScrollEvent, on_card: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let (page, source) = (self.note_room.get(), self.source_shown() && self.source_at.get().contains(&e.position));
-        let on = !self.scrollers.covers() && self.shown.is_some() && (page.contains(&e.position) || source);
+        let on = !self.scrollers.covers() && !self.scrollers.on_fixed(&e.position) && self.shown.is_some() && (page.contains(&e.position) || source);
         // Over the page beside the sheet the note scrolls too.
         let mut e = e.clone();
         if !source && page.contains(&e.position) && self.note_shown() {
@@ -6409,8 +6209,6 @@ impl Shell {
     }
 
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
-        #[cfg(target_os = "ios")]
-        self.sync_players(window);
         let Some((note, field, path)) = self.shown_tab().map(|t| (t.note.clone(), t.title.clone(), t.path.clone())) else {
             if home::HERE {
                 // Another vault's page fades in where it stands.
@@ -6421,26 +6219,25 @@ impl Shell {
         // A file that is not words has a page of its own.
         if !note.reads_as_words() {
             let key = format!("asset-{}", note.id());
-            #[cfg(target_os = "ios")]
-            let this = cx.entity().downgrade();
-            #[cfg(target_os = "ios")]
-            let outside = move |_: &mut Window, cx: &mut App| {
-                let _ = this.update(cx, |s, cx| s.open_outside(&path.to_string_lossy(), cx));
-            };
-            #[cfg(target_os = "ios")]
-            let page = note.file_page(outside, cx);
-            #[cfg(not(target_os = "ios"))]
             let page = {
                 let room = self.note_room.clone();
                 let whole = room.get().size;
                 let whole = if whole.height > px(0.) { whole } else { size(px(self.card_w), px(f32::from(self.room.height) - 60.)) };
                 let under = self.covered(window);
-                // On a sheet as a note is, as wide as the card.
+                // On a sheet as a note is, as wide as the card; in a compact
+                // window the page itself. There what floats at its foot stands
+                // over a file that scrolls under it, and under one with a row of
+                // its own at its foot.
                 let theme = cx.theme().clone();
-                let margin = self.sheet_margin();
-                let inside = size((whole.width - px(self.page_pad.0 + self.page_pad.1 + 2.)).max(px(80.)), (whole.height - px(self.sheet_top + margin + 2.)).max(px(80.)));
-                let file = note.file_page(inside, px(SHEET_R - 1.), under, window, cx);
-                let sheet = div().size_full().rounded(px(SHEET_R)).border_1().border_color(theme.border).relative().bg(theme.background).overflow_hidden().child(file).child(crate::widgets::round_corners(page_ground(&theme), SHEET_R - 1.));
+                let compact = self.compact;
+                let floats = if compact { self.foot_room() } else { 0. };
+                let footed = floats > 0. && note::footed(window, cx);
+                let margin = if footed { floats } else { self.sheet_margin() };
+                let edge = if compact { 0. } else { 1. };
+                let inside = size((whole.width - px(self.page_pad.0 + self.page_pad.1 + 2. * edge)).max(px(80.)), (whole.height - px(self.sheet_top + margin + 2. * edge)).max(px(80.)));
+                let file = note.file_page(inside, px(if compact { 0. } else { SHEET_R - 1. }), if footed { 0. } else { floats }, under, window, cx);
+                let sheet = div().size_full().relative().bg(theme.background).overflow_hidden().child(file);
+                let sheet = if compact { sheet } else { sheet.rounded(px(SHEET_R)).border_1().border_color(theme.border).child(crate::widgets::round_corners(page_ground(&theme), SHEET_R - 1.)) };
                 div().size_full().relative().child(canvas(move |b, _, _| room.set(b), |_, _, _, _| ()).absolute().inset_0()).child(div().size_full().pl(px(self.page_pad.0)).pr(px(self.page_pad.1)).pt(px(self.sheet_top)).pb(px(margin)).child(sheet))
             };
             return page_in(key, div().size_full().child(page));
@@ -6844,29 +6641,31 @@ impl crate::tabs::TabHost for Shell {
 
 /// What Onyx has in a note's menu beside the words' own: what is brought in,
 /// and the note made into another file or printed.
-#[cfg(not(target_os = "ios"))]
 fn page_entries() -> Vec<Entry> {
     let mut all = crate::insert::entries();
-    all.push(Entry::Rule);
-    all.push(Entry::choice("page-export", "icons/file-export.svg", t("Export…")));
-    all.push(Entry::choice("page-print", "icons/printer.svg", t("Print…")));
+    // An iPhone and an iPad make, save and print a note's file from Share.
+    if cfg!(not(target_os = "ios")) {
+        all.push(Entry::Rule);
+        all.push(Entry::choice("page-export", "icons/file-export.svg", t("Export…")));
+        all.push(Entry::choice("page-print", "icons/printer.svg", t("Print…")));
+    }
     all
 }
 
 /// The same for the menu the panes draw over the words.
-#[cfg(not(target_os = "ios"))]
 pub(crate) fn note_choices() -> Vec<file_view::Choice> {
-    vec![
-        file_view::Choice { id: "insert-table", icon: "icons/insert-table.svg", words: t("Insert Table").to_string() },
-        file_view::Choice { id: "insert-file", icon: "icons/insert-file.svg", words: t("Insert File…").to_string() },
-        file_view::Choice { id: "page-export", icon: "icons/file-export.svg", words: t("Export…").to_string() },
-        file_view::Choice { id: "page-print", icon: "icons/printer.svg", words: t("Print…").to_string() },
-    ]
+    let of = |id, icon, words: &str| file_view::Choice { id, icon, words: words.to_string() };
+    let mut all = vec![of("insert-table", "icons/insert-table.svg", t("Insert Table"))];
+    if cfg!(target_os = "ios") {
+        all.extend([of("insert-image", "icons/insert-photo.svg", t("Insert Image…")), of("insert-file", "icons/insert-file.svg", t("Insert File…"))]);
+    } else {
+        all.extend([of("insert-file", "icons/insert-file.svg", t("Insert File…")), of("page-export", "icons/file-export.svg", t("Export…")), of("page-print", "icons/printer.svg", t("Print…"))]);
+    }
+    all
 }
 
 /// What Onyx adds to a file's menu in a note: its row in the sidebar shown,
 /// or the file in the Trash, with its card's own words.
-#[cfg(not(target_os = "ios"))]
 pub(crate) fn file_choices(file: &Path) -> Vec<file_view::Choice> {
     if vault::is_note(file) {
         return Vec::new();
@@ -6885,7 +6684,6 @@ impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::widgets::drawing(window, cx);
         let noted = self.note_over(window);
-        #[cfg(not(target_os = "ios"))]
         note::begin(&self.note_scrollers, window, cx);
         self.show_link_sheet(window, cx);
         // The sidebar's tabs' words, measured as the frame is built.
@@ -6900,11 +6698,9 @@ impl Render for Shell {
         if cfg!(target_os = "ios") && self.user_name.is_empty() {
             self.user_name = Self::name_of(&self.you);
         }
-        #[cfg(not(target_os = "ios"))]
         if let Some(file) = self.pending_open.take() {
             self.open_named(file, window, cx);
         }
-        #[cfg(not(target_os = "ios"))]
         if let Some((id, file)) = self.pending_choice.take() {
             if !self.page_pick(id, window, cx) {
                 self.asset_pick(id, file, window, cx);
@@ -6921,8 +6717,6 @@ impl Render for Shell {
             self.follow_moves(&moves, window, cx);
         }
         crate::trace::stamp("shell render begins");
-        #[cfg(target_os = "ios")]
-        note::tell_asks();
         if crate::trace::on() {
             // The window's thread is free again once this frame is drawn and handed on.
             cx.spawn(async move |_, _| crate::trace::stamp("turn ends")).detach();
@@ -6971,6 +6765,7 @@ impl Render for Shell {
             self.sidebar_open = false;
         }
         self.compact = compact;
+        file_view::touch::set_window(whole.height, self.safe, compact);
         if self.reading && !compact {
             self.set_reading(false, window, cx);
         }
@@ -6992,7 +6787,7 @@ impl Render for Shell {
         crate::widgets::set_in_hand(compact);
         crate::widgets::set_finger_rests(self.finger_rests, self.finger_on);
         // A scroller pulled past its end comes back over frames of its own.
-        if self.scrollers.stretching() {
+        if self.scrollers.stretches.moving() || self.note_scrollers.stretches.moving() {
             window.request_animation_frame();
         }
         // The frame's plates of glass, told to the system once it is drawn.
@@ -7133,11 +6928,10 @@ impl Render for Shell {
         let sheet = self.render_unwritten(cx).or_else(|| self.render_link_sheet(cx)).or_else(|| self.render_delete_vault(cx));
         let search = self.search_open.then(|| self.render_search(window, cx));
         let vaults = self.render_vaults(cx);
-        #[cfg(target_os = "ios")]
-        let viewer = self.render_viewer(window, cx);
         // After all the note is drawn in, which says what stands over it.
-        #[cfg(not(target_os = "ios"))]
-        let viewer = note::over(window, cx);
+        // On an iPhone and an iPad it covers what the system keeps of the window too.
+        let over = note::over(window, cx);
+        let (within, whole) = if cfg!(target_os = "ios") { (Vec::new(), over) } else { (over, Vec::new()) };
         let settings = self.render_settings_sheet(window, cx);
         let rail = self.render_rail(cx);
         let fly = self.render_rail_fly(window, cx);
@@ -7238,7 +7032,6 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(1, cx)))
             .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.find_step(-1, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                #[cfg(not(target_os = "ios"))]
                 if note::escape(window, cx) {
                     return cx.notify();
                 }
@@ -7330,18 +7123,17 @@ impl Render for Shell {
                                     return;
                                 }
                                 let on_card = !all.should_handle_scroll(window);
-                                #[cfg(not(target_os = "ios"))]
-                                if router.update(cx, |s, cx| s.note_wheel(e, on_card, window, cx)).unwrap_or(false) {
-                                    return;
+                                let noted = router.update(cx, |s, cx| s.note_wheel(e, on_card, window, cx)).unwrap_or(false);
+                                if !noted {
+                                    scrollers.hear(e, on_card, view, window, cx);
                                 }
-                                scrollers.hear(e, on_card, view, window, cx);
                                 if finger {
-                                    let _ = router.update(cx, |s, cx| s.finger_pan(e, window, cx));
+                                    let _ = router.update(cx, |s, cx| s.finger_pan(e, noted, window, cx));
                                 }
                                 if e.source == ScrollSource::Touch && e.touch_phase == TouchPhase::Moved {
                                     let _ = router.update(cx, |s, cx| {
                                         // A fling with nothing left to move ends here.
-                                        if s.scrollers.spent() {
+                                        if if noted { s.note_scrollers.stretches.spent() } else { s.scrollers.stretches.spent() } {
                                             s.end_fling(e.position, window, cx);
                                         }
                                     });
@@ -7391,11 +7183,8 @@ impl Render for Shell {
             .children(self.folder_look.as_ref().map(|(p, _)| p.clone()))
             .children(search)
             .children(menu)
-            .children(viewer)
+            .children(within)
             .map(|d| {
-                #[cfg(target_os = "ios")]
-                return d;
-                #[cfg(not(target_os = "ios"))]
                 note::serve(d, window)
             })
             .children(settings)
@@ -7406,7 +7195,7 @@ impl Render for Shell {
         // the page's ground goes on under it: the keyboard's corners are
         // round and what is behind it shows there.
         let under_keys = (compact && self.keys_out).then(|| div().absolute().bottom_0().left(safe.left + card_x).w(self.room.width).h(safe.bottom).bg(foot_ground));
-        div().relative().size_full().bg(frame).pt(safe.top).pr(safe.right).pb(safe.bottom).pl(safe.left).children(under_keys).child(shell)
+        div().relative().size_full().bg(frame).pt(safe.top).pr(safe.right).pb(safe.bottom).pl(safe.left).children(under_keys).child(shell).children(whole)
     }
 }
 
@@ -7859,16 +7648,6 @@ impl Shell {
                     }
                 }
                 // What the preview's player has read of its file, on stderr.
-                #[cfg(target_os = "ios")]
-                "media" => {
-                    let wait = later + 1500;
-                    later = wait + GO_STEP;
-                    cx.spawn_in(window, async move |this, cx| {
-                        cx.background_executor().timer(Duration::from_millis(wait)).await;
-                        let _ = this.update(cx, |s, _| s.print_player());
-                    })
-                    .detach();
-                }
                 s if s.starts_with("showvault=") => {
                     // That vault chosen, as the vaults' list does.
                     let root = PathBuf::from(&s["showvault=".len()..]);

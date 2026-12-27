@@ -5,13 +5,13 @@
 #   cargo build -p onyx-app --target aarch64-apple-ios-sim
 #   scripts/ios-app.sh [--stay] [--log <file>] [a simulator's name or id]
 #
-#   cargo build --release -p onyx-app --target aarch64-apple-ios
+#   cargo build --profile ios -p onyx-app --target aarch64-apple-ios
 #   scripts/ios-app.sh --device [--stay] [--log <file>] [a device's name or id]
 #
 # With no simulator named it is the one already booted, else the iPad
 # below; with no device named, the one joined. --stay installs the app and
 # does not start it. --log writes what the app prints to that file, for as
-# long as the app runs. --release takes the release build, which a device
+# long as the app runs. --release takes the profile `ios`, the release build, which a device
 # always does: the debug one is too slow in the hand to say anything.
 #
 # The bundle is ios-bundle.sh's. A simulator takes one signed by nobody,
@@ -36,8 +36,8 @@ while [ $# -gt 0 ]; do
     case "$1" in
         --stay) stay=1; shift ;;
         --log) log="$2"; shift 2 ;;
-        --device) device=1; profile=release; shift ;;
-        --release) profile=release; shift ;;
+        --device) device=1; profile=ios; shift ;;
+        --release) profile=ios; shift ;;
         *) break ;;
     esac
 done
@@ -50,7 +50,7 @@ else
     triple=x86_64-apple-ios
 fi
 bin="target/$triple/$profile/Onyx"
-flag=""; [ "$profile" = release ] && flag=" --release"
+flag=""; [ "$profile" = ios ] && flag=" --profile ios"
 [ -x "$bin" ] || { echo "no $bin: cargo build$flag -p onyx-app --target $triple" >&2; exit 1; }
 app="target/$triple/$profile/ios.noindex/Onyx.app"
 

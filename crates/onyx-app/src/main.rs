@@ -8,16 +8,7 @@ mod browser;
 #[cfg(target_os = "ios")]
 #[path = "browser_touch.rs"]
 mod browser;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod card;
 mod csd;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code, unused_imports))]
-mod editor;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod embed;
 mod emaki;
 #[cfg(not(target_os = "ios"))]
 mod export;
@@ -32,47 +23,19 @@ mod glass;
 mod fonts;
 mod i18n;
 mod insert;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod langs;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod layout;
 mod licenses;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod lines;
 mod look;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod markdown;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod media;
 mod menu;
 mod menubar;
 mod note;
-#[cfg(target_os = "ios")]
-mod note_menu;
 mod pictures;
 mod scroll;
 mod settings;
 mod shell;
 mod tabs;
 mod trace;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod source;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod sublime;
 mod sys;
-#[cfg(any(target_os = "ios", test))]
-#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
-mod tables;
 mod ui_state;
-#[cfg(target_os = "ios")]
-mod viewer;
 mod widgets;
 
 use gpui::*;
@@ -547,7 +510,6 @@ fn install_menu_bar(cx: &mut App) {
 }
 
 fn main() {
-    #[cfg(not(target_os = "ios"))]
     file_core::install(file_core::Product { name: "Onyx", version: env!("CARGO_PKG_VERSION"), root: onyx_core::paths::root });
     // Velopack's installer runs the app with a hook to answer before
     // anything else.
@@ -610,12 +572,10 @@ fn main() {
             sys::status_bar(true);
         }
         // Link cards not shown for two months let go of, off the window's thread.
-        let _ = std::thread::Builder::new().name("link cards".into()).spawn(onyx_core::link_card::prune);
+        let _ = std::thread::Builder::new().name("link cards".into()).spawn(file_core::link_card::prune);
         Config::person_moved(sys::rehome);
         let cfg = Config::load();
         i18n::set(&i18n::chosen(&cfg.app.language));
-        #[cfg(target_os = "ios")]
-        look::install_languages();
         look::install(&cfg.app.accent, cx);
         look::apply(&cfg.app.appearance, None, cx);
 
@@ -649,8 +609,8 @@ fn main() {
         {
             browser::take(&cfg.app.file_browser);
             browser::install(cx);
-            note::install(cx);
         }
+        note::install(cx);
         let keys = key_bindings(cx);
         cx.bind_keys(keys);
         set_menus(cx);

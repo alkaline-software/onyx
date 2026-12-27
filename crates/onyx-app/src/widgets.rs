@@ -918,15 +918,6 @@ pub fn compact() -> bool {
     COMPACT.with(std::cell::Cell::get)
 }
 
-/// Whether what a note embeds (a picture, a file's frame, a card) and its
-/// tables stand the page's whole width, whatever width the note asks:
-/// on an iPhone, and an iPad's compact window, where a width is not a
-/// finger's to set and a narrower one only wastes the little room.
-#[cfg(any(target_os = "ios", test))]
-pub fn full_width() -> bool {
-    cfg!(target_os = "ios") && compact()
-}
-
 /// A measure made for a pointer as a hand wants it: the same on a Mac,
 /// a little smaller in its menu bar note (`small`), and in a compact window larger by what takes a row's 13 points to 16,
 /// to the half point. The sidebar's and the menus' sizes, heights, icons
@@ -984,68 +975,10 @@ pub fn reaches(ground: impl Into<Hsla>) -> [Div; 2] {
     [div().absolute().left_0().right_0().top(-top).h(top).bg(ground), div().absolute().left_0().right_0().bottom(-foot).h(foot).bg(ground)]
 }
 
-thread_local! {
-    /// Whether a finger rests on the main window (`Shell::finger_down`).
-    static RESTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Whether a finger is down on the main window, from the moment it lands.
-    static DOWN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-    /// Where each thing a finger presses stood in the frame drawn last.
-    static PRESSED: std::cell::RefCell<Vec<Bounds<Pixels>>> = const { std::cell::RefCell::new(Vec::new()) };
-}
-
-/// Whether a finger is down on the main window, from the moment it
-/// landed: what answers at once, as the system's glass does, goes by this.
-pub fn finger_down() -> bool {
-    DOWN.with(std::cell::Cell::get)
-}
-
-/// The main window says whether a finger rests on it and whether one is
-/// down at all, as each frame is built.
-pub fn set_finger_rests(on: bool, down: bool) {
-    RESTS.with(|r| r.set(on));
-    DOWN.with(|d| d.set(down));
-    PRESSED.with(|p| p.borrow_mut().clear());
-}
-
-/// Whether a thing a finger presses stood at `at` in the frame drawn
-/// last: a touch that began there and rolled a little before it lifted
-/// was a press, as a button of the system's takes it (`Shell::finger_pan`).
-pub fn pressed_at(at: &gpui::Point<Pixels>) -> bool {
-    PRESSED.with(|p| p.borrow().iter().any(|b| b.contains(at)))
-}
-
-/// The light under a finger: laid first in anything a finger presses (a
-/// row, a button, a pill, a menu's choice), it fills it with a wash of the
-/// ink, round at `radius`, while a finger rests there. gpui draws no
-/// hover's style after a touch, and a press's only between the button's
-/// going down and coming up, which a tap sends together: without this
-/// nothing under a finger says it was felt until the finger has left. It
-/// asks the window's own reading of what is under the finger, so nothing
-/// lights under a sheet or a menu. Nothing off an iPhone and an iPad,
-/// where a pointer has its hover.
-pub fn press_light(radius: f32) -> Option<AnyElement> {
-    if !cfg!(target_os = "ios") {
-        return None;
-    }
-    Some(
-        canvas(
-            |bounds, window, _| {
-                PRESSED.with(|p| p.borrow_mut().push(bounds));
-                window.insert_hitbox(bounds, HitboxBehavior::Normal)
-            },
-            move |bounds, hitbox, window, cx| {
-                if RESTS.with(std::cell::Cell::get) && hitbox.is_hovered(window) {
-                    window.paint_quad(fill(bounds, cx.theme().foreground.opacity(0.1)).corner_radii(px(radius)));
-                }
-            },
-        )
-        .absolute()
-        .top_0()
-        .left_0()
-        .size_full()
-        .into_any_element(),
-    )
-}
+/// The light under a finger, laid first in anything a finger presses, and what
+/// the window says of the finger on it as each frame is built
+/// (`file_view::touch`: one for the window and what stands in its notes).
+pub use file_view::touch::{finger_down, light as press_light, pressed_at, set_finger as set_finger_rests};
 
 /// `hand`, not rounded: for measures that are summed to place something
 /// (the tabs' widths and where the plate stands under them), where a
@@ -1429,6 +1362,8 @@ pub fn anchor(anchors: &Anchors, id: &'static str) -> AnyElement {
 /// that occluded the window left everything beside a card dead to it
 /// (`docs/design.md`, The pointer).
 pub fn press_off<E: InteractiveElement>(el: E, off: impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static) -> E {
+    // A finger has no hover to leave, and one held beside the card is a press off it.
+    let el = if file_view::touch::ON { el.occlude() } else { el };
     let off = Rc::new(off);
     let right = off.clone();
     el.on_mouse_down(MouseButton::Left, move |e, window, cx| {

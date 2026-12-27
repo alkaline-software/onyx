@@ -100,7 +100,6 @@ pub fn set(choice: &str) {
     let toolkit = LANGS.iter().find(|(c, _, _)| *c == lang).map_or("en", |(_, t, _)| *t);
     gpui_component::set_locale(toolkit);
     // The studio's panes with it, which have a table of their own.
-    #[cfg(not(target_os = "ios"))]
     file_view::i18n::set(lang);
     if let Ok(mut words) = WORDS.write() {
         *words = Some((lang, words_for(lang)));
@@ -131,16 +130,8 @@ pub fn t(en: &str) -> &str {
 }
 
 /// A phrase this table lacks, from the panes'.
-#[cfg(not(target_os = "ios"))]
 fn shared(en: &str) -> &str {
     file_view::i18n::t(en)
-}
-
-/// An iPhone and an iPad have no panes, and leave out the choices those
-/// phrases are of (`menu::NOT_HERE`).
-#[cfg(target_os = "ios")]
-fn shared(en: &str) -> &str {
-    en
 }
 
 /// A phrase with its blanks filled: `{name}` in it, in either language,
@@ -380,8 +371,6 @@ mod tests {
                 }
             }
         }
-        // Why a file is not shown, which the core hands the preview.
-        asked.extend(onyx_core::preview::REASONS.iter().map(|r| r.to_string()));
         // The days `day_of` says here.
         asked.extend(["Today", "Yesterday"].map(String::from));
         // Why keys pressed are not a shortcut, which the core hands Settings,

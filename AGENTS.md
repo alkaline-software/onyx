@@ -38,11 +38,11 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - A loose file in a vault goes to its assets by itself, links and all, never while it is still being written, and never unasked in a folder Onyx has kept nothing in. (`docs/window.md`, Where a file belongs)
 - The assets' folders are Onyx's, one a category and `unused`, kept by itself, links and all, and never while a note's words are not on the device. (`docs/window.md`, Assets)
 - A container converted from Obsidian is a copy: nothing is written where it comes from, every link leads where it led, and what gives way in Onyx's goes to the trash. (`docs/window.md`, From Obsidian)
-- A row's height goes by its kind, never by what stands in it or beside it, in a note and in a frame, from `Rhythm`. (`docs/editor.md`)
-- The editor never slices a line at a byte that is not a character's boundary, and the caret steps by grapheme (`lines::Doc`). (`docs/editor.md`)
-- Typed text arrives through gpui's input handler, never through a key binding, so an input method composes in place. (`docs/editor.md`)
-- Spelling, grammar and capitals are Emaki's composer's, the same on every system, in the note and the source pane. (`docs/editor.md`)
-- A change made in many places at once is one step of undo (`Doc::replace_many`). (`docs/editor.md`)
+- A row's height goes by its kind, never by what stands in it or beside it, in a note and in a frame, from `Rhythm`. (`crates/file-view/docs/editor.md`)
+- The editor never slices a line at a byte that is not a character's boundary, and the caret steps by grapheme (`lines::Doc`). (`crates/file-view/docs/editor.md`)
+- Typed text arrives through gpui's input handler, never through a key binding, so an input method composes in place. (`crates/file-view/docs/editor.md`)
+- Spelling, grammar and capitals are Emaki's composer's, the same on every system, in the note and the source pane. (`crates/file-view/docs/editor.md`)
+- A change made in many places at once is one step of undo (`Doc::replace_many`). (`crates/file-view/docs/editor.md`)
 - A motion that repeats runs on the window's clock (`ambient::phase`), never `Animation::repeat`.
 - A motion keeps no id. (`docs/design.md`, A motion keeps no id)
 - A scroll gesture, its momentum included, moves only the scroller it began in, never what the pointer is carried onto. (`docs/probing.md`)
@@ -71,14 +71,13 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 
 | You are about to touch | Read first |
 |---|---|
-| `note.rs`, `note/`; the crates `file-core` and `file-view`: a note in the window on a computer, how it is drawn, written in, written down, exported and printed | `docs/notes.md`, then `crates/file-view/docs/` |
-| `editor.rs`, `editor/`, `embed.rs`, `viewer.rs`, `layout.rs`, `lines.rs`, `markdown.rs`, `tables.rs`, `source.rs`, `sublime.rs`, `note_menu.rs`; `onyx-core/src/rhythm.rs`, `html.rs`, `check.rs`: a note on an iPhone and an iPad | `docs/editor.md` |
+| `note.rs`, `note/`; the crates `file-core` and `file-view`; `insert.rs`: a note in the window, how it is drawn, written in, written down, exported and printed | `docs/notes.md`, then `crates/file-view/docs/` |
 | `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `shell/home.rs`, `shell/intake.rs`, `shell/obsidian.rs`, `browser.rs`, `tabs.rs`, `menubar.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `intake.rs`, `shelves.rs`, `obsidian.rs`, `uses.rs`, `shortcut.rs` | `docs/window.md` |
 | `emaki.rs`, `vendor/gpui/crates/gpui_platform_apple/`, Emaki's panel beside the note; a new key of the window's, which the panel has to leave to it | `docs/emaki.md` |
 | `settings.rs`, `look.rs`, `fonts.rs`, `assets.rs`, `themes/onyx.json`, `scripts/icon/`; anything a person sees, new or changed | `docs/design.md`, then the doc of the part it is in |
 | `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |
-| An iPhone and an iPad: `ios/`, `glass.rs`, `editor/touch.rs`, `sys/text_touch.rs`, `export_touch.rs`, `onyx-core/src/watch.rs`, `vendor/gpui/crates/gpui_platform_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md` |
-| `export_touch.rs`, `onyx-core/src/pdf.rs`, `reading.rs`, `attach.rs`, `pdf/template.typ`: the PDF an iPhone and an iPad share, how a note looks on paper there | `docs/export.md` |
+| An iPhone and an iPad: `ios/`, `glass.rs`, `export_touch.rs`, `crates/file-view/src/touch.rs`, `live/editor/touch.rs`, `onyx-core/src/watch.rs`, `vendor/gpui/crates/gpui_platform_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md`, and `crates/file-view/docs/touch.md` for a note |
+| `export.rs`, `export_touch.rs`: a note made into another file, printed, shared | `docs/export.md`, then `crates/file-view/docs/export.md` |
 | An optimization pass, or anything that runs at every frame, in a row, on a timer or in a loop, or that decodes or keeps a picture | `docs/optimize.md`, its log first |
 | Checking a change in the window from a script | `docs/probing.md` |
 | Bumping the version and cutting a release | `docs/release.md` |
