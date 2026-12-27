@@ -74,6 +74,11 @@ pub fn container_at(kept: &str) -> Option<PathBuf> {
     }
 }
 
+/// Whether a container is one of Onyx's own two.
+pub fn own(dir: &Path) -> bool {
+    super::icloud_container().into_iter().chain(device()).any(|o| o == dir)
+}
+
 fn same(a: &Path, b: &Path) -> bool {
     a == b || a.canonicalize().ok().zip(b.canonicalize().ok()).is_some_and(|(a, b)| a == b)
 }
@@ -136,6 +141,11 @@ fn let_in(url: &NSURL) {
 /// The folder chosen at an earlier launch opened again, off the main thread:
 /// the system may ask another app's folder where it is.
 pub fn reopen() {
+    // A probe's, as though it had been chosen in Files.
+    if let Some(dir) = onyx_core::paths::from_env("ONYX_OUTSIDE").filter(|d| d.is_dir()) {
+        *held(&OUTSIDE) = Some(dir);
+        return OPEN.store(true, Ordering::Release);
+    }
     if let Some((base, dir, mark)) = kept_mark() {
         let data = NSData::with_bytes(&mark);
         let mut stale = Bool::NO;

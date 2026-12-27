@@ -6,8 +6,7 @@
 //! the card is as wide as its longest choice and no wider. `docs/design.md`
 //! has the order the groups go in.
 //!
-//! It comes in over `MENU_IN`, rising a few pixels into place as it fades
-//! in, and goes out over `MENU_OUT`, fading where it was: what was closed
+//! It fades in over `MENU_IN` and out over `MENU_OUT`, where it stands: what was closed
 //! is kept for that moment and drawn once more, taking no click. Both are
 //! drawn off the menu's own clock (`Menu::born`, `Menus::gone`), on the
 //! card itself, so a row keeps its id from coming to going. The
@@ -891,21 +890,18 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
     // the menu came to rest or began to go (`docs/design.md`, A motion
     // keeps no id). The card is solid before its shadow comes, and the shadow
     // goes first (`widgets::lift`).
-    let (t, rise, moving) = match going {
-        // It comes in from the side it opens toward: down, or up when it rises.
+    let (t, moving) = match going {
         None => {
-            let from = if matches!(m.corner, Anchor::BottomLeft | Anchor::BottomRight) { 4. } else { -4. };
             let born = m.born.get().unwrap_or_else(|| {
                 let now = Instant::now();
                 m.born.set(Some(now));
                 now
             });
-            let (t, moving) = crate::widgets::run(born, MENU_IN);
-            (t, from * (1. - t), moving)
+            crate::widgets::run(born, MENU_IN)
         }
         Some(gone) => {
             let left = 1. - (gone.as_secs_f32() / MENU_OUT.as_secs_f32()).min(1.);
-            (left, 0., left > 0.)
+            (left, left > 0.)
         }
     };
     let (solid, shadow) = lift(t);
@@ -923,7 +919,6 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
         .children(crate::glass::cover("menu"))
         .child(inside)
         .opacity(solid)
-        .mt(px(rise))
         .when(moving, |d| d.child(crate::widgets::next_frame()));
     // The second menu, beside the card: at the right of its line, or at its
     // left where the window ends. One card for whichever line's it is: it

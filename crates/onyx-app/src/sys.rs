@@ -852,13 +852,13 @@ mod panes {
                 }
             }
             (Kind::Label, _) => {
-                // SAFETY: a UILabel made and set on the main thread, its words at the right (NSTextAlignmentRight, 2).
+                // SAFETY: a UILabel made and set on the main thread, its words at the right (NSTextAlignmentRight, 2), or from the left (0) at the size asked.
                 unsafe {
                     let class = AnyClass::get(c"UILabel").expect("UIKit's label");
                     let label: Retained<UIView> = msg_send![msg_send![class, alloc], initWithFrame: CGRect::ZERO];
-                    let font: Retained<AnyObject> = msg_send![AnyClass::get(c"UIFont").expect("UIKit's font"), monospacedDigitSystemFontOfSize: 15.0f64, weight: 0.0f64];
+                    let font: Retained<AnyObject> = msg_send![AnyClass::get(c"UIFont").expect("UIKit's font"), monospacedDigitSystemFontOfSize: f64::from(m.lead.unwrap_or(15.)), weight: 0.0f64];
                     let _: () = msg_send![&*label, setFont: &*font];
-                    let _: () = msg_send![&*label, setTextAlignment: 2isize];
+                    let _: () = msg_send![&*label, setTextAlignment: if m.lead.is_some() { 0isize } else { 2isize }];
                     label.setUserInteractionEnabled(false);
                     (label, None, None)
                 }
@@ -1159,6 +1159,16 @@ pub fn kept_in(path: &std::path::Path) -> (String, bool) {
     }
     let folder = path.parent().unwrap_or(path);
     (folder.file_name().map_or_else(|| folder.display().to_string(), |n| n.to_string_lossy().to_string()), false)
+}
+
+/// A container's own name, in a list of them: iCloud, the device as Files
+/// names it, or the folder chosen there.
+pub fn container_name(dir: &std::path::Path) -> String {
+    #[cfg(target_os = "ios")]
+    if !container_touch::own(dir) {
+        return dir.file_name().map_or_else(|| dir.display().to_string(), |n| n.to_string_lossy().to_string());
+    }
+    kept_in(dir).0
 }
 
 /// Whether this is an iPad, for what is named after the device.

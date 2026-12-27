@@ -975,7 +975,7 @@ impl MenuNote {
             .text_color(theme.danger)
             .child(div().min_w_0().truncate().child(words));
         let k = moving.unwrap_or(1.);
-        Some(div().absolute().top(px(8. - 6. * (1. - k))).left_0().right_0().flex().justify_center().opacity(k).child(pill).children(moving.map(|_| crate::widgets::next_frame())).into_any_element())
+        Some(div().absolute().top(px(8.)).left_0().right_0().flex().justify_center().opacity(k).child(pill).children(moving.map(|_| crate::widgets::next_frame())).into_any_element())
     }
 
     /// The field found by what it is, never by the tab showing, which may
@@ -1964,7 +1964,7 @@ impl MenuNote {
                 .text_size(px(hand(12.5)))
                 .text_color(theme.danger)
                 .child(why)
-                .with_animation("menu-note-why", Animation::new(COME).with_easing(ease_out_quint()), |d, k| d.opacity(k).mb(px(-4. * (1. - k))))
+                .with_animation("menu-note-why", Animation::new(COME).with_easing(ease_out_quint()), |d, k| d.opacity(k))
                 .into_any_element(),
         )
     }

@@ -8,6 +8,7 @@ crates/onyx-core/          everything without a window
   src/vault.rs               the folder of notes: the tree, new, rename, trash, wikilinks, the watcher
   src/watch.rs               the watcher on an iPhone and an iPad: a descriptor a folder, never one a file
   src/config.rs              the settings file
+  src/first.rs               a note's first words with no marks, for its card on an iPhone's and an iPad's vault page
   src/faces.rs               a face fetched when asked: its pack checked and unpacked; packs.rs, written in the standards, holds each pack's sum
   src/you.rs                 the person's name and picture, one for every app of the studio (~/.alkaline/you)
   src/marks.rs               what the editor reads that the parser does not (==highlights==, a picture's width)
@@ -37,6 +38,7 @@ crates/onyx-app/           the window
   src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab, a rename that follows its links
   src/shell/places.rs        the sidebar's card before there is a vault
   src/shell/landing.rs       the vault's page while no note is open: the greeting, the vaults' tabs, the frame and the two buttons
+  src/shell/home.rs          the same page on an iPhone and an iPad: the title that opens every container's vaults, the notes written last, the folders and the notes as one list
   src/shell/obsidian.rs      From Obsidian…: its window, the two folders and the arrow between them, what could not be copied
   src/shell/intake.rs        files and where they belong: Show in Note, files dropped on the sidebar, loose files put in the assets, the assets kept in their folders
   src/shell/contents.rs      what a vault holds in that frame, its folders as cards and its notes as rows with the assets beside them, and the notes alone on the menu bar note's landing page

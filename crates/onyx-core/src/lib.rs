@@ -5,6 +5,7 @@ pub mod attach;
 pub mod check;
 pub mod config;
 pub mod faces;
+pub mod first;
 pub mod fsops;
 pub mod html;
 pub mod intake;

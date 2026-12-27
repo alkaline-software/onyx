@@ -1,0 +1,91 @@
+//! A note's first words, for its card on the vault's page of an iPhone and an
+//! iPad: what is read of it, with none of its marks.
+
+use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
+
+/// How much of a note is read for them, in bytes, and how many letters are
+/// enough for a card.
+const READ: usize = 6000;
+const ENOUGH: usize = 200;
+
+/// The words `text` begins with, on one line: its header, its pictures, its
+/// code and its HTML passed over, and a first heading that is only the note's
+/// `name` again.
+pub fn words(text: &str, name: &str) -> String {
+    let mut end = text.len().min(READ);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = String::new();
+    // Where the first heading began, while it is read.
+    let mut heading = None;
+    let mut first = true;
+    // Inside something of which no words are taken.
+    let mut hidden = 0;
+    let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_WIKILINKS | Options::ENABLE_FOOTNOTES | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
+    for event in Parser::new_ext(&text[..end], options) {
+        match event {
+            Event::Start(tag) => {
+                match tag {
+                    Tag::Image { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_) => hidden += 1,
+                    Tag::Heading { .. } if first => heading = Some(out.len()),
+                    _ => {}
+                }
+            }
+            Event::End(tag) => {
+                match tag {
+                    TagEnd::Image | TagEnd::CodeBlock | TagEnd::HtmlBlock | TagEnd::MetadataBlock(_) | TagEnd::FootnoteDefinition => hidden -= 1,
+                    TagEnd::Heading(_) => {
+                        if let Some(from) = heading.take() {
+                            first = false;
+                            if out[from..].trim() == name.trim() {
+                                out.truncate(from);
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+                if matches!(tag, TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item) {
+                    part(&mut out);
+                } else if tag == TagEnd::TableCell && !out.ends_with(' ') {
+                    out.push(' ');
+                }
+            }
+            Event::Text(words) | Event::Code(words) if hidden == 0 => out.push_str(&words.replace("==", "")),
+            Event::SoftBreak | Event::HardBreak if hidden == 0 => part(&mut out),
+            _ => {}
+        }
+        if heading.is_none() && out.chars().count() >= ENOUGH {
+            break;
+        }
+    }
+    out.trim().chars().take(ENOUGH).collect()
+}
+
+/// A space between two lines, but after Chinese and Japanese, which have none.
+fn part(out: &mut String) {
+    if out.chars().last().is_some_and(|c| !c.is_whitespace() && !matches!(c as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)) {
+        out.push(' ');
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::words;
+
+    #[test]
+    fn a_notes_first_words_are_read_without_their_marks() {
+        assert_eq!(words("---\ntags: a\n---\n\n# Kyoto\n\nFive **days** in\n[April](x), ==pink==.\n\n![[hills.png]]\n\n- [ ] Rail `pass`\n", "Kyoto"), "Five days in April, pink. Rail pass");
+        assert_eq!(words("## Kyoto in spring\n\nWords", "Kyoto"), "Kyoto in spring Words");
+        assert_eq!(words("四月，城后面的山\n开始变粉。\n\n- 第一天走路", "京都"), "四月，城后面的山开始变粉。第一天走路");
+        assert_eq!(words("```\ncode\n```\n<div>x</div>\n\nSee [[Lisbon|the plan]]", ""), "See the plan");
+        assert_eq!(words("| 项 | 数 |\n|---|---|\n| 书 | 210 |", ""), "项 数 书 210");
+        assert_eq!(words("", ""), "");
+    }
+
+    #[test]
+    fn a_long_note_is_read_as_far_as_a_card_needs() {
+        let long = "长".repeat(9000);
+        assert_eq!(words(&long, "").chars().count(), 200);
+    }
+}

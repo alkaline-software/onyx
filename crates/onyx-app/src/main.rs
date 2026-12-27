@@ -597,6 +597,8 @@ fn main() {
     });
     cursors::install();
     app.run(move |cx: &mut App| {
+        // Before the toolkit, which asks for its code face as it starts: an iPhone and an iPad have none to give it, and gpui panics with no face at all (`fonts::FACES`).
+        fonts::install(cx);
         gpui_component::init(cx);
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
         sys::install_dock_icon();
@@ -612,7 +614,6 @@ fn main() {
         Config::person_moved(sys::rehome);
         let cfg = Config::load();
         i18n::set(&i18n::chosen(&cfg.app.language));
-        fonts::install(cx);
         #[cfg(target_os = "ios")]
         look::install_languages();
         look::install(&cfg.app.accent, cx);

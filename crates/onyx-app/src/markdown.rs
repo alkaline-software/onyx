@@ -359,6 +359,10 @@ fn read(text: &str) -> Analysis {
         Ok(i) => i,
         Err(i) => i.saturating_sub(1),
     };
+    // The line a block begins on. In an item the parser takes a tab that is
+    // part the item's indent and part the block's for as many bytes as
+    // columns, and the block then began on the line before.
+    let first_line_of = |r: &Range<usize>| line_of(r.start + text.get(r.clone()).map_or(0, |t| t.len() - t.trim_start_matches([' ', '\t', '\n']).len()));
     // The last line a range touches: its end is past the range's last byte.
     let last_line_of = |r: &Range<usize>| if r.end > r.start { line_of(r.end - 1) } else { line_of(r.start) };
 
@@ -407,7 +411,7 @@ fn read(text: &str) -> Analysis {
         }
         match ev {
             Event::Start(Tag::Heading { level, .. }) => {
-                let line = line_of(r.start);
+                let line = first_line_of(&r);
                 let t = line_text(line);
                 let lead = t.len() - t.trim_start().len();
                 let hashes = t[lead..].chars().take_while(|c| *c == '#').count();
@@ -436,7 +440,7 @@ fn read(text: &str) -> Analysis {
                 }
             }
             Event::Start(Tag::BlockQuote(_)) => {
-                for line in line_of(r.start)..=last_line_of(&r).min(n - 1) {
+                for line in first_line_of(&r)..=last_line_of(&r).min(n - 1) {
                     lines[line].quote_depth += 1;
                 }
             }
@@ -448,7 +452,7 @@ fn read(text: &str) -> Analysis {
                 lists.pop();
             }
             Event::Start(Tag::Item) => {
-                let line = line_of(r.start);
+                let line = first_line_of(&r);
                 let depth = lists.len().saturating_sub(1);
                 let t = line_text(line);
                 let body_start = quote_line(t).map_or(0, |(_, at)| at);
@@ -497,7 +501,7 @@ fn read(text: &str) -> Analysis {
                 }
             }
             Event::Start(Tag::CodeBlock(kind)) => {
-                let first = line_of(r.start);
+                let first = first_line_of(&r);
                 let last = last_line_of(&r).min(n - 1);
                 // Every line of the block stands where its first does, a
                 // blank one inside it too.
@@ -549,14 +553,14 @@ fn read(text: &str) -> Analysis {
                 }
             }
             Event::Start(Tag::MetadataBlock(_)) => {
-                let first = line_of(r.start);
+                let first = first_line_of(&r);
                 let last = last_line_of(&r).min(n - 1);
                 for l in first..=last {
                     lines[l].kind = if l == first || l == last { LineKind::FrontMatterEdge } else { LineKind::FrontMatter };
                 }
             }
             Event::Start(Tag::HtmlBlock) => {
-                let (first, last) = (line_of(r.start), last_line_of(&r).min(n - 1));
+                let (first, last) = (first_line_of(&r), last_line_of(&r).min(n - 1));
                 for l in first..=last {
                     if lines[l].kind == LineKind::Text {
                         lines[l].kind = LineKind::Html;
@@ -565,10 +569,10 @@ fn read(text: &str) -> Analysis {
                 a.html_blocks.push(HtmlBlock { first, last });
             }
             Event::Rule => {
-                lines[line_of(r.start)].kind = LineKind::Rule;
+                lines[first_line_of(&r)].kind = LineKind::Rule;
             }
             Event::Start(Tag::Table(aligns)) => {
-                let first = line_of(r.start);
+                let first = first_line_of(&r);
                 let mut last = last_line_of(&r).min(n - 1);
                 // The parser's range may end at the row's newline; a row
                 // is a line that starts with a bar.
@@ -1407,5 +1411,16 @@ mod tests {
         assert_eq!(visible_part(line, 0, 0, &hidden), "");
         // Characters of many bytes.
         assert_eq!(visible_part("费城 **纽约**", 0, 17, &[7..9, 15..17]), "费城 纽约");
+    }
+
+    /// As Onyx itself indents: the parser says such an item begins a few bytes
+    /// early, on the line before, and a task's box was then read off that line.
+    #[test]
+    fn a_block_indented_by_a_tab_is_on_its_own_line() {
+        let a = analyze("- [x] a\n\t- [ ] b\n- c\n\t- d\n\n\t```\n\tx\n\t```");
+        let depths: Vec<_> = a.lines[..4].iter().map(|l| l.list.as_ref().map(|m| m.depth)).collect();
+        assert_eq!(depths, vec![Some(0), Some(1), Some(0), Some(1)]);
+        assert_eq!((a.lines[0].task_done, a.lines[1].task_done), (true, false));
+        assert_eq!((a.code_blocks[0].first, a.code_blocks[0].last), (5, 7));
     }
 }

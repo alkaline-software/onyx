@@ -10,6 +10,7 @@
 6. **New icon, colors, icons and cursors.**
 7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
 8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
+9. **A new front page on iPhone and iPad.** The vault's name is its title: press it for every vault in every container. Under it are the notes you wrote last, your folders and your notes, with Search and New Note under the thumb.
 
 **Fixes**
 
@@ -18,7 +19,9 @@
 - One note open in the main window and the menu bar keeps every letter typed in either.
 - A window that stopped redrawing after the system's appearance changed or a panel closed.
 - Renaming or moving a file that many notes show no longer holds the window.
+- Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
 - Onyx opens sooner.
+- On iPhone and iPad, a list with an item indented under a task opens, choosing an icon no longer brings the keyboard over the icons, and a name being written stays clear of the keyboard.
 
 ## v1.1.0
 

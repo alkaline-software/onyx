@@ -12,7 +12,7 @@
 //! The container is at the page's lower left, where it is kept a press away from
 //! choosing another or making one.
 
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -45,8 +45,6 @@ const TAB_MOST: f32 = 180.;
 /// The room at a tab's two ends, and between its mark and its name.
 const TAB_PAD: f32 = 13.;
 const TAB_GAP: f32 = 8.;
-/// A new vault's tab while its name is written.
-const TAB_NEW: f32 = 176.;
 /// The room left past a tab brought into view, out from under the fade.
 const REVEAL: f32 = 34.;
 /// The container's menu is at least as wide as the vaults' in a sidebar of
@@ -63,9 +61,8 @@ pub(crate) struct Vaults {
     wide: RefCell<(f32, HashMap<String, f32>)>,
     line: RefCell<Option<(PathBuf, (f32, f32), Glide)>>,
     scroll: ScrollHandle,
-    /// The tab last brought into view, and whether the new one's was.
+    /// The tab last brought into view.
     seen: RefCell<Option<PathBuf>>,
-    seen_new: Cell<bool>,
 }
 
 impl Vaults {
@@ -89,8 +86,6 @@ impl Vaults {
             .iter()
             .map(|p| {
                 let w = match naming.filter(|(of, _)| of == p) {
-                    // A finger's keeps the one width, a new vault's.
-                    Some(_) if cfg!(target_os = "ios") => TAB_NEW,
                     Some((_, typed)) => width(typed.to_string()),
                     None => width(vault_name(p)),
                 };
@@ -102,25 +97,16 @@ impl Vaults {
         placed
     }
 
-    /// The tab showing brought into view once it has been laid out, and the
-    /// new one's, at the row's end, as it comes. Whether the row moved.
-    fn reveal(&self, showing: Option<&Path>, new: bool) -> bool {
+    /// The tab showing brought into view once it has been laid out. Whether
+    /// the row moved.
+    fn reveal(&self, showing: Option<&Path>) -> bool {
         let view = f32::from(self.scroll.bounds().size.width);
         let most = f32::from(self.scroll.max_offset().x);
         let at = -f32::from(self.scroll.offset().x);
-        let to = if new {
-            if self.seen_new.get() || view <= 0. {
-                return false;
-            }
-            self.seen_new.set(true);
-            most
-        } else {
-            self.seen_new.set(false);
-            let Some(path) = showing.filter(|p| self.seen.borrow().as_deref() != Some(*p)) else { return false };
-            let Some((x, w)) = self.places.borrow().get(path).copied().filter(|_| view > 0.) else { return false };
-            self.seen.replace(Some(path.to_path_buf()));
-            at.min((x - REVEAL).max(0.)).max(x + w + REVEAL - view).clamp(0., most)
-        };
+        let Some(path) = showing.filter(|p| self.seen.borrow().as_deref() != Some(*p)) else { return false };
+        let Some((x, w)) = self.places.borrow().get(path).copied().filter(|_| view > 0.) else { return false };
+        self.seen.replace(Some(path.to_path_buf()));
+        let to = at.min((x - REVEAL).max(0.)).max(x + w + REVEAL - view).clamp(0., most);
         if (to - at).abs() < 0.5 {
             return false;
         }
@@ -415,7 +401,7 @@ impl Shell {
         let before = placed.get(sight.start).map_or(0., |p| p.0);
         let after = end(placed.last()) - end(sight.end.checked_sub(1).and_then(|ix| placed.get(ix)));
         let wash = theme.foreground.opacity(0.05);
-        let none = vaults.is_empty() && !self.new_vault;
+        let none = vaults.is_empty();
         let tabs: Vec<AnyElement> = vaults
             .into_iter()
             .zip(placed)
@@ -443,7 +429,7 @@ impl Shell {
                     .child(hover_layer(light))
                     .child(div().absolute().left(px(3.)).right(px(3.)).top(px(4.)).bottom(px(5.)).rounded(px(8.)).bg(wash.opacity(wash.a * by * (1. - there))).children(crate::widgets::press_light(8.)))
                     .child(div().flex_shrink_0().opacity(0.75 + 0.25 * there).child(vault_badge(&p, &name, mark, &theme, cx)))
-                    .child(crate::widgets::named(div().min_w_0().when(field.is_some(), |d| d.flex_1().when(cfg!(not(target_os = "ios")), |d| d.mr(px(-crate::widgets::NAME_END)))), name, field))
+                    .child(crate::widgets::named(div().min_w_0().when(field.is_some(), |d| d.flex_1().mr(px(-crate::widgets::NAME_END))), name, field))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         swallow_click(window, cx);
                         this.show_vault_menu(menu_p.clone(), NameAt::Vault, ev.position, cx);
@@ -455,20 +441,8 @@ impl Shell {
                     .into_any_element()
             })
             .collect();
-        // The new one's tab: an empty mark, and the field in the name's place.
-        let new = self.new_vault.then(|| {
-            h_flex()
-                .id("home-vault-new")
-                .flex_shrink_0()
-                .h_full()
-                .w(px(TAB_NEW))
-                .px(px(13.))
-                .gap(px(8.))
-                .child(div().size(px(mark)).flex_shrink_0().rounded(px(mark * 0.3)).bg(theme.muted_foreground.opacity(0.25)))
-                .child(self.field_in_place("vault-field", &self.vault_input, s.words, Self::cancel_new_vault, cx))
-        });
-        let (reveal, shown, making) = (state.clone(), showing.clone(), self.new_vault);
-        let under = line.filter(|_| !self.new_vault).map(|(x, w, moving)| div().absolute().left(px(x)).bottom_0().w(px(w)).h(px(2.)).rounded_full().bg(theme.primary).when(moving, |d| d.child(crate::widgets::next_frame())));
+        let (reveal, shown) = (state.clone(), showing.clone());
+        let under = line.map(|(x, w, moving)| div().absolute().left(px(x)).bottom_0().w(px(w)).h(px(2.)).rounded_full().bg(theme.primary).when(moving, |d| d.child(crate::widgets::next_frame())));
         let plus = if crate::widgets::in_hand() { 40. } else { 28. };
         let ready = container.is_some();
         h_flex()
@@ -494,7 +468,6 @@ impl Shell {
                             .child(div().flex_shrink_0().w(px(before)))
                             .children(tabs)
                             .child(div().flex_shrink_0().w(px(after)))
-                            .children(new)
                             .when(none, |d| d.child(div().px(px(4.)).text_size(px(s.words)).text_color(theme.muted_foreground.opacity(0.8)).child(t("Vaults go here…"))))
                             .children(under),
                     )
@@ -504,7 +477,7 @@ impl Shell {
                     .child(
                         canvas(
                             move |_, _, cx| {
-                                if reveal.reveal(shown.as_deref(), making) {
+                                if reveal.reveal(shown.as_deref()) {
                                     cx.notify(view);
                                 }
                             },
@@ -532,13 +505,12 @@ impl Shell {
                             .managed_tooltip(|window, cx| tip(t("New Vault…"), window, cx))
                             // The press takes the keyboard from the field, which
                             // puts it away: the click is then its closing.
-                            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.vault_pressed = this.new_vault || (cfg!(not(target_os = "ios")) && this.rename.is_some() && this.rename_at == NameAt::Vault)))
+                            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.vault_pressed = this.rename.is_some() && this.rename_at == NameAt::Vault))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 swallow_click(window, cx);
                                 if std::mem::take(&mut this.vault_pressed) {
                                     // A vault made is kept, by the name written so far.
                                     this.finish_rename(true, window, cx);
-                                    this.cancel_new_vault(window, cx);
                                 } else {
                                     this.start_new_vault(window, cx);
                                 }
@@ -554,7 +526,7 @@ impl Shell {
     /// so it holds however the last one went: deleted here or in Finder,
     /// another container chosen, or the vaults come from iCloud at last.
     pub(super) fn ensure_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if self.vault.is_some() || self.new_vault {
+        if self.vault.is_some() {
             return;
         }
         let vaults = vault_list(self.container().as_deref());
@@ -577,7 +549,7 @@ impl Shell {
     }
 
     /// How wide words set in the note's faces are at a size.
-    fn words_w(&self, words: &str, size: f32, window: &mut Window) -> f32 {
+    pub(super) fn words_w(&self, words: &str, size: f32, window: &mut Window) -> f32 {
         let run = TextRun { len: words.len(), font: self.look.words(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
         let runs = crate::fonts::split_cjk(words, vec![run], &self.look.cjk_family, &self.look.cjk_fallbacks);
         f32::from(window.text_system().shape_line(SharedString::from(words.to_string()), px(size), &runs, None).width()) + 2.
@@ -609,7 +581,7 @@ impl Shell {
 
     /// The menu of a note, a folder or a file on the vault's page, the one
     /// it has in the sidebar, its name written here when it is asked.
-    fn home_menu(&mut self, path: PathBuf, at: Point<Pixels>, _: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn home_menu(&mut self, path: PathBuf, at: Point<Pixels>, _: &mut Window, cx: &mut Context<Self>) {
         self.menu_at = NameAt::Page;
         // A category of the assets is a folder of Onyx's own.
         if self.vault_root().is_some_and(|r| path.parent() == Some(vault::assets(r).as_path())) && !path.is_file() {

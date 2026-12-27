@@ -32,7 +32,7 @@ pub const MENU_OUT: Duration = Duration::from_millis(110);
 pub const FOLD_ANIM: Duration = Duration::from_millis(200);
 /// A choice's plate sliding, a sidebar, a tab.
 pub const SLIDE: Duration = Duration::from_millis(220);
-/// A page's content fading and rising in.
+/// A page's content fading in.
 pub const PAGE_IN: Duration = Duration::from_millis(240);
 
 /// A ground under the pointer coming and going, and what a press lights.
@@ -532,14 +532,9 @@ pub const NAME_END: f32 = 4.;
 /// The field a name is written over in, in its place (`named`): the words
 /// are laid as the name was, in what they inherit, and the outline is drawn
 /// round them, taking no room. `size` is the words', which the outline is as
-/// tall as goes by. An iPhone and an iPad keep theirs, in the window's own
-/// weight and ink.
+/// tall as goes by.
 pub fn name_field(input: Input, size: f32, rim: Hsla, theme: &gpui_component::Theme) -> Div {
     let edged = |d: Div| d.h(px(size + 8.)).rounded(px(4.)).bg(theme.background).border_1().border_color(rim);
-    if cfg!(target_os = "ios") {
-        let input = input.appearance(false).bordered(false).px_0().text_size(px(size));
-        return edged(div()).flex_1().min_w_0().flex().items_center().ml(px(-3.)).pl(px(2.)).text_color(theme.foreground).font_weight(FontWeight::NORMAL).child(div().flex_1().min_w_0().child(input));
-    }
     let outline = div().absolute().top_0().bottom_0().left(px(-NAME_OUT)).right(px(-1.)).flex().items_center().child(edged(div()).w_full());
     div().relative().flex_1().min_w_0().pr(px(1.)).child(outline).child(input.in_place())
 }
@@ -1074,10 +1069,10 @@ pub fn tip(text: impl Into<SharedString>, window: &mut Window, cx: &mut App) -> 
     gpui_component::tooltip::Tooltip::element(move |_, _| key_text(&text)).build(window, cx)
 }
 
-/// A page's content, fading and rising into place when it arrives,
+/// A page's content, fading in where it stands when it arrives,
 /// keyed on the page so it plays once each time the page is shown.
 pub fn page_in(id: impl Into<SharedString>, el: Div) -> AnyElement {
-    el.with_animation(ElementId::Name(id.into()), Animation::new(PAGE_IN).with_easing(ease_out_quint()), |d, t| d.opacity(t).pt(px(8. * (1. - t)))).into_any_element()
+    el.with_animation(ElementId::Name(id.into()), Animation::new(PAGE_IN).with_easing(ease_out_quint()), |d, t| d.opacity(t)).into_any_element()
 }
 
 /// Something that lies over the whole window with no way out of its own

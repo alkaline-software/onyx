@@ -65,6 +65,9 @@ pub(crate) const EMBED_CONTEXT: &str = "Embed";
 
 /// Whether a finger and not a pointer works the frame: an iPhone, an iPad.
 const TOUCH: bool = cfg!(target_os = "ios");
+/// The words on a file's bar, and a digit's width at that size.
+const NAME_SIZE: f32 = if TOUCH { 14. } else { 12.5 };
+const PAGE_DIGIT: f32 = NAME_SIZE * 0.64;
 /// The bar along a frame's top, and a picture's: a finger's size where a
 /// finger presses it.
 pub(crate) const HEAD_H: f32 = if TOUCH { 44. } else { 36. };
@@ -251,6 +254,7 @@ impl EventEmitter<TabAsk> for Embed {}
 
 /// The ground around a tab's pages or picture.
 const TAB_INSET: f32 = 16.;
+const FRAME_INSET: f32 = 10.;
 
 impl Embed {
     pub(crate) fn new(path: PathBuf, nth: usize, note: WeakEntity<Editor>, store: Rc<RefCell<Pictures>>, look: Look, cx: &mut Context<Self>) -> Self {
@@ -395,13 +399,14 @@ impl Embed {
 
     /// The room around a tab's pages; none in a note's frame.
     fn inset(&self) -> f32 {
-        if self.tab.is_some() { TAB_INSET } else { 0. }
+        // Under a finger a frame's pages keep clear of its scroll bar.
+        if self.tab.is_some() { TAB_INSET } else if TOUCH && matches!(self.body, Body::Pdf) { FRAME_INSET } else { 0. }
     }
 
     /// The room over a tab's first page: the bar's height and the room
     /// around, so the bar comes over the ground and never the file.
     fn inset_top(&self) -> f32 {
-        if self.tab.is_some() { HEAD_H + TAB_INSET } else { 0. }
+        if self.tab.is_some() { HEAD_H + TAB_INSET } else { self.inset() }
     }
 
     /// The bar over a large card: a picture's bar, whose card is
@@ -1266,6 +1271,8 @@ impl Embed {
                 window.focus(&me.focus, cx);
                 cx.notify();
             }
+            // Another number takes its place at the first key.
+            InputEvent::Focus => field.update(cx, |f, cx| f.select_all(window, cx)),
             InputEvent::Blur => {
                 me.shown_page = usize::MAX;
                 cx.notify();
@@ -1360,17 +1367,25 @@ impl Embed {
         }
     }
 
-    /// The name as a field, its words selected, the keyboard in it.
+    fn file_name(&self) -> String {
+        self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    }
+
+    /// The name as a field where it stands, its words selected, the keyboard in it.
     fn start_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let stem = self.path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        // The whole name, as it stands there, its kind not chosen: typing leaves it.
+        let name = self.file_name();
+        let stem = self.path.file_stem().map_or(0, |n| n.to_string_lossy().len());
         let field = cx.new(|cx| InputState::new(window, cx));
         field.update(cx, |f, cx| {
-            f.set_value(stem, window, cx);
-            f.select_all(window, cx);
+            f.set_value(name, window, cx);
+            // The caret at the start, so a long name is seen from there.
+            f.set_selected_range_with_direction(0..stem, true, cx);
         });
         self._subs.push(cx.subscribe_in(&field, window, |me, _, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } | InputEvent::Blur => me.finish_rename(true, window, cx),
-            _ => {}
+            // What it stands in is as wide as the name.
+            _ => cx.notify(),
         }));
         self.renaming = Some(field.clone());
         // The field takes the keyboard once it is drawn: a focus given to
@@ -1384,8 +1399,7 @@ impl Embed {
     fn finish_rename(&mut self, keep: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(field) = self.renaming.take() else { return };
         let name = field.read(cx).value().trim().to_string();
-        let stem = self.path.file_stem().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        if keep && !name.is_empty() && name != stem {
+        if keep && !name.is_empty() && name != self.file_name() {
             let ev = EditorEvent::Rename(self.path.clone(), name);
             if let Some(note) = self.note.upgrade() {
                 cx.defer(move |cx| note.update(cx, |_, cx| cx.emit(ev)));
@@ -1702,7 +1716,7 @@ impl Embed {
         use onyx_core::html::Across;
         let theme = cx.theme().clone();
         let web = self.card.as_ref().is_some_and(|c| c.web);
-        let name = if web { onyx_core::link_card::host(&self.path.to_string_lossy()) } else { self.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+        let name = if web { onyx_core::link_card::host(&self.path.to_string_lossy()) } else { self.file_name() };
         let icon: SharedString = if web { "icons/globe.svg".into() } else { icons::files::path(&name, theme.mode.is_dark()) };
         let changes = self.note.upgrade().is_some_and(|n| !n.read(cx).locked());
         // A card's bar stands over its card as a picture's over its picture,
@@ -1741,9 +1755,11 @@ impl Embed {
         if page {
             let field = self.page_field(window, cx);
             let count = self.sizes().len();
+            // As wide as the last page's number, the number on its middle and the caret's room at either side of it, so nothing moves as it is written over.
+            let digits = count.to_string().len() as f32 * PAGE_DIGIT;
             right = right
-                .child(div().w(px(40.)).h(px(22.)).px(px(3.)).flex().items_center().rounded(px(5.)).bg(gpui_component::input::ground(&theme)).text_size(px(12.)).child(Input::new(&field).appearance(false).bordered(false).px(px(0.))))
-                .child(div().pl(px(5.)).pr(px(2.)).text_size(px(12.)).text_color(theme.muted_foreground).child(format!("/ {count}")));
+                .child(div().w(px(digits + 12.)).h(px(if TOUCH { 28. } else { 22. })).flex().items_center().rounded(px(if TOUCH { 7. } else { 5. })).bg(gpui_component::input::ground(&theme)).text_size(px(NAME_SIZE)).child(Input::new(&field).in_place().text_center()))
+                .child(div().pl(px(5.)).pr(px(2.)).text_size(px(NAME_SIZE)).text_color(theme.muted_foreground).child(format!("/ {count}")));
             if place || size || zoom {
                 right = right.child(rule());
             }
@@ -1811,16 +1827,21 @@ impl Embed {
         // The name, or the field it is renamed in.
         let label = match self.renaming.clone() {
             Some(field) => {
-                let ext = self.path.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+                // The box the name has at rest, its letters where they were, and as wide as what is typed.
+                let typed = Some(field.read(cx).value().to_string()).filter(|t| !t.is_empty()).unwrap_or(" ".into());
                 h_flex()
                     .id("embed-rename")
-                    .flex_1()
                     .min_w_0()
-                    .items_center()
+                    .px(px(4.))
+                    .mx(px(-4.))
+                    .py(px(2.))
+                    .rounded(px(5.))
+                    .bg(theme.muted)
+                    .text_size(px(NAME_SIZE))
+                    .text_color(theme.muted_foreground)
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                     .on_action(cx.listener(|me, _: &Leave, window, cx| me.finish_rename(false, window, cx)))
-                    .child(div().flex_1().min_w_0().h(px(22.)).px(px(4.)).flex().items_center().rounded(px(5.)).bg(gpui_component::input::ground(&theme)).text_size(px(12.5)).child(Input::new(&field).appearance(false).bordered(false).px(px(0.))))
-                    .child(div().flex_shrink_0().pl(px(3.)).text_size(px(12.5)).text_color(theme.muted_foreground).child(ext))
+                    .child(div().relative().min_w_0().child(div().invisible().whitespace_nowrap().overflow_hidden().child(typed)).child(div().absolute().top_0().left_0().right(px(-2.)).child(Input::new(&field).in_place())))
                     .into_any_element()
             }
             None if named => {
@@ -1833,7 +1854,7 @@ impl Embed {
                     .py(px(2.))
                     .rounded(px(5.))
                     .truncate()
-                    .text_size(px(12.5))
+                    .text_size(px(NAME_SIZE))
                     .text_color(theme.muted_foreground)
                     .when(renames, |d| {
                         d.pointer(Cursor::Text)

@@ -59,6 +59,9 @@ pub struct Mark {
     pub show: f32,
     pub field: Option<Field>,
     pub label: Option<SharedString>,
+    /// A label that begins at its left, at this size, as a field's words do:
+    /// a count beside a field (none) ends at its right.
+    pub lead: Option<f32>,
     /// The icon a finger is down on: it rises in the glass under the press.
     pub pressed: bool,
 }
@@ -214,7 +217,7 @@ pub fn plate_as(key: &'static str, round: f32, dark: Option<bool>) -> Option<Any
 }
 
 fn mark(at: Bounds<Pixels>, icon: Option<SharedString>, ink: Hsla, round: f32) {
-    put(Mark { at, icon, ink, round, show: 1., field: None, label: None, pressed: false });
+    put(Mark { at, icon, ink, round, show: 1., field: None, label: None, lead: None, pressed: false });
 }
 
 fn put(m: Mark) {
@@ -239,14 +242,24 @@ pub fn icon(path: impl Into<SharedString>, size: f32, ink: Hsla) -> AnyElement {
 /// A field of the system's on the plate named last, filling the room it
 /// is given; its words in `ink`. Only where there is glass.
 pub fn field(f: Field, ink: Hsla) -> AnyElement {
-    canvas(move |at, _, _| put(Mark { at, icon: None, ink, round: 0., show: 1., field: Some(f.clone()), label: None, pressed: false }), |_, _, _, _| ()).flex_1().min_w_0().h_full().into_any_element()
+    canvas(move |at, _, _| put(Mark { at, icon: None, ink, round: 0., show: 1., field: Some(f.clone()), label: None, lead: None, pressed: false }), |_, _, _, _| ()).flex_1().min_w_0().h_full().into_any_element()
 }
 
 /// A line of words the system sets on the plate named last, in `ink`,
 /// `w` wide, at the right of its room: a count beside a field.
 pub fn label(words: impl Into<SharedString>, w: f32, ink: Hsla) -> AnyElement {
     let words: SharedString = words.into();
-    canvas(move |at, _, _| put(Mark { at, icon: None, ink, round: 0., show: 1., field: None, label: Some(words.clone()), pressed: false }), |_, _, _, _| ()).w(px(w)).h_full().flex_shrink_0().into_any_element()
+    canvas(move |at, _, _| put(Mark { at, icon: None, ink, round: 0., show: 1., field: None, label: Some(words.clone()), lead: None, pressed: false }), |_, _, _, _| ()).w(px(w)).h_full().flex_shrink_0().into_any_element()
+}
+
+/// A line of words the system sets on the plate named last, in `ink`, from
+/// the left of the room that is left: what a field there will ask for.
+pub fn words(words: impl Into<SharedString>, size: f32, ink: Hsla) -> AnyElement {
+    let words: SharedString = words.into();
+    if !on() {
+        return gpui::div().flex_1().min_w_0().truncate().text_size(px(size)).text_color(ink).child(words).into_any_element();
+    }
+    canvas(move |at, _, _| put(Mark { at, icon: None, ink, round: 0., show: 1., field: None, label: Some(words.clone()), lead: Some(size), pressed: false }), |_, _, _, _| ()).flex_1().min_w_0().h_full().into_any_element()
 }
 
 /// A wash of a color on the plate named last, filling what it is laid

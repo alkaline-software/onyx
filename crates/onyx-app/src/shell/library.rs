@@ -951,7 +951,7 @@ impl Shell {
             .rounded(px(7.))
             .bg(crate::widgets::ground(&light, chosen || held, theme.foreground.opacity(0.07), theme.foreground.opacity(if held && !chosen { 0.1 } else { 0.13 })))
             .child(mark)
-            .child(crate::widgets::named(div().flex_1().min_w_0(), name.clone(), self.naming_at(path, super::NameAt::Row, hand(13.), cx)));
+            .child(crate::widgets::named(div().flex_1().min_w_0().mr(px(super::name_end())), name.clone(), self.naming_at(path, super::NameAt::Row, hand(13.), cx)));
         div()
             .id(ElementId::Name(format!("asset-row-{}", path.display()).into()))
             .child(hover_layer(light))
@@ -1149,13 +1149,13 @@ pub(crate) fn vault_list(folder: Option<&Path>) -> Vec<PathBuf> {
     // often than `LOOK_AGAIN`, and at once after this app's own change
     // (`forget_vaults`).
     let key = folder.to_path_buf();
-    let kept = VAULTS.with_borrow(|k| k.as_ref().filter(|(at, was, _)| at.elapsed() < LOOK_AGAIN && *was == key).map(|(_, _, v)| v.clone()));
+    let kept = VAULTS.with_borrow(|k| k.get(&key).filter(|(at, _)| at.elapsed() < LOOK_AGAIN).map(|(_, v)| v.clone()));
     if let Some(v) = kept {
         return v;
     }
     let mut listed = vault::vaults_in(folder);
     LEAVING.with_borrow(|l| listed.retain(|p| Some(p) != l.as_ref()));
-    VAULTS.set(Some((Instant::now(), key, listed.clone())));
+    VAULTS.with_borrow_mut(|k| k.insert(key, (Instant::now(), listed.clone())));
     listed
 }
 
@@ -1164,7 +1164,7 @@ pub(crate) fn vault_list(folder: Option<&Path>) -> Vec<PathBuf> {
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 thread_local! {
-    static VAULTS: std::cell::RefCell<Option<(Instant, PathBuf, Vec<PathBuf>)>> = const { std::cell::RefCell::new(None) };
+    static VAULTS: std::cell::RefCell<std::collections::HashMap<PathBuf, (Instant, Vec<PathBuf>)>> = std::cell::RefCell::default();
     static CONTAINER: std::cell::RefCell<Option<(Instant, Option<PathBuf>)>> = const { std::cell::RefCell::new(None) };
     static LEAVING: std::cell::RefCell<Option<PathBuf>> = const { std::cell::RefCell::new(None) };
 }
@@ -1179,7 +1179,7 @@ pub(crate) fn leaving(folder: Option<PathBuf>) {
 /// This app made, renamed or showed a vault, or chose or closed the
 /// container: the lists are read again at their next asking.
 pub(crate) fn forget_vaults() {
-    VAULTS.set(None);
+    VAULTS.with_borrow_mut(|k| k.clear());
     CONTAINER.set(None);
 }
 

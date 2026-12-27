@@ -536,7 +536,8 @@ impl Picker {
             }),
         ];
         let focus = cx.focus_handle();
-        window.focus(&search.read(cx).focus_handle(cx), cx);
+        // Under a finger the keyboard would cover the icons: it comes with a press in the field.
+        window.focus(&if cfg!(target_os = "ios") { focus.clone() } else { search.read(cx).focus_handle(cx) }, cx);
         Self { root, folder, look, search, hex, found: self::search(""), making: None, dragging: None, square: Rc::default(), hue: Rc::default(), scroll: ScrollHandle::new(), focus, top, inset, round, own_colors: Config::load().app.folder_colors, _subs: subs }
     }
 
@@ -890,7 +891,9 @@ impl Render for Picker {
         let swatch_rows = swatches.div_ceil(10) as f32;
         let colors_h = 16. + 8. + swatch_rows * (SWATCH + 6.) + (swatch_rows - 1.) * 4. + if self.making.is_some() { 8. + 138. } else { 0. };
         let fixed = 32. + 20. + 12. * 3. + colors_h + (16. + 8. + 32. + 8.) + 28.;
-        let room = f32::from(window.viewport_size().height) - self.inset - self.top - 16.;
+        // Less what the system keeps, the keyboard with it while it is out.
+        let kept = if cfg!(target_os = "ios") { crate::widgets::float_margin(0.) } else { Edges::default() };
+        let room = f32::from(window.viewport_size().height - kept.top - kept.bottom) - self.inset - self.top - 16.;
         let rows_shown = ((room - fixed) / (CELL + CELL_GAP)).clamp(GRID_LEAST, GRID_MOST);
         let name = self.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
         let label = |words: &str| div().text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(words.to_string());

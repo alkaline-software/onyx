@@ -161,6 +161,15 @@
     "de": "Automatische Großschreibung",
     "es": "Mayúsculas automáticas"
   },
+  "Back": {
+    "zh-Hans": "返回",
+    "zh-Hant": "返回",
+    "ja": "戻る",
+    "ko": "뒤로",
+    "fr": "Retour",
+    "de": "Zurück",
+    "es": "Atrás"
+  },
   "Bold": {
     "zh-Hans": "粗体",
     "zh-Hant": "粗體",
@@ -538,6 +547,15 @@
     "fr": "Les images et les fichiers apparaîtront ici…",
     "de": "Bilder und Dateien erscheinen hier…",
     "es": "Las imágenes y los archivos aparecerán aquí…"
+  },
+  "Folders": {
+    "zh-Hans": "文件夹",
+    "zh-Hant": "檔案夾",
+    "ja": "フォルダ",
+    "ko": "폴더",
+    "fr": "Dossiers",
+    "de": "Ordner",
+    "es": "Carpetas"
   },
   "Folders and notes go here…": {
     "zh-Hans": "文件夹和笔记会显示在这里…",

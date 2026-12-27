@@ -66,7 +66,7 @@ const BAR_END: f32 = 12.;
 const BAR_W: f32 = 4.;
 const BAR_IN: f32 = 2.;
 /// How long one page takes to slide over another.
-const TURN: Duration = Duration::from_millis(340);
+pub(super) const TURN: Duration = Duration::from_millis(340);
 /// How long a file's day is taken to stand before it is read again.
 const DAY_STANDS: Duration = Duration::from_secs(5);
 
@@ -77,7 +77,12 @@ pub(crate) struct Page {
     /// from, and when.
     at: RefCell<Option<PathBuf>>,
     was: RefCell<Option<PathBuf>>,
+    over: RefCell<Option<PathBuf>>,
     turned: Cell<Option<Instant>>,
+    /// How much of the way a finger had already taken it, and how far one has
+    /// it now on the way back (`home.rs`).
+    from: Cell<f32>,
+    pull: Cell<Option<f32>>,
     /// Whether the assets' tab is the one open, where the two are tabs, and
     /// when it was changed.
     assets: Cell<bool>,
@@ -99,7 +104,66 @@ impl Page {
         }
         let was = self.at.replace(to);
         self.was.replace(was);
+        self.from.set(0.);
         self.turned.set(Some(Instant::now()));
+    }
+
+    /// The page being left while one turns to another, and how far the turn
+    /// has come: by its own clock, or by the finger that pulls it back.
+    pub(super) fn turn(&self) -> Option<(Option<PathBuf>, f32)> {
+        if let Some(pulled) = self.pull.get() {
+            // As the page over this one was gone into, not all the way.
+            return Some((self.up(), 1. - pulled));
+        }
+        let (t, moving) = crate::widgets::run(self.turned.get()?, TURN);
+        if !moving {
+            self.turned.set(None);
+            return None;
+        }
+        Some((self.was.borrow().clone(), self.from.get() + (1. - self.from.get()) * t))
+    }
+
+    /// The page the folder shown is in; none for the vault's own.
+    pub(super) fn up(&self) -> Option<PathBuf> {
+        self.over.borrow().clone()
+    }
+
+    /// The page over the one shown, told as each frame is built.
+    pub(super) fn set_up(&self, up: Option<PathBuf>) {
+        self.over.replace(up);
+    }
+
+    /// A finger has the page shown so far on its way back, 0 to 1.
+    pub(super) fn pull(&self, to: f32) {
+        self.pull.set(Some(to));
+    }
+
+    pub(super) fn pulled(&self) -> bool {
+        self.pull.get().is_some()
+    }
+
+    /// The finger lets it go: on to the page over it, or back in its place,
+    /// from where the finger had got.
+    pub(super) fn let_go(&self, back: bool) {
+        let Some(pulled) = self.pull.take() else { return };
+        let up = self.up();
+        if back {
+            self.go(up);
+            self.from.set(pulled);
+        } else {
+            self.was.replace(up);
+            self.from.set(1. - pulled);
+            self.turned.set(Some(Instant::now()));
+        }
+    }
+
+    /// A category of the assets opened or shut, and how far its files are out.
+    pub(super) fn fold(&self, vault: &Path, of: Shelf) -> (bool, f32) {
+        self.folds.at(vault, of)
+    }
+
+    pub(super) fn turn_fold(&self, vault: &Path, of: Shelf) {
+        self.folds.turn(vault, of);
     }
 
     /// Back to the vault's own page, where it is not the one shown.
@@ -138,7 +202,7 @@ impl Page {
         self.days.borrow_mut().clear();
     }
 
-    fn scroll(&self, of: &Option<PathBuf>) -> ScrollHandle {
+    pub(super) fn scroll(&self, of: &Option<PathBuf>) -> ScrollHandle {
         self.scrolls.borrow_mut().entry(of.clone()).or_default().clone()
     }
 
@@ -235,7 +299,7 @@ fn across(width: f32, gap: f32) -> usize {
 }
 
 /// The entry at `path`, found down the folders that lead to it.
-fn entry_at<'a>(tree: &'a Entry, path: &Path) -> Option<&'a Entry> {
+pub(super) fn entry_at<'a>(tree: &'a Entry, path: &Path) -> Option<&'a Entry> {
     if tree.path == path {
         return Some(tree);
     }
@@ -244,7 +308,7 @@ fn entry_at<'a>(tree: &'a Entry, path: &Path) -> Option<&'a Entry> {
 
 /// The page to show for the one asked: itself while its folder is there,
 /// else the nearest one over it that is, else the vault's own.
-fn standing(tree: &Entry, at: Option<PathBuf>) -> Option<PathBuf> {
+pub(super) fn standing(tree: &Entry, at: Option<PathBuf>) -> Option<PathBuf> {
     let mut at = at?;
     while at != tree.path {
         if entry_at(tree, &at).is_some() {
@@ -258,7 +322,7 @@ fn standing(tree: &Entry, at: Option<PathBuf>) -> Option<PathBuf> {
 }
 
 /// How many notes there are in a folder, at any depth.
-fn notes_in(entry: &Entry) -> usize {
+pub(super) fn notes_in(entry: &Entry) -> usize {
     entry.children.iter().map(|c| if c.dir { notes_in(c) } else { 1 }).sum()
 }
 
