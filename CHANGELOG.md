@@ -9,6 +9,7 @@
 5. **One name and picture** for every Alkaline app on your Mac.
 6. **New icon, colors, icons and cursors.**
 7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
+8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
 
 **Fixes**
 

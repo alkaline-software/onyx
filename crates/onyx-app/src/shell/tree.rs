@@ -273,6 +273,13 @@ impl Shell {
         self.scroll_to_cursor(ix)
     }
 
+    /// The same of a file's row, by its path.
+    pub(crate) fn keep_path_in_sight(&self, path: &Path) {
+        if let Some(ix) = self.visible_rows().iter().position(|(p, _)| p == path) {
+            self.scroll_to_cursor(ix);
+        }
+    }
+
     /// The row the keys stand on kept in sight.
     fn scroll_to_cursor(&self, ix: usize) {
         let view = f32::from(self.side_scroll.bounds().size.height);
@@ -682,6 +689,9 @@ impl Shell {
             if let Some(to) = moved(p) {
                 *p = to;
             }
+        }
+        if let Some(to) = self.made.as_deref().and_then(moved) {
+            self.made = Some(to);
         }
         self.home.follow(moves);
         self.assets_moved(moves);

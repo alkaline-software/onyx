@@ -591,6 +591,8 @@ pub struct Shell {
     /// its name is asked on the same sheet, in the same field.
     rename: Option<PathBuf>,
     making: Option<(PathBuf, bool)>,
+    /// A note made just now and being named, not open yet (`make_named`).
+    made: Option<PathBuf>,
     rename_input: Entity<InputState>,
     /// Where the rename under way is written, and where the last menu
     /// that can ask one was opened.
@@ -922,6 +924,8 @@ impl Shell {
                     cx.notify();
                 }
                 InputEvent::Blur if this.rename.is_some() => this.finish_rename(false, window, cx),
+                // A vault's tab is as wide as the name written in it.
+                InputEvent::Change if this.rename_at == NameAt::Vault => cx.notify(),
                 _ => {}
             }
         })
@@ -1193,6 +1197,7 @@ impl Shell {
             canvas: Default::default(),
             rename: None,
             making: None,
+            made: None,
             rename_input,
             rename_at: NameAt::Row,
             menu_at: NameAt::Row,
@@ -1486,18 +1491,19 @@ impl Shell {
     /// first; then the vault is the folder at its new place, watched
     /// there, and everything that knew a path in it follows, as for a
     /// folder renamed in it (`follow_moves`), the recent vaults too.
-    pub(crate) fn rename_vault(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(old) = self.vault_root().map(Path::to_path_buf) else { return };
+    /// False when the name could not be used, which is said.
+    pub(crate) fn rename_vault(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        let Some(old) = self.vault_root().map(Path::to_path_buf) else { return true };
         self.save_all(cx);
         let new = match vault::rename(&old, name) {
             Ok(new) => new,
             Err(e) => {
                 self.say(name_refused(&old, name, &e), cx);
-                return;
+                return false;
             }
         };
         if new == old {
-            return;
+            return true;
         }
         library::forget_vaults();
         let (watcher, changes) = self.watch_vault(&new, cx);
@@ -1509,6 +1515,7 @@ impl Shell {
         self.watch_changes(changes, cx);
         self.follow_moves(&[(old, new)], window, cx);
         self.reread_assets(cx);
+        true
     }
 
     /// A vault not shown takes a new name, from its tab on the vault's
@@ -1846,18 +1853,33 @@ impl Shell {
 
     // -- a new vault ------------------------------------------------------------
 
-    /// A new vault's name asked in a tab of its own after the container's
-    /// others, on the vault's page, which comes forward for it. With no
-    /// container, the container is asked for first.
+    /// A new vault, made at once under the first free "Notes" and shown on
+    /// the vault's page, which comes forward for it, its name chosen in its
+    /// tab to be written over. With no container, the container is asked for
+    /// first. An iPhone and an iPad ask the name in a tab of its own after
+    /// the others, and make the vault once it is given.
     pub(crate) fn start_new_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(container) = self.container() else {
             return self.choose_container(window, cx);
         };
         self.menus.close(cx);
+        // A name still being written elsewhere is kept first.
+        self.finish_rename(false, window, cx);
         self.show_home(window, cx);
         self.page_forward(window, cx);
-        self.new_vault = true;
         let name = vault::free_stem(&container, t("Notes"), true);
+        if cfg!(not(target_os = "ios")) {
+            library::forget_vaults();
+            match vault::new_vault(&container, &name) {
+                Ok(root) => {
+                    self.show_vault(root.clone(), window, cx);
+                    self.start_rename(root, NameAt::Vault, window, cx);
+                }
+                Err(e) => self.say(tf("The vault was not made: {why}", &[("why", &e)]), cx),
+            }
+            return;
+        }
+        self.new_vault = true;
         self.vault_input.update(cx, |i, cx| {
             i.set_value(name, window, cx);
             i.select_all(window, cx);
@@ -2493,9 +2515,8 @@ impl Shell {
         cx.notify();
     }
 
-    /// A new note in `dir`: its name asked first on the name sheet,
-    /// offered as the first free "Untitled" and selected to type over;
-    /// nothing is made until it is given (`finish_making`).
+    /// A new note in `dir`, by the first free "Untitled", its name in its
+    /// row to be written over (`start_making`).
     fn new_note_in(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let name = vault::free_stem(&dir, t("Untitled"), false);
         self.start_making(dir, false, name, window, cx);
@@ -2506,11 +2527,26 @@ impl Shell {
         self.start_making(dir, true, name, window, cx);
     }
 
-    /// The name asked in the tree, in a row where it will stand
-    /// (`Piece::Making`): a folder first in its folder, a note after the
-    /// folders there; the folder opened, the sidebar shown on the notes,
-    /// and the row kept in sight (`making_at`).
+    /// Made at once under that name, a note open in its tab, and the name
+    /// chosen in its row to be written over: its folder opened, the sidebar
+    /// shown on the notes, and the row kept in sight. Esc and leaving it have
+    /// it by the name it has.
+    ///
+    /// An iPhone and an iPad ask the name first, in a row where it will stand
+    /// (`Piece::Making`), a folder first in its folder, a note after the
+    /// folders there (`making_at`), and make it once it is given.
     fn start_making(&mut self, dir: PathBuf, folder: bool, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        // A name still being written is kept, and what it is of may be the
+        // folder, by its new name.
+        let mut dir = dir;
+        if let Some(of) = self.rename.clone().filter(|_| cfg!(not(target_os = "ios"))) {
+            let inside = dir.strip_prefix(&of).map(Path::to_path_buf);
+            let name = self.rename_input.read(cx).value().trim().to_string();
+            self.finish_rename(false, window, cx);
+            if let (false, Ok(inside)) = (dir.is_dir(), inside) {
+                dir = of.with_file_name(name).join(inside);
+            }
+        }
         self.rename = None;
         if let Some(v) = self.vault.as_mut() {
             let mut up = Some(dir.as_path());
@@ -2523,6 +2559,9 @@ impl Shell {
         if !self.sidebar_open {
             self.toggle_sidebar(window, cx);
         }
+        if cfg!(not(target_os = "ios")) {
+            return self.make_named(&dir, &name, folder, window, cx);
+        }
         let at = self.making_at(&dir, folder);
         self.keep_row_in_sight(at);
         self.making = Some((dir, folder));
@@ -2534,8 +2573,32 @@ impl Shell {
         cx.notify();
     }
 
+    /// The note or the folder made, and its name chosen in its row. A
+    /// compact window's tree is a drawer over the page, which a note opened
+    /// puts away: there the note opens once its name is settled (`made`).
+    fn make_named(&mut self, dir: &Path, name: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
+        match vault::create(dir, name, folder) {
+            Ok(path) => {
+                self.reread_tree(cx);
+                if folder {
+                    if let Some(v) = self.vault.as_mut() {
+                        v.unfolded.insert(path.clone());
+                    }
+                    self.save_ui(window);
+                } else if !self.compact {
+                    self.open_note(path.clone(), window, cx);
+                }
+                self.keep_path_in_sight(&path);
+                self.start_rename(path.clone(), NameAt::Row, window, cx);
+                self.made = Some(path).filter(|_| self.compact && !folder);
+            }
+            Err(e) if folder => self.say(tf("The folder could not be made: {why}", &[("why", &e)]), cx),
+            Err(e) => self.say(tf("The note could not be made: {why}", &[("why", &e)]), cx),
+        }
+    }
+
     /// The name given: the note or the folder made under it, and a note
-    /// opened. A name refused keeps the sheet up, saying why.
+    /// opened. A name refused keeps the row, saying why.
     fn finish_making(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some((dir, folder)) = self.making.clone() else { return };
         let name = self.rename_input.read(cx).value().to_string();
@@ -2752,6 +2815,7 @@ impl Shell {
     /// whole. At the note's title it is the title's own field.
     fn start_rename(&mut self, path: PathBuf, at: NameAt, window: &mut Window, cx: &mut Context<Self>) {
         self.making = None;
+        self.made = None;
         if at == NameAt::Title {
             if let Some(field) = self.tabs.iter().find(|t| t.path == path).map(|t| t.title.clone()) {
                 window.focus(&field.read(cx).focus_handle(cx), cx);
@@ -2760,12 +2824,21 @@ impl Shell {
                 return;
             }
         }
-        let name = if path.is_dir() { path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() } else { vault::title(&path) };
+        // A file's name stands there with its extension, which stays there and
+        // is not chosen. An iPhone's and an iPad's field has the name alone.
+        let stem = vault::title(&path);
+        let name = if path.is_dir() { library::vault_name(&path) } else if cfg!(target_os = "ios") { stem.clone() } else { Self::tab_title(&path) };
+        let chosen = if path.is_dir() { name.len() } else { stem.len() };
         self.rename = Some(path);
         self.rename_at = if at == NameAt::Title { NameAt::Row } else { at };
         self.rename_input.update(cx, |i, cx| {
             i.set_value(name.clone(), window, cx);
-            i.select_all(window, cx);
+            if chosen < name.len() {
+                // The caret at the start, so a long name is seen from there.
+                i.set_selected_range_with_direction(0..chosen, true, cx);
+            } else {
+                i.select_all(window, cx);
+            }
         });
         window.focus(&self.rename_input.read(cx).focus_handle(cx), cx);
         cx.notify();
@@ -2778,8 +2851,8 @@ impl Shell {
         let Some(path) = self.rename.take() else { return };
         let name = self.rename_input.read(cx).value().to_string();
         let done = if self.vault_root() == Some(path.as_path()) {
-            self.rename_vault(&name, window, cx);
-            true
+            // On an iPhone and an iPad the field goes whatever came of it.
+            self.rename_vault(&name, window, cx) || cfg!(target_os = "ios")
         } else if library::vault_list(self.container().as_deref()).contains(&path) {
             self.rename_other_vault(&path, &name, cx)
         } else {
@@ -2789,6 +2862,9 @@ impl Shell {
             self.rename = Some(path);
         } else if refocus {
             self.focus_editor_or_shell(window, cx);
+            self.open_made(window, cx);
+        } else {
+            self.made = None;
         }
         cx.notify();
     }
@@ -2836,10 +2912,18 @@ impl Shell {
         }
     }
 
+    /// A note made and named in a compact window's drawer comes forward.
+    fn open_made(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(path) = self.made.take() {
+            self.open_note(path, window, cx);
+        }
+    }
+
     fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.rename = None;
         self.making = None;
         self.focus_editor_or_shell(window, cx);
+        self.open_made(window, cx);
         cx.notify();
     }
 
@@ -3952,10 +4036,7 @@ impl Shell {
                 .children(crate::widgets::press_light(hand(7.)).filter(|_| !chosen))
                 .child(div().w(px(cols.col)).flex_shrink_0().flex().justify_center().when(e.dir, |d| d.child(Icon::default().path(if is_open_folder { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(hand(12.))).text_color(theme.muted_foreground))))
                 .children(icon)
-                .child(match self.naming_at(&e.path, NameAt::Row, hand(13.), cx) {
-                    Some(field) => field,
-                    None => div().flex_1().min_w_0().truncate().child(e.name.clone()).into_any_element(),
-                })
+                .child(crate::widgets::named(div().flex_1().min_w_0(), e.name.clone(), self.naming_at(&e.path, NameAt::Row, hand(13.), cx)))
                 // A note on its way from iCloud (`await_note`): a cloud
                 // that breathes on the window's clock until it is here.
                 .when(self.fetching.as_ref() == Some(&e.path), |d| {
@@ -6483,8 +6564,8 @@ impl Shell {
     }
 
     /// A name written in place, Emaki's: the toolkit's field in an
-    /// outline, its words standing where the name stood (the outline and
-    /// its two points of room to the left of them). `size` is the words'
+    /// outline, its words on the pixels the name stood on
+    /// (`widgets::name_field`). `size` is the words'
     /// size there. Esc gives the name back; ↩ and leaving the field are
     /// the field's own subscription. A press in it is the field's: not a
     /// row's, a tab's drag, nor the window's.
@@ -6494,7 +6575,14 @@ impl Shell {
 
     /// The field over a name `at` a place while that name is renamed.
     pub(crate) fn naming_at(&self, path: &Path, at: NameAt, size: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        (self.rename.as_deref() == Some(path) && self.rename_at == at).then(|| self.place_field(SharedString::from(format!("name-{at:?}")), size, cx))
+        if self.rename.as_deref() != Some(path) || self.rename_at != at {
+            return None;
+        }
+        let field = self.place_field(SharedString::from(format!("name-{at:?}")), size, cx);
+        // The sidebar has inks of its own, a dark ground's: on the page's
+        // ground the name is in the page's.
+        let ink = cx.theme().foreground;
+        Some(if matches!(at, NameAt::Row | NameAt::Band | NameAt::Switch) { div().flex().flex_1().min_w_0().text_color(ink).child(field).into_any_element() } else { field })
     }
 
     /// A vault's Delete asked: its name, where it goes, Cancel and Delete
@@ -8202,6 +8290,52 @@ impl Shell {
                         let entries = self.entry_menu(&p);
                         self.menus.show("entry", point(px(120.), px(200.)), entries);
                     }
+                }
+                // A name written over where it stands, in its turn: `row`, the
+                // first entry's row (`folder`, the first folder's), `tab`,
+                // the tab showing, `page`, the first note on the vault's
+                // page (`card`, the first folder there), `band`, `switch`
+                // and `vault`, the vault's in each of its places.
+                s if s.starts_with("rename=") => {
+                    let at = s["rename=".len()..].to_string();
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = this.update_in(cx, |s, window, cx| {
+                            let entry = |dir: bool| s.vault.as_ref().and_then(|v| v.tree.children.iter().find(|e| e.dir == dir).map(|e| e.path.clone()));
+                            let root = s.vault_root().map(Path::to_path_buf);
+                            let (of, at) = match at.as_str() {
+                                "folder" => (entry(true), NameAt::Row),
+                                "tab" => (s.shown.clone(), NameAt::Tab),
+                                "page" => (entry(false), NameAt::Page),
+                                "card" => (entry(true), NameAt::Page),
+                                "band" => (root, NameAt::Band),
+                                "switch" => (root, NameAt::Switch),
+                                "vault" => (root, NameAt::Vault),
+                                _ => (entry(false), NameAt::Row),
+                            };
+                            if let Some(of) = of {
+                                s.start_rename(of, at, window, cx);
+                            }
+                        });
+                    })
+                    .detach();
+                }
+                // Typed over what is chosen in the name being written, as keys
+                // do, in its turn.
+                s if s.starts_with("name=") => {
+                    let words = s["name=".len()..].to_string();
+                    let wait = later;
+                    later += GO_STEP;
+                    cx.spawn_in(window, async move |this, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let _ = this.update_in(cx, |s, window, cx| {
+                            let field = if s.new_vault { s.vault_input.clone() } else { s.rename_input.clone() };
+                            field.update(cx, |i, cx| i.replace(words, window, cx));
+                        });
+                    })
+                    .detach();
                 }
                 "rename" => {
                     let first = self.vault.as_ref().and_then(|v| v.tree.children.iter().find(|e| !e.dir).map(|e| e.path.clone()));

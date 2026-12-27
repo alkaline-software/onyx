@@ -21,6 +21,7 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::input::Input;
 use gpui_component::{h_flex, ActiveTheme as _, Icon, Sizable as _};
 
 /// A menu or a list coming in, and going out.
@@ -509,6 +510,38 @@ pub fn weighted_of(words: impl Into<SharedString>, there: f32, on: Hsla, off: Hs
     let ink = mix(off, on, there);
     let name = |weight, by: f32| div().truncate().font_weight(weight).text_color(ink).opacity((by * 2.).min(1.)).child(words.clone());
     div().relative().min_w_0().child(name(heavy, there)).when(there < 1., |d| d.child(name(light, 1. - there).absolute().inset_0()))
+}
+
+/// A name where it stands, or the field it is written over in (`name_field`):
+/// one place holds either, with the one face, size, weight and ink, so the
+/// words stay on their pixels as they begin to be written in.
+pub fn named(place: Div, words: impl Into<SharedString>, field: Option<AnyElement>) -> Div {
+    match field {
+        Some(field) => place.flex().child(field),
+        None => place.truncate().child(words.into()),
+    }
+}
+
+/// How far a name's outline stands out before its words, its edge and a
+/// little air.
+const NAME_OUT: f32 = 3.;
+/// What a place no wider than its words lets a field have over their end:
+/// the caret's room and as much air.
+pub const NAME_END: f32 = 4.;
+
+/// The field a name is written over in, in its place (`named`): the words
+/// are laid as the name was, in what they inherit, and the outline is drawn
+/// round them, taking no room. `size` is the words', which the outline is as
+/// tall as goes by. An iPhone and an iPad keep theirs, in the window's own
+/// weight and ink.
+pub fn name_field(input: Input, size: f32, rim: Hsla, theme: &gpui_component::Theme) -> Div {
+    let edged = |d: Div| d.h(px(size + 8.)).rounded(px(4.)).bg(theme.background).border_1().border_color(rim);
+    if cfg!(target_os = "ios") {
+        let input = input.appearance(false).bordered(false).px_0().text_size(px(size));
+        return edged(div()).flex_1().min_w_0().flex().items_center().ml(px(-3.)).pl(px(2.)).text_color(theme.foreground).font_weight(FontWeight::NORMAL).child(div().flex_1().min_w_0().child(input));
+    }
+    let outline = div().absolute().top_0().bottom_0().left(px(-NAME_OUT)).right(px(-1.)).flex().items_center().child(edged(div()).w_full());
+    div().relative().flex_1().min_w_0().pr(px(1.)).child(outline).child(input.in_place())
 }
 
 /// A floating card's two parts as it comes or goes, from `t`, 0 away and 1

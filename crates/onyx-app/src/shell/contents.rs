@@ -609,7 +609,7 @@ impl Draw<'_, '_> {
                 menu(asked.clone(), ev.position, window, cx);
             })
             .child(div().flex_shrink_0().when(empty, |d| d.opacity(0.5)).child(icon))
-            .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground.opacity(if empty { 0.5 } else { 1. })).child(f.name.clone()).into_any_element()))
+            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground.opacity(if empty { 0.5 } else { 1. })), f.name.clone(), field))
             .when(!empty, |d| d.child(self.end(f.holds.to_string())))
             .into_any_element()
     }
@@ -712,7 +712,7 @@ impl Draw<'_, '_> {
                 d.child(div().absolute().left_0().w(px(s.lead - 3.)).h_full().flex().items_center().justify_center().child(Icon::default().path("icons/chevron-left.svg").with_size(px(s.icon - 2.)).flex_shrink_0().text_color(theme.link)))
             })
             .child(self.icon(path, &name, cx))
-            .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name).into_any_element()))
+            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground), name, field))
             .child(self.end(holds.to_string()))
             .into_any_element()
     }
@@ -761,7 +761,7 @@ impl Draw<'_, '_> {
                 menu(asked.clone(), ev.position, window, cx);
             })
             .child(icon)
-            .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().text_size(px(s.text)).text_color(theme.foreground.opacity(if asset { 0.88 } else { 0.82 })).child(name).into_any_element()))
+            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).text_color(theme.foreground.opacity(if asset { 0.88 } else { 0.82 })), name, field))
             // On its way from iCloud, as the tree's row says it.
             .when(c.waiting == Some(path), |d| {
                 d.child(super::library::coming(hand(14.), theme.foreground))

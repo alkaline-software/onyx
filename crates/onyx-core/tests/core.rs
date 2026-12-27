@@ -608,6 +608,11 @@ fn renaming_an_asset_follows_every_link_to_it() {
     std::fs::write(r.join(".onyx/assets/taken.pdf"), "").unwrap();
     assert!(vault::asset_renamed(&new, "taken").is_err());
     assert!(vault::asset_renamed(&new, "a/b").is_err());
+    // Its field holds the extension too: typed or left, it is there once,
+    // and alone it is no name.
+    assert_eq!(vault::asset_renamed(&new, "Maui.pdf").unwrap(), r.join(".onyx/assets/Maui.pdf"));
+    assert_eq!(vault::asset_renamed(&new, "Maui").unwrap(), r.join(".onyx/assets/Maui.pdf"));
+    assert!(vault::asset_renamed(&new, ".pdf").is_err());
 }
 
 /// More notes than are written at once: the file has its new name when the

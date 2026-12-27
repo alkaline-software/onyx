@@ -711,7 +711,11 @@ impl Tabs {
                         }
                     }))
                     .child(match naming.take_if(|(p, _)| p == key) {
-                        Some((_, field)) => field,
+                        // In the weight and the ink the name is in there.
+                        Some((_, field)) => {
+                            let place = div().flex_1().min_w_0().text_size(px(sz(TAB_TEXT))).font_weight(if there < 0.5 { FontWeight::NORMAL } else { FontWeight::MEDIUM }).text_color(mix(theme.muted_foreground, theme.foreground, there));
+                            crate::widgets::named(place, title, Some(field)).into_any_element()
+                        }
                         None => weighted(title, there, theme.foreground, theme.muted_foreground).flex_1().text_size(px(sz(TAB_TEXT))).into_any_element(),
                     })
                     // The close button. A note is written on its own

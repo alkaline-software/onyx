@@ -1242,11 +1242,13 @@ pub(crate) fn lexical(path: &Path) -> PathBuf {
 }
 
 /// Where an asset goes by a new name: beside itself, keeping its
-/// extension, refused when empty, with a slash, or taken.
+/// extension, refused when empty, an extension alone, with a slash, or
+/// taken.
 pub fn asset_renamed(path: &Path, name: &str) -> io::Result<PathBuf> {
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent"))?;
     let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') {
+    let bare = path.extension().is_some_and(|e| name.strip_prefix('.').is_some_and(|n| n.eq_ignore_ascii_case(&e.to_string_lossy())));
+    if name.is_empty() || bare || name.contains('/') || name.contains('\\') {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "a name is one or more characters with no slash"));
     }
     let new = match path.extension().and_then(|e| e.to_str()) {

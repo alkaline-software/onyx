@@ -70,8 +70,9 @@ pub(crate) struct Vaults {
 
 impl Vaults {
     /// Where each tab stands, by sum: a name's width is measured once, and a
-    /// tab out of sight need not be made to know its place.
-    fn place(&self, vaults: &[PathBuf], naming: impl Fn(&Path) -> bool, mark: f32, words: f32, window: &Window, cx: &App) -> Vec<(f32, f32)> {
+    /// tab out of sight need not be made to know its place. `naming` is the
+    /// tab whose name is being written, and what is written.
+    fn place(&self, vaults: &[PathBuf], naming: Option<(&Path, &str)>, mark: f32, words: f32, window: &Window, cx: &App) -> Vec<(f32, f32)> {
         let mut wide = self.wide.borrow_mut();
         if wide.0 != words || wide.1.len() > vaults.len() * 2 + 32 {
             *wide = (words, HashMap::new());
@@ -87,7 +88,12 @@ impl Vaults {
         let placed: Vec<(f32, f32)> = vaults
             .iter()
             .map(|p| {
-                let w = if naming(p) { TAB_NEW } else { width(vault_name(p)) };
+                let w = match naming.filter(|(of, _)| of == p) {
+                    // A finger's keeps the one width, a new vault's.
+                    Some(_) if cfg!(target_os = "ios") => TAB_NEW,
+                    Some((_, typed)) => width(typed.to_string()),
+                    None => width(vault_name(p)),
+                };
                 x += w;
                 (x - w, w)
             })
@@ -396,8 +402,9 @@ impl Shell {
         if let Some(root) = showing.as_ref().filter(|r| !vaults.contains(r)) {
             vaults.insert(0, root.clone());
         }
-        let named = self.rename.clone().filter(|_| self.rename_at == NameAt::Vault);
-        let placed = state.place(&vaults, |p| named.as_deref() == Some(p), mark, s.words, window, cx);
+        // A name being written is as wide as what is written so far.
+        let named = self.rename.clone().filter(|_| self.rename_at == NameAt::Vault).map(|p| (p, self.rename_input.read(cx).value().to_string()));
+        let placed = state.place(&vaults, named.as_ref().map(|(p, typed)| (p.as_path(), typed.as_str())), mark, s.words, window, cx);
         let line = showing.as_deref().and_then(|p| state.line(p));
         // The tabs in sight and a little past are made, the room of the rest
         // kept at either end: a container may hold any number.
@@ -436,7 +443,7 @@ impl Shell {
                     .child(hover_layer(light))
                     .child(div().absolute().left(px(3.)).right(px(3.)).top(px(4.)).bottom(px(5.)).rounded(px(8.)).bg(wash.opacity(wash.a * by * (1. - there))).children(crate::widgets::press_light(8.)))
                     .child(div().flex_shrink_0().opacity(0.75 + 0.25 * there).child(vault_badge(&p, &name, mark, &theme, cx)))
-                    .child(field.unwrap_or_else(|| div().min_w_0().truncate().child(name).into_any_element()))
+                    .child(crate::widgets::named(div().min_w_0().when(field.is_some(), |d| d.flex_1().when(cfg!(not(target_os = "ios")), |d| d.mr(px(-crate::widgets::NAME_END)))), name, field))
                     .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
                         swallow_click(window, cx);
                         this.show_vault_menu(menu_p.clone(), NameAt::Vault, ev.position, cx);
@@ -525,10 +532,12 @@ impl Shell {
                             .managed_tooltip(|window, cx| tip(t("New Vault…"), window, cx))
                             // The press takes the keyboard from the field, which
                             // puts it away: the click is then its closing.
-                            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.vault_pressed = this.new_vault))
+                            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.vault_pressed = this.new_vault || (cfg!(not(target_os = "ios")) && this.rename.is_some() && this.rename_at == NameAt::Vault)))
                             .on_click(cx.listener(|this, _, window, cx| {
                                 swallow_click(window, cx);
                                 if std::mem::take(&mut this.vault_pressed) {
+                                    // A vault made is kept, by the name written so far.
+                                    this.finish_rename(true, window, cx);
                                     this.cancel_new_vault(window, cx);
                                 } else {
                                     this.start_new_vault(window, cx);
@@ -574,37 +583,27 @@ impl Shell {
         f32::from(window.text_system().shape_line(SharedString::from(words.to_string()), px(size), &runs, None).width()) + 2.
     }
 
-    /// A field where a name stands, the same wherever a name is written:
+    /// A field where a name stands, the same wherever a name is written
+    /// (`widgets::name_field`, which `widgets::named` puts in its place):
     /// Esc lets it go by `cancel`; ↩ and leaving it are its own
     /// subscription. A press in it is its own.
     pub(super) fn field_in_place(&self, id: impl Into<ElementId>, input: &Entity<gpui_component::input::InputState>, size: f32, cancel: fn(&mut Self, &mut Window, &mut Context<Self>), cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let focus = input.read(cx).focus_handle(cx);
-        div()
+        crate::widgets::name_field(Input::new(input).on_secondary_click(Self::input_menu(input, "edit", cx)), size, theme.primary, &theme)
             .id(id.into())
             .key_context(SHEET_CONTEXT)
             .on_action(cx.listener(move |this, _: &Escape, window, cx| cancel(this, window, cx)))
+            // Return ends with it, and does not go on to the list under it.
+            .on_action(|_: &gpui_component::input::Enter, _, _| {})
             .track_focus(&focus)
-            .flex_1()
-            .min_w_0()
-            .h(px(size + 8.))
-            .flex()
-            .items_center()
-            .ml(px(-3.))
-            .pl(px(2.))
-            .rounded(px(4.))
-            .bg(theme.background)
-            .text_color(theme.foreground)
-            .font_weight(FontWeight::NORMAL)
-            .border_1()
-            .border_color(theme.primary)
+            .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.press_taken = true;
                 cx.stop_propagation();
             }))
             .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
             .on_click(|_, window, cx| swallow_click(window, cx))
-            .child(div().flex_1().min_w_0().child(Input::new(input).appearance(false).bordered(false).px_0().text_size(px(size)).on_secondary_click(Self::input_menu(input, "edit", cx))))
             .into_any_element()
     }
 

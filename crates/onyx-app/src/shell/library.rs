@@ -951,10 +951,7 @@ impl Shell {
             .rounded(px(7.))
             .bg(crate::widgets::ground(&light, chosen || held, theme.foreground.opacity(0.07), theme.foreground.opacity(if held && !chosen { 0.1 } else { 0.13 })))
             .child(mark)
-            .child(match self.naming_at(path, super::NameAt::Row, hand(13.), cx) {
-                Some(field) => field,
-                None => div().flex_1().min_w_0().truncate().child(name.clone()).into_any_element(),
-            });
+            .child(crate::widgets::named(div().flex_1().min_w_0(), name.clone(), self.naming_at(path, super::NameAt::Row, hand(13.), cx)));
         div()
             .id(ElementId::Name(format!("asset-row-{}", path.display()).into()))
             .child(hover_layer(light))
@@ -1321,23 +1318,6 @@ pub(crate) fn vault_ink(root: &Path, theme: &gpui_component::Theme, cx: &mut App
     crate::folder_look::vault_look(root, cx).color.as_deref().and_then(crate::folder_look::parse_hex).unwrap_or(theme.muted_foreground)
 }
 
-/// A vault block's measures, in the menu bar note's list of vaults and
-/// its new vault's name, which is asked in the vault switch's place at
-/// the tree's foot and so stands as tall as it (`SWITCH_ROW_H` and the
-/// card's edges).
-#[derive(Clone, Copy)]
-pub(crate) struct BlockSize {
-    pub h: f32,
-    pub mark: f32,
-    pub text: f32,
-}
-
-impl BlockSize {
-    pub fn menu() -> Self {
-        Self { h: hand(SWITCH_ROW_H) + 2., mark: hand(17.), text: hand(13.) }
-    }
-}
-
 /// The vault switch's row, inside its card's edge and padding: Emaki's
 /// computers' row at its sidebar's foot.
 const SWITCH_ROW_H: f32 = 35.;
@@ -1377,7 +1357,7 @@ pub(crate) fn vault_switch(id: impl Into<ElementId>, root: &Path, name: &str, fi
                 .bg(crate::widgets::ground(&light, listed, accent.opacity(0.6), accent)),
         )
         .child(div().w(px(hand(22.))).flex_shrink_0().flex().justify_center().child(mark))
-        .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(name.to_string()).into_any_element()))
+        .child(crate::widgets::named(div().flex_1().min_w_0(), name.to_string(), field))
         .child(div().w(px(hand(22.))).flex_shrink_0().flex().justify_center().child(Icon::default().path("icons/chevrons-up-down.svg").with_size(px(hand(13.)))));
     div()
         .id(id)
@@ -1496,7 +1476,7 @@ pub(crate) fn vault_root_row(id: &'static str, root: &Path, name: &str, field: O
         .text_color(theme.foreground)
         // On a Mac the mark is centered in the sidebar's first column.
         .child(if in_hand { mark } else { div().w(px(hand(SIDE_COL))).flex_shrink_0().flex().justify_center().child(mark) })
-        .child(field.unwrap_or_else(|| div().flex_1().min_w_0().truncate().child(name.to_string()).into_any_element()))
+        .child(crate::widgets::named(div().flex_1().min_w_0(), name.to_string(), field))
 }
 
 /// The line under the vault's band (`vault_root_row`): the card's edge,
