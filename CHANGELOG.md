@@ -7,7 +7,7 @@
 3. **Export and print** as in Sekai: PDF, Word, web page, picture and more, with a preview and the linked files if you want them.
 4. **The file browser** of the family, with pictures of your files in every view and ⌘1 to ⌘3.
 5. **One name and picture** for every Alkaline app on your Mac.
-6. **New icon, colors, icons and cursors.**
+6. **Gold.** A new icon and accent in gold, seven accents to choose from, and new icons and cursors.
 7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
 8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
 9. **A new front page on iPhone and iPad.** The vault's name is its title: press it for every vault in every container. Under it are the notes you wrote last, your folders and your notes, with Search and New Note under the thumb.

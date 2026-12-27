@@ -715,7 +715,6 @@ impl Shell {
         // size and the first and last end where the controls do. The
         // chosen one's name is the row's line.
         let chosen = crate::look::accent(&self.cfg.app.accent).key;
-        let ring = card_ground(&theme);
         let accents = h_flex()
             .w(control_w())
             .justify_between()
@@ -724,6 +723,7 @@ impl Shell {
                 let active = key == chosen;
                 let name: SharedString = t(a.name).into();
                 let color = Rgba::try_from(crate::look::accent_hex(key, dark)).map(Hsla::from).unwrap_or(theme.primary);
+                let ring = Rgba::try_from(crate::look::accent_ink(key, dark)).map(Hsla::from).unwrap_or(theme.background);
                 let light = format!("set-accent-{key}");
                 let chosen_by = crate::widgets::chosen(&light, active);
                 div()

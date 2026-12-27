@@ -28,7 +28,7 @@
 const FPS = 30, LENGTH = 18;   // seconds, looped
 const W = 1920, H = 1008;
 const PAPER = '#F3F1EA', SHEET = '#F8F6F0', INK = '#1F1E1D', MUTED = '#77746B', LINE = '#8E8A80';
-const STONE = '#393567', GRAPHITE = '#3D3A36';
+const STONE = '#322D5F', GOLD = '#E5B146', GRAPHITE = '#3D3A36';
 const SERIF = '"Source Serif 4", "Source Serif Pro", Georgia, serif';
 const MONO = '"JetBrains Mono", Menlo, monospace';
 const NAME = 'Optima, "Avenir Next", "Source Serif 4", serif';
@@ -289,7 +289,7 @@ function sidebar(t) {
   // Notes and Assets, a line of the accent under the one open.
   pageIcon(SC.x + 18, SC.y + 60, 12, 15, INK);
   const nw = words('Notes', SC.x + 40, SC.y + 74, `600 18px ${SERIF}`, INK);
-  hair(SC.x + 18, SC.y + 86, SC.x + 40 + nw, SC.y + 86, STONE, 2.6);
+  hair(SC.x + 18, SC.y + 86, SC.x + 40 + nw, SC.y + 86, GOLD, 2.6);
   pictureIcon(SC.x + 106, SC.y + 61, 16, 13, MUTED);
   words('Assets', SC.x + 130, SC.y + 74, `400 18px ${SERIF}`, MUTED);
   news(SC.x + SC.w - 16, SC.y + 68, 15, MUTED);
@@ -315,7 +315,7 @@ function sidebar(t) {
   switches(VB.x + VB.w - 24, VB.y + 26, MUTED);
 
   hair(x0 + 1, WIN.y + 536, x0 + SIDE, WIN.y + 536, hex(LINE, 0.3), 1.2);
-  dot(x0 + 34, WIN.y + 578, 15, hex(STONE, 0.25));
+  dot(x0 + 34, WIN.y + 578, 15, hex(GOLD, 0.25));
   words('P', x0 + 34, WIN.y + 584, `600 16px ${SERIF}`, STONE, 'center');
   words('Pingfan', x0 + 58, WIN.y + 585, `400 21px ${NAME}`, INK);
   ring(x0 + SIDE - 34, WIN.y + 578, 8, hex(LINE, 0.8)); ring(x0 + SIDE - 34, WIN.y + 578, 3, hex(LINE, 0.8), 1.3);
@@ -350,7 +350,7 @@ function strip(t) {
   const s = source(t), p = picked(t), c = SOURCE_BTN, ink = s > 0.5 ? INK : MUTED;
   rr(c.x + 7, c.y + 4, 15, 19, 3); ctx.strokeStyle = ink; ctx.lineWidth = 1.5; ctx.stroke();
   for (const k of [-1, 1]) { hair(c.x + 14.5 + 2 * k, c.y + 11, c.x + 14.5 + 4.5 * k, c.y + 13.5, ink, 1.3); hair(c.x + 14.5 + 4.5 * k, c.y + 13.5, c.x + 14.5 + 2 * k, c.y + 16, ink, 1.3); }
-  if (s > 0) hair(c.x + 14.5 - 8 * s, c.y + 31, c.x + 14.5 + 8 * s, c.y + 31, STONE, 2.6);
+  if (s > 0) hair(c.x + 14.5 - 8 * s, c.y + 31, c.x + 14.5 + 8 * s, c.y + 31, GOLD, 2.6);
   const e = EMAKI_BTN;
   rr(e.x + 5, e.y + 7, 18, 14, 1); ctx.strokeStyle = MUTED; ctx.lineWidth = 1.5; ctx.stroke();
   for (const x of [e.x + 3.5, e.x + 24.5]) hair(x, e.y + 4, x, e.y + 24, MUTED, 2.4);
@@ -388,7 +388,7 @@ function tools(t) {
   groups.forEach((g, i) => {
     if (i) { hair(x + gap / 2, y - 8, x + gap / 2, y + 8, hex(LINE, 0.5), 1.2); x += gap; }
     g.forEach((paint, k) => {
-      if (i === 1 && k === 1 && on.h2 || i === 2 && k === 0 && on.bold) { rr(x + 1, y - 14, step - 2, 28, 7); ctx.fillStyle = hex(STONE, 0.14); ctx.fill(); }
+      if (i === 1 && k === 1 && on.h2 || i === 2 && k === 0 && on.bold) { rr(x + 1, y - 14, step - 2, 28, 7); ctx.fillStyle = hex(GOLD, 0.14); ctx.fill(); }
       paint(x + step / 2); x += step;
     });
   });
@@ -408,7 +408,7 @@ function named(name, x, y, right, size) {
   hair(x, y + size * 0.5, right, y + size * 0.5, hex(LINE, 0.35), 1.2);
 }
 
-function caret(x, y, h, t) { if (Math.floor(t * 2.2) % 2 === 0 || t % 1 < 0.6) hair(x, y - h, x, y + 4, STONE, 2.4); }
+function caret(x, y, h, t) { if (Math.floor(t * 2.2) % 2 === 0 || t % 1 < 0.6) hair(x, y - h, x, y + 4, GOLD, 2.4); }
 
 // A line with a bold word, drawn as Onyx draws it: the marks muted while the
 // caret is on it, hidden once it leaves.
@@ -445,7 +445,7 @@ function plansNote(t, r) {
   }
   if (cl === 2) caret(x + 2, lineY(2), 22, t);
   const k = ticked(t), by = lineY(3);
-  rr(x, by - 20, 22, 22, 5); ctx.fillStyle = hex(STONE, k); ctx.fill(); ctx.strokeStyle = k > 0.5 ? STONE : hex(LINE, 0.9); ctx.lineWidth = 1.8; ctx.stroke();
+  rr(x, by - 20, 22, 22, 5); ctx.fillStyle = hex(GOLD, k); ctx.fill(); ctx.strokeStyle = k > 0.5 ? GOLD : hex(LINE, 0.9); ctx.lineWidth = 1.8; ctx.stroke();
   if (k > 0) { ctx.save(); ctx.globalAlpha *= k; hair(x + 5, by - 9, x + 9, by - 4, '#fff', 2.4); hair(x + 9, by - 4, x + 17, by - 14, '#fff', 2.4); ctx.restore(); }
   const tw = words('Write the docs', x + 36, by, body, k > 0.5 ? MUTED : INK);
   if (k > 0) hair(x + 36, by - 8, x + 36 + tw * k, by - 8, hex(MUTED, 0.9), 1.6);
@@ -531,9 +531,9 @@ function menuNoteOut(t, m) {
   ctx.save(); rr(POP.x, POP.y, POP.w, POP.h, POP.r); ctx.clip();
   const x0 = POP.x, y0 = POP.y, mp = menuPicked(t);
   // The head.
-  rr(x0 + 12, y0 + 10, 30, 30, 8); ctx.fillStyle = hex(STONE, 0.14); ctx.fill();
-  rr(x0 + 19, y0 + 18, 16, 14, 3); ctx.strokeStyle = STONE; ctx.lineWidth = 1.5; ctx.stroke();
-  hair(x0 + 24.5, y0 + 19, x0 + 24.5, y0 + 31, STONE, 1.3);
+  rr(x0 + 12, y0 + 10, 30, 30, 8); ctx.fillStyle = hex(GOLD, 0.14); ctx.fill();
+  rr(x0 + 19, y0 + 18, 16, 14, 3); ctx.strokeStyle = GOLD; ctx.lineWidth = 1.5; ctx.stroke();
+  hair(x0 + 24.5, y0 + 19, x0 + 24.5, y0 + 31, GOLD, 1.3);
   pill(x0 + 50, y0 + 9, 32, ['Plans', 'Ideas'], mp, `400 17px ${SERIF}`, mp);
   rr(x0 + POP.w - 82, y0 + 18, 18, 14, 3); ctx.strokeStyle = MUTED; ctx.lineWidth = 1.5; ctx.stroke();
   hair(x0 + POP.w - 82, y0 + 22, x0 + POP.w - 64, y0 + 22, MUTED, 1.3);
@@ -572,7 +572,7 @@ function menuNoteOut(t, m) {
     words('This week', nx, y0 + 164, `600 25px ${SERIF}`, INK);
     boldLine('Ship the **picture**', nx, y0 + 208, 20, false);
     const by = y0 + 252;
-    rr(nx, by - 15, 17, 17, 4); ctx.fillStyle = STONE; ctx.fill();
+    rr(nx, by - 15, 17, 17, 4); ctx.fillStyle = GOLD; ctx.fill();
     hair(nx + 4, by - 7, nx + 7, by - 3.5, '#fff', 2); hair(nx + 7, by - 3.5, nx + 13, by - 11, '#fff', 2);
     const tw = words('Write the docs', nx + 27, by, `400 20px ${SERIF}`, MUTED);
     hair(nx + 27, by - 6, nx + 27 + tw, by - 6, hex(MUTED, 0.9), 1.4);

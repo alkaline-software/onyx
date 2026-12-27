@@ -41,7 +41,7 @@ pub struct AppConfig {
 
 impl Default for AppConfig {
     fn default() -> Self {
-        Self { appearance: "system".into(), accent: "moon".into(), language: "system".into(), check_updates: true, file_browser: String::new(), user_name: String::new(), avatar: String::new(), folder_colors: Vec::new(), container: String::new() }
+        Self { appearance: "system".into(), accent: "gold".into(), language: "system".into(), check_updates: true, file_browser: String::new(), user_name: String::new(), avatar: String::new(), folder_colors: Vec::new(), container: String::new() }
     }
 }
 
