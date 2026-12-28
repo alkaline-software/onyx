@@ -17,6 +17,7 @@
 
 **Fixes**
 
+- A press anywhere under a note's words puts the caret at its end, on the Mac, iPhone and iPad.
 - Words are no longer lost when two devices write a note before either has the other's, or while offline.
 - A note, folder or vault renamed on another device stays open here under its new name.
 - A callout with a title of its own (`> [!note] Title`) reads as one, and is exported as one.
