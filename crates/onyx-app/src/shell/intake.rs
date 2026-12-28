@@ -35,7 +35,7 @@ use onyx_core::shelves;
 use onyx_core::uses::{uses, Linked, Use, Uses};
 use onyx_core::vault;
 
-use super::library::{vault_list, vault_name, SideView};
+use super::library::{vault_name, vaults_here, SideView};
 use super::{tree_row_h, Notice, Shell, TreeDrag, WATCH_GATHER};
 use crate::i18n::{count, t, tf};
 use crate::menu::Entry;
@@ -46,6 +46,10 @@ const SETTLE: Duration = Duration::from_millis(1200);
 /// With Emaki's panel beside the notes, a file written this lately may be
 /// its agent's, still at work on it.
 const AT_WORK: Duration = Duration::from_secs(60);
+/// A file that came from another device is left for that long to it, or to a
+/// computer before an iPhone: two that move one file at once may put it in two
+/// places.
+const THEIRS: Duration = Duration::from_secs(if cfg!(target_os = "ios") { 120 } else { 60 });
 /// What was moved is said once this long has passed with nothing more.
 const NEWS_GATHER: Duration = Duration::from_millis(700);
 /// How often a file still changing is looked at again before the next
@@ -220,7 +224,7 @@ impl Shell {
     /// another container is chosen, and on an iPhone and an iPad each time
     /// it comes back in front: what was put there while nothing watched.
     pub(crate) fn look_all(&mut self, cx: &mut Context<Self>) {
-        for root in vault_list(self.container().as_deref()) {
+        for root in vaults_here(self.container().as_deref()) {
             self.look_loose(root.clone(), cx);
             self.arrange(root, cx);
         }
@@ -297,17 +301,40 @@ impl Shell {
     /// A vault looked through for loose files, and each put in its place
     /// once it has stood unchanged a moment.
     pub(crate) fn look_loose(&mut self, root: PathBuf, cx: &mut Context<Self>) {
+        // Nothing is put in its place where nothing may be written.
+        if super::together::locked(&root) {
+            if self.vault_root() == Some(root.as_path()) {
+                self.intake.loose = 0;
+            }
+            return;
+        }
         if !self.intake.looking.insert(root.clone()) {
             self.intake.again.insert(root);
             return;
         }
         cx.spawn(async move |this, cx| {
             let mut tries = 0;
+            // The ones that came from another device, which may be about to put
+            // them in their place itself: seen first with nothing left to send.
+            let mut theirs: HashMap<PathBuf, bool> = HashMap::new();
             loop {
                 let here = root.clone();
                 let found = cx.background_executor().spawn(async move { intake::loose(&here) }).await;
                 let Ok(Some(found)) = this.update(cx, |s, cx| s.loose_found(&root, found, cx)) else { break };
-                let stamps = cx.background_executor().spawn(async move { found.into_iter().map(|p| (intake::stamp(&p), p)).collect::<Vec<_>>() }).await;
+                let mut seen = theirs;
+                let (stamps, seen) = cx
+                    .background_executor()
+                    .spawn(async move {
+                        for p in &found {
+                            if !seen.contains_key(p) {
+                                seen.insert(p.clone(), crate::sys::cloud::sent(p));
+                            }
+                        }
+                        (found.into_iter().map(|p| (intake::stamp(&p), p)).collect::<Vec<_>>(), seen)
+                    })
+                    .await;
+                theirs = seen;
+                let left: HashSet<PathBuf> = theirs.iter().filter(|(_, sent)| **sent).map(|(p, _)| p.clone()).collect();
                 cx.background_executor().timer(SETTLE).await;
                 let Ok(at_work) = this.update(cx, |s, _| s.emaki_on && s.vault_root() == Some(root.as_path())) else { return };
                 let (ready, rest): (Vec<PathBuf>, Vec<PathBuf>) = cx
@@ -321,7 +348,7 @@ impl Shell {
                             if !here {
                                 crate::sys::bring(p);
                             }
-                            now.is_some() && now == *before && here && !(at_work && fresh)
+                            now.is_some() && now == *before && here && !(at_work && fresh) && !(left.contains(p) && intake::here_since(p) < THEIRS)
                         });
                         (a.into_iter().map(|x| x.1).collect(), b.into_iter().map(|x| x.1).filter(|p| p.exists()).collect())
                     })
@@ -449,10 +476,11 @@ impl Shell {
     /// manager show one thing. Once nothing has changed for a moment. An
     /// iPhone and an iPad leave it to the computers the vault is on.
     pub(crate) fn arrange(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if cfg!(target_os = "ios") {
+        if cfg!(target_os = "ios") || super::together::locked(&root) {
             return;
         }
         let of = self.intake.arranged.entry(root.clone()).or_default();
+        of.linked.lock().unwrap_or_else(|e| e.into_inner()).shared = crate::sys::cloud::keeps_versions(&root);
         of.asked += 1;
         if std::mem::replace(&mut of.on, true) {
             return;
@@ -482,9 +510,18 @@ impl Shell {
                     }
                 }
             }
-            let _ = this.update(cx, |s, _| {
+            let waiting = linked.lock().unwrap_or_else(|e| e.into_inner()).passed;
+            let _ = this.update(cx, |s, cx| {
                 if let Some(of) = s.intake.arranged.get_mut(&root) {
                     of.on = false;
+                }
+                // One that nothing uses so far, on a vault other devices write too.
+                if waiting {
+                    cx.spawn(async move |this, cx| {
+                        cx.background_executor().timer(shelves::PATIENT).await;
+                        let _ = this.update(cx, |s, cx| s.arrange(root, cx));
+                    })
+                    .detach();
                 }
             });
         })

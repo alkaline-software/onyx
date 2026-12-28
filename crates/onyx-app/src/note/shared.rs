@@ -325,6 +325,11 @@ impl Note {
         Took::Nothing
     }
 
+    /// Where its file went, another program or device having moved it.
+    pub fn went_to(&self, cx: &App) -> Option<PathBuf> {
+        self.pane()?.read(cx).went_to(&self.path())
+    }
+
     /// Renamed or moved: its pictures and links are looked for from there.
     pub fn moved(&self, to: PathBuf, root: Option<PathBuf>, cx: &mut App) {
         {
@@ -367,8 +372,8 @@ impl Note {
         let path = self.path();
         let mut kept = self.kept.borrow_mut();
         let Some(text) = kept.typed.clone().or_else(|| read(&path)) else { return };
-        let text = put_in(&text, edits);
-        kept.typed = write(&path, &text).is_err().then_some(text);
+        let after = put_in(&text, edits);
+        kept.typed = write_over(&path, &text, &after).is_err().then_some(after);
     }
 
     pub fn set_look(&self, look: &Look, cx: &mut App) {
@@ -694,6 +699,26 @@ impl Note {
 fn read(path: &Path) -> Option<String> {
     let (coding, text) = file_core::coding::read(std::fs::read(path).ok()?)?;
     Some(coding.plain_text(&text))
+}
+
+/// The file written as it was, its line breaks and its encoding, with nothing
+/// else at it. `was` is the text this one was made of: what another device
+/// wrote since is joined with it.
+fn write_over(path: &Path, was: &str, text: &str) -> Result<String, String> {
+    let mut done = Err(String::new());
+    vault::alone(path, &mut || {
+        let when = std::fs::metadata(path).ok().and_then(|m| m.modified().ok());
+        let now = read(path);
+        let text = match &now {
+            Some(now) if now != was => file_core::merge::merge(was, text, now).0,
+            _ => text.to_string(),
+        };
+        done = write(path, &text).map(|_| text.clone());
+        if let (Ok(text), true) = (&done, crate::sys::cloud::keeps_versions(path)) {
+            file_core::together::wrote(path, now.as_deref().unwrap_or(was), when, text);
+        }
+    });
+    done
 }
 
 /// The file written as it was: its line breaks and its encoding.

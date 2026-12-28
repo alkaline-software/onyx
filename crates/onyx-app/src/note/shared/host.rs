@@ -41,6 +41,11 @@ pub(super) fn draft_of(path: &Path) -> Option<Draft> {
 /// fonts and before a key is bound.
 pub(crate) fn install(cx: &mut App) {
     file_view::install(Rc::new(Onyx), cx);
+    file_core::together::keep_in(onyx_core::paths::state_dir().join("together"));
+    vault::take_turns(vault::Turns {
+        alone: |file, does| Onyx.alone(file, does),
+        wrote: |file, was, when, now| Onyx.wrote(file, was, when, now),
+    });
     file_view::shortcuts::install(file_view::shortcuts::Window { groups: &[file_view::shortcuts::PAGES], taken: &[], context: crate::shell::KEY_CONTEXT });
     DRAFTS.set(file_view::drafts::load());
     let editor = onyx_core::config::Config::load().editor;
@@ -280,6 +285,28 @@ impl Host for Onyx {
     fn page(&self) -> file_view::Page {
         let capitals = AIDS.with_borrow(|a| a.as_ref().is_some_and(|a| a.capitals));
         file_view::Page { saves: Some(super::super::SAVE_AFTER), capitals, ..PAGE.get().unwrap_or_default() }
+    }
+
+    fn alone(&self, file: &Path, does: &mut dyn FnMut()) {
+        // Not to be had in a moment, it is written all the same, as whole as
+        // ever: words are not kept from the disk by a program that hangs.
+        if !crate::shell::together::here().alone(file, does) {
+            does();
+        }
+    }
+
+    fn began(&self, file: &Path, saved: &str, disk: &str) -> Option<Arc<str>> {
+        file_core::together::began(file, saved, disk, &*crate::shell::together::here())
+    }
+
+    fn wrote(&self, file: &Path, was: &str, when: Option<std::time::SystemTime>, now: &str) {
+        if crate::sys::cloud::keeps_versions(file) {
+            file_core::together::wrote(file, was, when, now);
+        }
+    }
+
+    fn bring(&self, file: &Path) {
+        crate::sys::bring(file);
     }
 
     fn over_words(&self, pane: &Entity<Pane>, _: &mut Window, _: &mut App) -> Option<AnyElement> {

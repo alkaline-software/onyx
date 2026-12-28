@@ -76,6 +76,7 @@ pub(crate) mod home;
 mod editing;
 mod intake;
 mod obsidian;
+pub(crate) mod together;
 mod tree;
 pub(crate) use tree::{Choice, TreeDrag};
 
@@ -320,6 +321,9 @@ struct Vault {
     tree: vault::Entry,
     unfolded: HashSet<PathBuf>,
     _watcher: Option<vault::Watcher>,
+    /// The folder held open, which knows where it is when it is renamed
+    /// elsewhere (`together::vault_moved`).
+    held: Option<std::fs::File>,
 }
 
 /// An open note, a tab: its file, its own editor (the text, the caret,
@@ -564,6 +568,7 @@ pub struct Shell {
     /// The folder's row the pointer is on, which shows its New Note and New Folder.
     hover_row: Option<PathBuf>,
     library: Library,
+    together: together::Together,
     /// The field a text field's menu was opened on, for what is chosen.
     pub(crate) menu_focus: Option<FocusHandle>,
     /// A file a bar renamed in place, renamed at the next draw, where
@@ -869,10 +874,16 @@ impl Shell {
                     this.look_all(cx);
                 }
             }
+            if cfg!(target_os = "ios") {
+                this.keep_hearing(window.is_window_active());
+            }
             if this.vault.as_ref().is_some_and(|v| !v.root.is_dir()) {
-                this.vault_gone(Some(window), cx);
+                if !this.vault_moved(Some(window), cx) {
+                    this.vault_gone(Some(window), cx);
+                }
             } else if !window.is_window_active() {
                 this.save_all(cx);
+                file_core::together::keep_all();
                 // The system may stop an iPhone's app once it is away.
                 if cfg!(target_os = "ios") {
                     vault::links_written();
@@ -955,9 +966,11 @@ impl Shell {
             let mut landed = crate::sys::icloud_landed();
             cx.spawn(async move |this, cx| {
                 use futures::StreamExt as _;
-                while landed.next().await.is_some() {
-                    let gone = this.update(cx, |s, _| {
-                        if let Some(watcher) = s.vault.as_ref().and_then(|v| v._watcher.as_ref()) {
+                while let Some(what) = landed.next().await {
+                    let gone = this.update(cx, |s, cx| {
+                        if let crate::sys::Landed::Aside(file) = what {
+                            together::settle(vec![file], cx);
+                        } else if let Some(watcher) = s.vault.as_ref().and_then(|v| v._watcher.as_ref()) {
                             vault::look_again(watcher);
                         }
                     });
@@ -986,6 +999,7 @@ impl Shell {
         cx.on_app_quit(|this, cx| {
             this.save_all(cx);
             vault::links_written();
+            file_core::together::keep_all();
             UiState::flush();
             async {}
         })
@@ -1051,6 +1065,7 @@ impl Shell {
             lit_joins: RefCell::new(std::collections::HashMap::new()),
             drag_marked: RefCell::new(None),
             library: Library::default(),
+            together: Default::default(),
             intake: Default::default(),
             asking: None,
             in_front: true,
@@ -1178,7 +1193,7 @@ impl Shell {
             }
         }
         // A vault remembered from another container stays shut; a probe's opens.
-        let in_folder = |v: &PathBuf| probing || library::container_of(&shell.cfg).is_some_and(|f| v.parent() == Some(f.as_path()));
+        let in_folder = |v: &PathBuf| probing || ui.guests.contains(v) || library::container_of(&shell.cfg).is_some_and(|f| v.parent() == Some(f.as_path()));
         if let Some(root) = vault.filter(in_folder) {
             shell.show_vault(root.clone(), window, cx);
             if let Some(v) = shell.vault.as_mut() {
@@ -1375,7 +1390,8 @@ impl Shell {
         crate::folder_look::ensure(&root, cx);
         // Its folders come shut; `switch_vault`, and `Shell::new` at
         // launch, open again the ones left open.
-        self.vault = Some(Vault { root: root.clone(), tree, unfolded: HashSet::new(), _watcher: watcher });
+        self.vault = Some(Vault { root: root.clone(), tree, unfolded: HashSet::new(), _watcher: watcher, held: std::fs::File::open(&root).ok() });
+        self.hear_vault(&root, cx);
         let mut ui = UiState::load();
         ui.remember_vault(&root);
         ui.save_later();
@@ -1424,22 +1440,29 @@ impl Shell {
                 return false;
             }
         };
-        if new == old {
-            return true;
+        if new != old {
+            self.vault_is_at(&old, new, window, cx);
         }
+        true
+    }
+
+    /// The vault shown is the folder `new` from now on, watched there, and
+    /// everything that knew a path in it follows: renamed here, or elsewhere.
+    fn vault_is_at(&mut self, old: &Path, new: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         library::forget_vaults();
         let (watcher, changes) = self.watch_vault(&new, cx);
         if let Some(v) = self.vault.as_mut() {
             v.root = new.clone();
             v.tree = vault::tree(&new);
             v._watcher = watcher;
+            v.held = std::fs::File::open(&new).ok();
         }
         self.watch_changes(changes, cx);
-        self.follow_fresh(&old, &new);
-        self.follow_moves(&[(old, new)], window, cx);
+        self.hear_vault(&new, cx);
+        self.follow_fresh(old, &new);
+        self.follow_moves(&[(old.to_path_buf(), new)], window, cx);
         self.read_notes(None, cx);
         self.reread_assets(cx);
-        true
     }
 
     /// A vault not shown takes a new name, from its tab on the vault's
@@ -1554,7 +1577,10 @@ impl Shell {
     fn disk_changed(&mut self, paths: &[PathBuf], cx: &mut Context<Self>) {
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
         if !root.is_dir() {
-            return self.vault_gone(None, cx);
+            if !self.vault_moved(None, cx) {
+                self.vault_gone(None, cx);
+            }
+            return;
         }
         if Self::assets_changed(&root, paths) {
             self.reread_assets(cx);
@@ -1570,6 +1596,8 @@ impl Shell {
         if !paths.iter().any(|p| Self::change_matters(&root, p)) {
             return;
         }
+        // What another device wrote may have put this one's words aside.
+        together::settle(paths.iter().filter(|p| vault::is_note(p)).cloned().collect(), cx);
         // The open notes the change touched, read again with the tree. A
         // note's own words changed, its own save among them, change no
         // tree: then the tree is not walked again.
@@ -1599,8 +1627,7 @@ impl Shell {
                 for (path, text) in texts {
                     match text {
                         Some(text) => s.disk_text(&path, text, cx),
-                        // A note gone from the disk is closed.
-                        None if !path.exists() => s.drop_tab(&path, cx),
+                        None if !path.exists() => s.note_went(&path, cx),
                         None => {}
                     }
                 }
@@ -1623,8 +1650,15 @@ impl Shell {
     }
 
     fn say_joined(&mut self, path: &Path, cx: &mut Context<Self>) {
-        let name = vault::title(path);
-        self.say_quietly(tf("{name} changed outside Onyx; the changes are joined with yours.", &[("name", &name)]), "icons/git-merge.svg", cx);
+        if !together::says_joined(path) {
+            return;
+        }
+        // Of the note in front it needs no name, and is short enough for a phone.
+        let words = match self.shown.as_deref() == Some(path) {
+            true => t("Joined with what was written elsewhere.").to_string(),
+            false => tf("{name} changed outside Onyx; the changes are joined with yours.", &[("name", &vault::title(path))]),
+        };
+        self.say_quietly(words, "icons/git-merge.svg", cx);
     }
 
     /// Whether a change on the disk can show in the window: a note, a
@@ -1704,10 +1738,13 @@ impl Shell {
     /// which lets the app into no folder over it, is said to be one.
     fn take_container(&mut self, chosen: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         let from = chosen.clone();
-        let meant = cx.background_spawn(async move { crate::sys::container_meant(&from) });
+        let meant = cx.background_spawn(async move { (together::is_guest(&from), crate::sys::container_meant(&from)) });
         cx.spawn_in(window, async move |this, cx| {
-            let meant = meant.await;
+            let (guest, meant) = meant.await;
             let _ = this.update_in(cx, |s, window, cx| {
+                if guest {
+                    return s.take_guest(chosen, window, cx);
+                }
                 let Some(dir) = meant else {
                     return s.say(t("That folder is a vault. Choose the folder it is in.").to_string(), cx);
                 };
@@ -1741,7 +1778,7 @@ impl Shell {
     pub(crate) fn use_container(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.menus.close(cx);
         self.set_container(dir.clone(), cx);
-        if self.vault_root().is_some_and(|v| v.parent() != Some(dir.as_path())) {
+        if self.vault_root().is_some_and(|v| v.parent() != Some(dir.as_path()) && !UiState::load().guests.iter().any(|g| g == v)) {
             self.close_vault(window, cx);
         }
         cx.notify();
@@ -1916,7 +1953,7 @@ impl Shell {
 
     /// What every file of the window is drawn and written with.
     fn set_of(&self) -> Set {
-        Set { root: self.vault_root().map(Path::to_path_buf), look: self.look.clone(), aids: self.writing_aids(), reading: self.reading }
+        Set { root: self.vault_root().map(Path::to_path_buf), look: self.look.clone(), aids: self.writing_aids(), reading: self.reading || self.vault_root().is_some_and(together::locked) }
     }
 
     /// What a tab's file says, by where it is as it says it.
@@ -2029,6 +2066,7 @@ impl Shell {
         match vault::read(&path) {
             Ok(text) => {
                 crate::trace::stamp("note read");
+                together::settle(vec![path.clone()], cx);
                 let note = Note::open(&path, &text, text.clone(), self.set_of(), cx);
                 let sub = Self::listen(&note, cx);
                 crate::trace::stamp("editor made");
@@ -2427,6 +2465,9 @@ impl Shell {
     /// shown on the notes, and the row kept in sight. Esc and leaving it have
     /// it by the name it has.
     fn start_making(&mut self, dir: PathBuf, folder: bool, name: String, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(root) = self.vault_root().filter(|r| together::locked(r)) {
+            return self.say_quietly(tf("{name} is read only: its owner lets you read it.", &[("name", &library::vault_name(root))]), "icons/lock.svg", cx);
+        }
         // A name still being written is kept, and what it is of may be the
         // folder, by its new name.
         let mut dir = dir;
@@ -2704,7 +2745,7 @@ impl Shell {
         let name = self.rename_input.read(cx).value().to_string();
         let done = if self.vault_root() == Some(path.as_path()) {
             self.rename_vault(&name, window, cx)
-        } else if self.rename_at == NameAt::Sheet || library::vault_list(self.container().as_deref()).contains(&path) {
+        } else if self.rename_at == NameAt::Sheet || library::vaults_here(self.container().as_deref()).contains(&path) {
             self.rename_other_vault(&path, &name, cx)
         } else {
             self.rename_entry(&path, &name, window, cx)
@@ -2850,7 +2891,7 @@ impl Shell {
     pub(crate) fn show_vault_menu(&mut self, root: PathBuf, from: NameAt, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.pressed = Some(root);
         self.menu_at = from;
-        let mut entries = library::vault_menu();
+        let mut entries = library::vault_menu(self.pressed.as_deref());
         // Files left loose here are moved when it is asked after all.
         if self.intake.loose > 0 && self.vault_root() == self.pressed.as_deref() {
             entries.splice(2..2, [Entry::Rule, Entry::choice("tidy", "icons/image.svg", t("Move Files to Assets"))]);
@@ -3172,6 +3213,16 @@ impl Shell {
             ("vault", "reveal") => {
                 if let Some(p) = pressed {
                     crate::sys::reveal(&p);
+                }
+            }
+            ("vault", "share-vault") => {
+                if let Some(p) = pressed {
+                    crate::sys::share_folder(&p, window);
+                }
+            }
+            ("vault", "leave") => {
+                if let Some(p) = pressed {
+                    self.let_guest_go(&p, window, cx);
                 }
             }
             ("vault", "delete") => {
@@ -7789,7 +7840,7 @@ impl Shell {
                     .detach();
                 }
                 // What the note does itself (`Note::probe`), in its turn.
-                s if matches!(s, "where" | "sel" | "tops" | "text") || ["cell=", "hover=", "picture=", "pichover=", "layout=", "table=", "type=", "exports="].iter().any(|step| s.starts_with(step)) => {
+                s if matches!(s, "where" | "sel" | "tops" | "text") || ["cell=", "hover=", "picture=", "pichover=", "layout=", "table=", "type=", "ime=", "imeput=", "exports="].iter().any(|step| s.starts_with(step)) => {
                     let step = s.to_string();
                     let wait = later;
                     later += GO_STEP;
@@ -7820,6 +7871,19 @@ impl Shell {
                     }
                 }
                 "close" => self.close_nearest(window, cx),
+                // Drawn every so often for as long as the copy runs, which a
+                // covered window is not by itself.
+                "draws" => {
+                    cx.spawn_in(window, async move |_, cx| {
+                        loop {
+                            cx.background_executor().timer(Duration::from_millis(80)).await;
+                            if cx.update(|window, cx| window.draw(cx).clear(cx)).is_err() {
+                                break;
+                            }
+                        }
+                    })
+                    .detach();
+                }
                 // The CJK face changed as its tile changes it, a moment on,
                 // the note open: `cjkface=<key>`.
                 s if s.starts_with("cjkface=") => {

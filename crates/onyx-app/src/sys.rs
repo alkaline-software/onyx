@@ -6,6 +6,11 @@ use crate::i18n::phrase;
 
 #[cfg(target_os = "ios")]
 mod container_touch;
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub mod cloud;
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+#[path = "sys/cloud_none.rs"]
+pub mod cloud;
 #[cfg(target_os = "macos")]
 mod hotkeys;
 #[cfg(target_os = "macos")]
@@ -292,6 +297,39 @@ pub fn pick_files() -> futures::channel::oneshot::Receiver<Vec<std::path::PathBu
     }
     rx
 }
+
+/// A vault's folder handed to the system's own sharing, where people are
+/// chosen to write in it too: for a folder in iCloud Drive it offers that
+/// first (Collaborate). It drops from the pointer.
+#[cfg(target_os = "macos")]
+pub fn share_folder(dir: &std::path::Path, window: &gpui::Window) {
+    use objc2::{msg_send, rc::Retained, runtime::{AnyClass, AnyObject}};
+    use objc2_foundation::{NSArray, NSPoint, NSRect, NSSize, NSString, NSURL};
+    let (Some(view), Some(class)) = (ns_view(window), AnyClass::get(c"NSSharingServicePicker")) else { return };
+    let items = NSArray::from_retained_slice(&[NSURL::fileURLWithPath_isDirectory(&NSString::from_str(&dir.to_string_lossy()), true)]);
+    let (at, tall) = (window.mouse_position(), view.bounds().size.height);
+    let y = if view.isFlipped() { f64::from(f32::from(at.y)) } else { tall - f64::from(f32::from(at.y)) };
+    let from = NSRect::new(NSPoint::new(f64::from(f32::from(at.x)), y), NSSize::new(1., 1.));
+    // SAFETY: AppKit's own picker made and shown on the main thread, over the
+    // window's own view; the system keeps it while it shows. 1 is the edge under it.
+    unsafe {
+        let picker: Retained<AnyObject> = msg_send![msg_send![class, alloc], initWithItems: &*items];
+        let _: () = msg_send![&*picker, showRelativeToRect: from, ofView: &*view, preferredEdge: 1usize];
+    }
+}
+#[cfg(target_os = "ios")]
+pub fn share_folder(dir: &std::path::Path, window: &gpui::Window) {
+    share(dir, gpui::Bounds { origin: window.mouse_position(), size: gpui::size(gpui::px(1.), gpui::px(1.)) });
+}
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn share_folder(_: &std::path::Path, _: &gpui::Window) {}
+
+/// A vault someone else shared, chosen by its folder: on an iPhone and an iPad
+/// the app is let into it again at the next launch (`container_touch`).
+#[cfg(target_os = "ios")]
+pub use container_touch::keep_guest;
+#[cfg(not(target_os = "ios"))]
+pub fn keep_guest(_: &std::path::Path) {}
 
 /// A file handed to the system's share sheet, which sends it, saves it,
 /// prints it or opens it in another app. On an iPad it is a card that
@@ -1279,17 +1317,35 @@ pub fn follow_icloud() {
 #[cfg(not(target_os = "ios"))]
 pub fn follow_icloud() {}
 
-/// Told each time a file iCloud was bringing has come: it lands in place,
-/// which no folder's event tells (`onyx_core::watch`), so the window has
-/// the vault looked over again. One listener, the window's.
-pub fn icloud_landed() -> futures::channel::mpsc::UnboundedReceiver<()> {
+/// What `follow_icloud` says of a file.
+#[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+pub enum Landed {
+    /// It is the newest now. It lands in place, which no folder's event tells
+    /// (`onyx_core::watch`), so the window has the vault looked over again.
+    Here,
+    /// Two devices wrote it at once, and one's version was put aside.
+    Aside(std::path::PathBuf),
+}
+
+/// Told each time a file iCloud was bringing has come. One listener, the
+/// window's.
+pub fn icloud_landed() -> futures::channel::mpsc::UnboundedReceiver<Landed> {
     let (tx, rx) = futures::channel::mpsc::unbounded();
     LANDED.with(|l| *l.borrow_mut() = Some(tx));
     rx
 }
 
+#[cfg(target_os = "ios")]
+fn landed(what: Landed) {
+    LANDED.with(|l| {
+        if let Some(tx) = l.borrow().as_ref() {
+            let _ = tx.unbounded_send(what);
+        }
+    });
+}
+
 thread_local! {
-    static LANDED: std::cell::RefCell<Option<futures::channel::mpsc::UnboundedSender<()>>> = const { std::cell::RefCell::new(None) };
+    static LANDED: std::cell::RefCell<Option<futures::channel::mpsc::UnboundedSender<Landed>>> = const { std::cell::RefCell::new(None) };
 }
 
 #[cfg(target_os = "ios")]
@@ -1299,7 +1355,7 @@ mod follow {
     use objc2::rc::Retained;
     use objc2::runtime::{AnyObject, NSObject, NSObjectProtocol};
     use objc2::{define_class, msg_send, sel, MainThreadMarker, MainThreadOnly};
-    use objc2_foundation::{NSArray, NSMetadataItem, NSMetadataItemPathKey, NSMetadataQuery, NSMetadataQueryDidFinishGatheringNotification, NSMetadataQueryDidUpdateNotification, NSMetadataQueryAccessibleUbiquitousExternalDocumentsScope, NSMetadataQueryUbiquitousDocumentsScope, NSMetadataQueryUpdateChangedItemsKey, NSMetadataUbiquitousItemDownloadingStatusCurrent, NSMetadataUbiquitousItemDownloadingStatusKey, NSMetadataUbiquitousItemIsDownloadingKey, NSNotification, NSNotificationCenter, NSNumber, NSPredicate, NSString};
+    use objc2_foundation::{NSArray, NSMetadataItem, NSMetadataItemPathKey, NSMetadataQuery, NSMetadataQueryDidFinishGatheringNotification, NSMetadataQueryDidUpdateNotification, NSMetadataQueryAccessibleUbiquitousExternalDocumentsScope, NSMetadataQueryUbiquitousDocumentsScope, NSMetadataQueryUpdateChangedItemsKey, NSMetadataUbiquitousItemDownloadingStatusCurrent, NSMetadataUbiquitousItemDownloadingStatusKey, NSMetadataUbiquitousItemHasUnresolvedConflictsKey, NSMetadataUbiquitousItemIsDownloadingKey, NSNotification, NSNotificationCenter, NSNumber, NSPredicate, NSString};
 
     define_class!(
         // Told each time the query's results change.
@@ -1359,17 +1415,18 @@ mod follow {
         let current = status.and_then(|s| s.downcast::<NSString>().ok()).is_some_and(|s| &*s == unsafe { NSMetadataUbiquitousItemDownloadingStatusCurrent });
         let coming = coming.and_then(|c| c.downcast::<NSNumber>().ok()).is_some_and(|c| c.boolValue());
         let Some(path) = path.and_then(|p| p.downcast::<NSString>().ok()).map(|p| p.to_string()) else { return };
+        // SAFETY: as above.
+        let aside = unsafe { item.valueForAttribute(NSMetadataUbiquitousItemHasUnresolvedConflictsKey) };
+        if aside.and_then(|a| a.downcast::<NSNumber>().ok()).is_some_and(|a| a.boolValue()) {
+            super::landed(super::Landed::Aside(path.clone().into()));
+        }
         if current {
             // Come: the window looks the vault over for it.
             if AWAITED.with(|a| a.borrow_mut().remove(&path)) {
                 if crate::trace::on() {
                     eprintln!("trace icloud landed {}", path.rsplit('/').next().unwrap_or_default());
                 }
-                super::LANDED.with(|l| {
-                    if let Some(tx) = l.borrow().as_ref() {
-                        let _ = tx.unbounded_send(());
-                    }
-                });
+                super::landed(super::Landed::Here);
             }
             return;
         }
@@ -2237,11 +2294,13 @@ pub fn to_front(cx: &gpui::App) {
     }
 }
 
-/// The window kept over every other app's, for a probe.
+/// The window kept over every other app's, for a probe; under all of them
+/// with `ONYX_BEHIND`, while the person works in others.
 #[cfg(target_os = "macos")]
 pub fn keep_on_top(window: &gpui::Window) {
     if let Some(native) = ns_view(window).and_then(|v| v.window()) {
-        native.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        let behind = std::env::var_os("ONYX_BEHIND").is_some();
+        native.setLevel(if behind { objc2_app_kit::NSNormalWindowLevel - 1 } else { objc2_app_kit::NSFloatingWindowLevel });
     }
 }
 #[cfg(not(target_os = "macos"))]

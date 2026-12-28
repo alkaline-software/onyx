@@ -145,6 +145,10 @@ pub fn uses(root: &Path, file: &Path, held: &HashMap<PathBuf, String>) -> Uses {
 /// does not read every note of it.
 #[derive(Default)]
 pub struct Linked {
+    /// The vault is on other devices too, where a file may come before the
+    /// note that uses it (`shelves::plan`), and whether one was passed by for it.
+    pub shared: bool,
+    pub passed: bool,
     notes: HashMap<PathBuf, Read>,
     /// And what each page among the assets names (`shelves`).
     pub(crate) pages: HashMap<PathBuf, Read>,

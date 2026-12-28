@@ -409,7 +409,7 @@ impl Shell {
     /// it writes come back through the watcher as any change on the disk.
     pub(crate) fn gather_assets(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
-        if self.library.gathering || !root.join(vault::OLD_ASSETS).is_dir() {
+        if self.library.gathering || !root.join(vault::OLD_ASSETS).is_dir() || super::together::locked(&root) {
             return;
         }
         self.library.gathering = true;
@@ -760,7 +760,7 @@ impl Shell {
     pub(crate) fn show_vaults_at(&mut self, at: Point<Pixels>, width: Option<Pixels>, above: bool, cx: &mut Context<Self>) {
         let open = self.vault_root().map(Path::to_path_buf);
         let theme = cx.theme().clone();
-        let mut entries: Vec<Entry> = vault_list(self.container().as_deref())
+        let mut entries: Vec<Entry> = vaults_here(self.container().as_deref())
             .into_iter()
             .map(|p| {
                 let chosen = open.as_ref() == Some(&p);
@@ -1134,6 +1134,19 @@ pub(crate) fn vault_list(folder: Option<&Path>) -> Vec<PathBuf> {
     listed
 }
 
+/// The same with the vaults someone else shared after them, each once, wherever
+/// it stands (`shell/together.rs`): for a list of one container's vaults.
+pub(crate) fn vaults_here(folder: Option<&Path>) -> Vec<PathBuf> {
+    let mut all = vault_list(folder);
+    all.extend(guests().into_iter().filter(|g| folder.is_none_or(|f| g.parent() != Some(f))));
+    all
+}
+
+/// The vaults someone else shared that are there.
+pub(crate) fn guests() -> Vec<PathBuf> {
+    crate::ui_state::UiState::load().guests.into_iter().filter(|g| g.is_dir()).collect()
+}
+
 /// How often the container's folder and the configuration are looked at
 /// again on the disk while the window draws, for another process's change.
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
@@ -1364,17 +1377,29 @@ pub(crate) const SIDE_INSET: f32 = 4.;
 /// every menu here keeps: what changes its name and look, what copies it,
 /// what shows it, and Delete last, a line of its own, in the danger's ink:
 /// the vault and every note in it to the system's trash, once asked.
-pub(crate) fn vault_menu() -> Vec<Entry> {
-    vec![
-        Entry::choice("rename", "icons/pencil-simple.svg", t("Rename")),
-        Entry::choice("look", "icons/palette.svg", t("Icon and Color…")),
-        Entry::Rule,
+pub(crate) fn vault_menu(root: Option<&Path>) -> Vec<Entry> {
+    let guest = root.is_some_and(|r| crate::ui_state::UiState::load().guests.iter().any(|g| g == r));
+    let mut entries = Vec::new();
+    // Nothing is written in one that may only be read.
+    if !root.is_some_and(super::together::locked) {
+        entries.extend([Entry::choice("rename", "icons/pencil-simple.svg", t("Rename")), Entry::choice("look", "icons/palette.svg", t("Icon and Color…")), Entry::Rule]);
+    }
+    // The system shares with other people only what iCloud keeps.
+    if root.is_some_and(crate::sys::cloud::synced) {
+        entries.push(Entry::choice("share-vault", "icons/share.svg", t("Share…")));
+    }
+    entries.extend([
         Entry::choice("copy-path", "icons/link.svg", t("Copy Path")),
         Entry::Rule,
         Entry::choice("reveal", "icons/folder-open.svg", t(crate::sys::REVEAL_LABEL)),
         Entry::Rule,
-        Entry::danger("delete", "icons/trash.svg", t("Delete")),
-    ]
+        // Someone else's is let go of, never thrown away.
+        match guest {
+            true => Entry::choice("leave", "icons/close.svg", t("Remove from Onyx")),
+            false => Entry::danger("delete", "icons/trash.svg", t("Delete")),
+        },
+    ]);
+    entries
 }
 
 /// Collapse All Folders at the right end of the vault's band, the same

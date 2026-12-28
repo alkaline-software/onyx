@@ -195,6 +195,61 @@ pub fn write(path: &Path, text: &str) -> io::Result<()> {
     paths::write_atomic(path, text.as_bytes())
 }
 
+/// How the product has a file to itself and remembers what it wrote in it, for
+/// the notes written here and not in a window: the system's coordination and
+/// `file_core::together`. The core has neither.
+#[derive(Clone, Copy)]
+pub struct Turns {
+    pub alone: fn(&Path, &mut dyn FnMut()),
+    /// A note, what it had and since when, and what it has now.
+    pub wrote: fn(&Path, &str, Option<std::time::SystemTime>, &str),
+}
+
+static TURNS: std::sync::OnceLock<Turns> = std::sync::OnceLock::new();
+
+/// Said once, before a vault is opened.
+pub fn take_turns(turns: Turns) {
+    let _ = TURNS.set(turns);
+}
+
+/// `does`, which reads and writes a note, with nothing else at it.
+pub fn alone(note: &Path, does: &mut dyn FnMut()) {
+    match TURNS.get() {
+        Some(turns) => (turns.alone)(note, does),
+        None => does(),
+    }
+}
+
+/// `write` over what was read, within `alone`.
+pub(crate) fn write_over(note: &Path, before: &str, after: &str) -> io::Result<()> {
+    let when = fs::metadata(note).ok().and_then(|m| m.modified().ok());
+    write(note, after)?;
+    if let Some(turns) = TURNS.get() {
+        (turns.wrote)(note, before, when, after);
+    }
+    Ok(())
+}
+
+/// A vault's folders' looks (`folders.json`) as two devices wrote them at once,
+/// put together: every folder either gave a look has one, and where both gave
+/// one folder a look, the one kept is the same on either device. None where
+/// one of the two cannot be read.
+pub fn both_looks(a: &[u8], b: &[u8]) -> Option<Vec<u8>> {
+    let read = |bytes: &[u8]| serde_json::from_slice::<std::collections::BTreeMap<String, serde_json::Value>>(bytes).ok();
+    let (mut all, more) = (read(a)?, read(b)?);
+    for (folder, look) in more {
+        match all.get(&folder) {
+            Some(had) if had.to_string() >= look.to_string() => {}
+            _ => {
+                all.insert(folder, look);
+            }
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&all).ok()?;
+    text.push('\n');
+    Some(text.into_bytes())
+}
+
 /// A name no entry of `dir` has yet: `stem`, then `stem 1`, `stem 2`…
 pub(crate) fn free_name(dir: &Path, stem: &str, ext: Option<&str>) -> PathBuf {
     let with = |n: usize| {
@@ -258,6 +313,16 @@ pub fn vaults_in(folder: &Path) -> Vec<PathBuf> {
     let mut out: Vec<PathBuf> = fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir() && !p.file_name().is_some_and(|n| n.to_string_lossy().starts_with('.'))).collect();
     out.sort_by(|a, b| natural_cmp(&a.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), &b.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
     out
+}
+
+/// Whether a folder has a note at its top.
+pub fn has_notes(folder: &Path) -> bool {
+    fs::read_dir(folder).into_iter().flatten().flatten().any(|e| is_note(&e.path()))
+}
+
+/// Whether something can be written in a folder, by its own rights.
+pub fn takes_changes(folder: &Path) -> bool {
+    writable(folder).is_ok()
 }
 
 /// The name of Onyx's folder wherever one is made for it, in any case.
@@ -507,16 +572,15 @@ pub fn gather_assets(root: &Path) -> io::Result<usize> {
         }
         let edits = relink_moves(root, &note, &note, &text, &moves);
         if !edits.is_empty() {
-            found.push((note, apply_edits(&text, &edits)));
+            let after = apply_edits(&text, &edits);
+            found.push((note, text, after));
         }
     }
     fs::create_dir_all(own(root))?;
     for (from, to) in &moves {
         fs::rename(from, to)?;
     }
-    for (note, text) in &found {
-        write(note, text)?;
-    }
+    crate::intake::write_relinked(&found);
     // What is left of `.assets` (empty folders, the Finder's own file) goes.
     if old.is_dir() {
         let left = fs::read_dir(&old).into_iter().flatten().flatten().any(|e| {

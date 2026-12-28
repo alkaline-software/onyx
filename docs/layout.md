@@ -34,6 +34,7 @@ crates/onyx-app/           the window
   src/shell/places.rs        the sidebar's card before there is a vault
   src/shell/home.rs          the vault's page in the main window: what it is drawn from and what it asks for, Search and New Note over its foot, the keys on it, the list of every container's vaults
   src/shell/obsidian.rs      From Obsidian…: its window, the two folders and the arrow between them, what could not be copied
+  src/shell/together.rs      a vault several devices write: versions put aside joined, files moved elsewhere followed, vaults other people shared
   src/shell/intake.rs        files and where they belong: Show in Note, files dropped on the sidebar, loose files put in the assets, the assets kept in their folders
   src/shell/contents.rs      the vault's page itself, one design for the main window at every width, an iPad, an iPhone and the menu bar note: its measures, where everything stands, how it is drawn, what is read of the notes
   src/shell/garden.rs        the drawing over that page, from the layers scripts/garden.R writes
@@ -60,7 +61,7 @@ crates/onyx-app/           the window
   src/file_icons.rs          which icon a file of the vault wears
   src/i18n.rs                the window's words in eight languages
   src/licenses.rs            the notices of what the app is made with (assets/licenses.txt), opened from About
-  src/sys.rs                 per-system calls; sys/: the menu bar item, the hot key, the shortcut's recorder (Mado's), iCloud Drive as the Finder shows it, the folder chosen there for a container (container_touch.rs), and what iPadOS lays over a window's corner (corner.rs)
+  src/sys.rs                 per-system calls; sys/: the menu bar item, the hot key, the shortcut's recorder (Mado's), iCloud Drive as the Finder shows it, the folder chosen there for a container (container_touch.rs), what iPadOS lays over a window's corner (corner.rs), and a folder other devices write (cloud.rs, cloud_none.rs)
   src/csd.rs                 the window's own buttons where the system draws none
   src/ui_state.rs            what the window remembers: bounds, sidebar, vault, tabs, note, source, widths, recent vaults, the menu bar note
   assets/ themes/ locales/   Onyx's own icons, a folder's to choose from (folder-icons/), fonts, the app icon; the palette; the words

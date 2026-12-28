@@ -34,6 +34,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 
 - A note is written whole, a temp file and a rename (`onyx_core::vault::write`, and the panes' own), never in place and never in part, and with nothing changed but what the person changed (`scripts/notes-bytes.R`). (`docs/window.md`, `docs/notes.md`)
 - A note that has changes is never replaced by what the disk holds. (`docs/window.md`)
+- What another device or person wrote, a version iCloud put aside among it, is joined and never lost (`file_core::together`), and a note is read and written with the file to itself (`sys::cloud::alone`). (`docs/window.md`, Several devices and other people)
 - Nothing goes straight off the disk. (`docs/window.md`)
 - A loose file in a vault goes to its assets by itself, links and all, never while it is still being written, and never unasked in a folder Onyx has kept nothing in. (`docs/window.md`, Where a file belongs)
 - The assets' folders are Onyx's, one a category and `unused`, kept by itself, links and all, and never while a note's words are not on the device. (`docs/window.md`, Assets)
@@ -72,7 +73,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 | You are about to touch | Read first |
 |---|---|
 | `note.rs`, `note/`; the crates `file-core` and `file-view`; `insert.rs`: a note in the window, how it is drawn, written in, written down, exported and printed | `docs/notes.md`, then `crates/file-view/docs/` |
-| `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `shell/home.rs`, `shell/intake.rs`, `shell/obsidian.rs`, `browser.rs`, `tabs.rs`, `menubar.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `intake.rs`, `shelves.rs`, `obsidian.rs`, `uses.rs`, `shortcut.rs` | `docs/window.md` |
+| `shell.rs`, `shell/editing.rs`, `shell/library.rs`, `shell/places.rs`, `shell/home.rs`, `shell/intake.rs`, `shell/obsidian.rs`, `shell/together.rs`, `browser.rs`, `tabs.rs`, `menubar.rs`, `folder_look.rs`, `ui_state.rs`, `main.rs`: the sidebar, the vault, a note's life, the tabs, the strip, the Editing Tools, the menu bar note, the page before a vault, the menus; `onyx-core/src/vault.rs`, `intake.rs`, `shelves.rs`, `obsidian.rs`, `uses.rs`, `shortcut.rs` | `docs/window.md` |
 | `emaki.rs`, `vendor/gpui/crates/gpui_platform_apple/`, Emaki's panel beside the note; a new key of the window's, which the panel has to leave to it | `docs/emaki.md` |
 | `settings.rs`, `look.rs`, `fonts.rs`, `assets.rs`, `themes/onyx.json`, `scripts/icon/`; anything a person sees, new or changed | `docs/design.md`, then the doc of the part it is in |
 | `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |

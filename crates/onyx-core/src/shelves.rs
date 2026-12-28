@@ -91,6 +91,9 @@ fn standing(assets: &Path, path: &Path) -> Option<Shelf> {
 
 /// A file changed this lately may still be being written or brought in.
 pub const STILL: Duration = Duration::from_secs(2);
+/// How long a file that came to a vault other devices write too is given for
+/// the note that uses it to come after it, before it is one nothing uses.
+pub const PATIENT: Duration = Duration::from_secs(120);
 /// The most of a page that is read for the names in it.
 const PAGE_MOST: u64 = 1 << 20;
 
@@ -270,6 +273,7 @@ pub fn plan(root: &Path, held: &HashMap<PathBuf, String>, linked: &mut Linked, s
     let top = assets(root);
     let mut plan = Plan::default();
     linked.placed.clear();
+    linked.passed = false;
     if !top.is_dir() {
         return Some(plan);
     }
@@ -284,6 +288,12 @@ pub fn plan(root: &Path, held: &HashMap<PathBuf, String>, linked: &mut Linked, s
         }
         if files.iter().any(|f| changing(f, still)) {
             plan.soon = true;
+            continue;
+        }
+        // Another device's note may be on its way: moved here and back, it
+        // would go to and fro on both.
+        if want == Shelf::Unused && linked.shared && files.iter().any(|f| just(f, PATIENT)) {
+            linked.passed = true;
             continue;
         }
         let dir = want.dir(root);

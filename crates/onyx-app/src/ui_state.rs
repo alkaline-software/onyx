@@ -57,6 +57,9 @@ pub struct UiState {
     /// The containers chosen on this computer, each until it is closed, for
     /// the list of the vaults (`shell/home.rs`).
     pub containers: Vec<PathBuf>,
+    /// Vaults someone else shared, each chosen by its own folder, which may be
+    /// anywhere in iCloud Drive.
+    pub guests: Vec<PathBuf>,
     /// Vaults whose loose files go to their place unasked, those where they
     /// are left where they are, and those seen with none loose
     /// (`shell/intake.rs`, `may_tidy`).
@@ -202,7 +205,7 @@ impl UiState {
     /// folders open and what is kept of the vaults not showing follow.
     pub fn follow(&mut self, moves: &[(PathBuf, PathBuf)]) {
         let to = |p: PathBuf| onyx_core::vault::moved_path(&p, moves);
-        for p in self.recent_vaults.iter_mut().chain(&mut self.unfolded).chain(&mut self.files_kept).chain(&mut self.files_left).chain(&mut self.files_seen) {
+        for p in self.recent_vaults.iter_mut().chain(&mut self.guests).chain(&mut self.unfolded).chain(&mut self.files_kept).chain(&mut self.files_left).chain(&mut self.files_seen) {
             *p = to(std::mem::take(p));
         }
         self.each_vault(to);
@@ -225,6 +228,7 @@ impl UiState {
     /// A vault gone for good: nothing is kept of it.
     pub fn forget(&mut self, root: &Path) {
         self.recent_vaults.retain(|p| !p.starts_with(root));
+        self.guests.retain(|p| p != root);
         for list in [&mut self.unfolded, &mut self.files_kept, &mut self.files_left, &mut self.files_seen] {
             list.retain(|p| !p.starts_with(root));
         }

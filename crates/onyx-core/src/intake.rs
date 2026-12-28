@@ -106,6 +106,20 @@ pub fn stamp(path: &Path) -> Option<(u64, SystemTime)> {
     Some((meta.len(), meta.modified().ok()?))
 }
 
+/// How long a file has been where it is on this device, whatever day it was
+/// written.
+pub fn here_since(path: &Path) -> std::time::Duration {
+    let Ok(meta) = fs::metadata(path) else { return std::time::Duration::ZERO };
+    #[cfg(unix)]
+    let at = {
+        use std::os::unix::fs::MetadataExt as _;
+        u64::try_from(meta.ctime()).ok().map(|s| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(s))
+    };
+    #[cfg(not(unix))]
+    let at = meta.modified().ok();
+    at.and_then(|at| SystemTime::now().duration_since(at).ok()).unwrap_or_default()
+}
+
 /// What became of files that came in or were put in their place.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Done {
@@ -215,9 +229,11 @@ pub fn tidy(plan: Done) -> Done {
 /// changed since is left, and its links find the files by their names.
 pub fn write_relinked(notes: &[(PathBuf, String, String)]) {
     for (note, before, after) in notes {
-        if vault::read(note).is_ok_and(|now| now == *before) {
-            let _ = vault::write(note, after);
-        }
+        vault::alone(note, &mut || {
+            if vault::read(note).is_ok_and(|now| now == *before) {
+                let _ = vault::write_over(note, before, after);
+            }
+        });
     }
 }
 

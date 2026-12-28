@@ -21,7 +21,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 use onyx_core::vault;
 
 use super::contents::{card_ground, keep, notes_in, rule, step, words_w, Ask, Col, Front, Reads, Sizes, Stop, Way, FINGER, POINTER};
-use super::library::{vault_badge, vault_list, vault_name};
+use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
 use crate::menu::Entry;
@@ -165,7 +165,7 @@ impl Shell {
         let front = Front {
             key: "front",
             tree: self.vault.as_ref().map(|v| &v.tree),
-            kept: container.as_deref().map(|c| (container_icon(c), crate::sys::container_name(c).into())),
+            kept: kept_place(self.vault_root(), container.as_deref()),
             read: self.vault_root().and_then(|r| self.hand.reads.of(r)),
             assets: Some((self.library.shelves(), self.library.count(), self.library.listed)),
             square: Some(&square),
@@ -668,9 +668,15 @@ impl Shell {
         places
     }
 
-    /// The containers there are, each with its vaults.
-    fn sheet_groups(&self) -> Vec<(PathBuf, Vec<PathBuf>)> {
-        self.hand.places.iter().map(|c| (c.clone(), vault_list(Some(c)))).collect()
+    /// The containers there are, each with its vaults; and last, under no
+    /// container, the vaults other people shared that stand in none of them.
+    fn sheet_groups(&self) -> Vec<(Option<PathBuf>, Vec<PathBuf>)> {
+        let mut groups: Vec<(Option<PathBuf>, Vec<PathBuf>)> = self.hand.places.iter().map(|c| (Some(c.clone()), vault_list(Some(c)))).collect();
+        let theirs: Vec<PathBuf> = guests().into_iter().filter(|g| !groups.iter().any(|(_, v)| v.contains(g))).collect();
+        if !theirs.is_empty() {
+            groups.push((None, theirs));
+        }
+        groups
     }
 
     /// How many rows the list ends with: the ways to another container.
@@ -737,7 +743,9 @@ impl Shell {
     /// is drawn with the vault let go and another not there yet.
     fn go_to_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.close_vaults(cx);
-        if let Some(dir) = root.parent().filter(|d| self.container().as_deref() != Some(*d)).map(Path::to_path_buf) {
+        // One shared by someone else is in no container of this person's.
+        let own = !guests().contains(&root) || self.hand.places.iter().any(|c| root.parent() == Some(c.as_path()));
+        if let Some(dir) = root.parent().filter(|d| own && self.container().as_deref() != Some(*d)).map(Path::to_path_buf) {
             self.use_container(dir, window, cx);
         }
         self.home_to_vault(root, window, cx);
@@ -923,7 +931,6 @@ impl Shell {
     fn sheet_rows(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let l = self.listing();
         let (muted, ink) = (theme.muted_foreground, theme.foreground);
-        let shown = self.vault_root().map(Path::to_path_buf);
         let line = |h: f32| h_flex().relative().w_full().flex_shrink_0().h(px(h)).pl(px(l.side));
         // What stands before a name, in the middle of the marks' column.
         let sign = |icon: SharedString, size: f32, ink: Hsla| div().w(px(l.column)).mr(px(l.apart)).flex_shrink_0().flex().justify_center().child(Icon::default().path(icon).with_size(px(size)).text_color(ink));
@@ -945,6 +952,18 @@ impl Shell {
         };
         let mut rows = Vec::new();
         for (ix, (dir, vaults)) in self.sheet_groups().into_iter().enumerate() {
+            let Some(dir) = dir else {
+                rows.push(
+                    line(l.group)
+                        .when(ix > 0, |d| d.mt(px(APART)))
+                        .pr(px(l.side))
+                        .child(sign("icons/users.svg".into(), l.icon, muted))
+                        .child(div().flex_1().min_w_0().truncate().text_size(px(l.small)).font_weight(FontWeight::SEMIBOLD).text_color(muted).child(t("Shared with You")))
+                        .into_any_element(),
+                );
+                self.vault_rows(vaults, &mut rows, theme, cx);
+                continue;
+            };
             let to = dir.clone();
             // An iPhone's by the name Files gives it; on a Mac a folder by its
             // own name, and pale after it where that is.
@@ -986,39 +1005,7 @@ impl Shell {
                     })))
                     .into_any_element(),
             );
-            for root in vaults {
-                let on = shown.as_ref() == Some(&root);
-                let name = vault_name(&root);
-                let field = self.naming_at(&root, NameAt::Sheet, l.text, cx);
-                let writing = field.is_some();
-                let count = if on { self.vault.as_ref().map(|v| notes_in(&v.tree)) } else { self.hand.counts.get(&root).copied() };
-                let held = self.menus.open.is_some() && self.pressed.as_ref() == Some(&root) || self.hand.sheet_on.as_ref() == Some(&root);
-                let mark = vault_badge(&root, &name, l.mark, theme, cx).mr(px(l.apart));
-                let (to, asked) = (root.clone(), root.clone());
-                let light = format!("hand-vault-{}", root.display());
-                rows.push(
-                    line(l.vault)
-                        .id(ElementId::Name(light.clone().into()))
-                        .pr(px(l.side))
-                        .cursor_pointer()
-                        .lights_or(light, held, ink.opacity(0.05), ink.opacity(0.07))
-                        .when(!writing, |d| {
-                            d.children(press_light(0.)).on_click(cx.listener(move |this, _, window, cx| {
-                                swallow_click(window, cx);
-                                this.go_to_vault(to.clone(), window, cx);
-                            }))
-                        })
-                        .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
-                            swallow_click(window, cx);
-                            this.show_vault_menu(asked.clone(), NameAt::Sheet, ev.position, cx);
-                        }))
-                        .child(mark)
-                        .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(l.text)).text_color(ink).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)), name, field))
-                        .child(div().flex_shrink_0().ml(px(l.apart - 2.)).text_size(px(l.small)).text_color(muted).child(count.map(|n| n.to_string()).unwrap_or_default()))
-                        .child(div().w(px(l.tick.0)).ml(px(l.apart)).flex_shrink_0().flex().justify_center().when(on, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(l.tick.1)).text_color(theme.link))))
-                        .into_any_element(),
-                );
-            }
+            self.vault_rows(vaults, &mut rows, theme, cx);
         }
         let over = self.sheet_line();
         rows.push(div().flex_shrink_0().h(px(over)).px(px(l.side)).pt(px(((over - 1.) / 2.).floor())).child(div().h(px(1.)).bg(rule(theme))).into_any_element());
@@ -1046,6 +1033,48 @@ impl Shell {
         rows
     }
 
+    /// The rows of some vaults in the list, under their container's or their own
+    /// head.
+    fn vault_rows(&self, vaults: Vec<PathBuf>, rows: &mut Vec<AnyElement>, theme: &gpui_component::Theme, cx: &mut Context<Self>) {
+        let l = self.listing();
+        let (muted, ink) = (theme.muted_foreground, theme.foreground);
+        let shown = self.vault_root().map(Path::to_path_buf);
+        let line = |h: f32| h_flex().relative().w_full().flex_shrink_0().h(px(h)).pl(px(l.side));
+        for root in vaults {
+            let on = shown.as_ref() == Some(&root);
+            let name = vault_name(&root);
+            let field = self.naming_at(&root, NameAt::Sheet, l.text, cx);
+            let writing = field.is_some();
+            let count = if on { self.vault.as_ref().map(|v| notes_in(&v.tree)) } else { self.hand.counts.get(&root).copied() };
+            let held = self.menus.open.is_some() && self.pressed.as_ref() == Some(&root) || self.hand.sheet_on.as_ref() == Some(&root);
+            let mark = vault_badge(&root, &name, l.mark, theme, cx).mr(px(l.apart));
+            let (to, asked) = (root.clone(), root.clone());
+            let light = format!("hand-vault-{}", root.display());
+            rows.push(
+                line(l.vault)
+                    .id(ElementId::Name(light.clone().into()))
+                    .pr(px(l.side))
+                    .cursor_pointer()
+                    .lights_or(light, held, ink.opacity(0.05), ink.opacity(0.07))
+                    .when(!writing, |d| {
+                        d.children(press_light(0.)).on_click(cx.listener(move |this, _, window, cx| {
+                            swallow_click(window, cx);
+                            this.go_to_vault(to.clone(), window, cx);
+                        }))
+                    })
+                    .on_mouse_down(MouseButton::Right, cx.listener(move |this, ev: &MouseDownEvent, window, cx| {
+                        swallow_click(window, cx);
+                        this.show_vault_menu(asked.clone(), NameAt::Sheet, ev.position, cx);
+                    }))
+                    .child(mark)
+                    .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(l.text)).text_color(ink).when(on, |d| d.font_weight(FontWeight::SEMIBOLD)), name, field))
+                    .child(div().flex_shrink_0().ml(px(l.apart - 2.)).text_size(px(l.small)).text_color(muted).child(count.map(|n| n.to_string()).unwrap_or_default()))
+                    .child(div().w(px(l.tick.0)).ml(px(l.apart)).flex_shrink_0().flex().justify_center().when(on, |d| d.child(Icon::default().path("icons/check.svg").with_size(px(l.tick.1)).text_color(theme.link))))
+                    .into_any_element(),
+            );
+        }
+    }
+
     /// A container's menu, at its row in the list: what shows it, and what
     /// closes it. A second press of its button puts it away.
     fn show_container_menu(&mut self, dir: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
@@ -1068,7 +1097,7 @@ impl Shell {
         if self.vault.is_some() {
             return;
         }
-        let vaults = vault_list(self.container().as_deref());
+        let vaults = vaults_here(self.container().as_deref());
         let Some(first) = vaults.first() else { return };
         let ui = crate::ui_state::UiState::load();
         let root = ui.recent_vaults.iter().find(|v| vaults.contains(v)).unwrap_or(first).clone();
@@ -1125,6 +1154,15 @@ impl Shell {
             self.show_asset_menu(path, at, false, cx);
         }
     }
+}
+
+/// Where a vault is, over its name: the container it is in, or that someone
+/// else shared it.
+pub(crate) fn kept_place(vault: Option<&Path>, container: Option<&Path>) -> Option<(SharedString, SharedString)> {
+    if vault.is_some_and(|v| v.parent() != container && guests().iter().any(|g| g == v)) {
+        return Some(("icons/users.svg".into(), t("Shared with You").into()));
+    }
+    container.map(|c| (container_icon(c), crate::sys::container_name(c).into()))
 }
 
 /// Where a container is kept, as an icon.

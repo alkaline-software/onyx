@@ -63,6 +63,16 @@ Covers the vault's page of the iPhone brought to the iPad, the Mac and the menu 
 
 Left for later: the same on a device.
 
+### One note on several devices, and the garden on every one, 2026-12-28
+
+Covers from the entry below to the commit that adds this one: texts joined word by word, iCloud's versions put aside, reading and writing by the system's coordination, and the front page drawn by one file on every device.
+
+- **What is remembered of a note to join it by** (`file_core::together`) was up to 48 whole texts, written to the disk on the window's thread every ten seconds and all read at the launch: 20 MB at a time for a note of 410 KB. It is 2 MB a note at most, written on a thread of its own, and read for a note as it is first asked about.
+- **The system's coordination** is about 1 ms a read or a write, and waits 1.2 seconds at most for one that holds the file.
+- **The front page** is 0.5 ms a draw, 0.9 with 400 folders and 5,100 notes, and at rest draws nothing (0.0%, no wakeups, 146 MB).
+
+Left for later: every measure on a device, and how long iCloud itself takes.
+
 ### The shared editor on an iPhone and an iPad, 2026-12-28
 
 Covers from the entry below to the commit that adds this one: the old editor, PDF and web page code gone for the shared crates on iOS, a finger's part in them, the new front page, and the shared crates' own pass, which is timed in Sekai (`sekai/docs/optimize.md`). A note of 5,000 lines and 410 KB, a debug build in a simulator, so on the Mac's processor and no measure of a phone's.

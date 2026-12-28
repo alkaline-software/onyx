@@ -110,18 +110,32 @@ pub fn keep_container(dir: &Path) -> String {
         return if super::icloud_container().is_some() { DEVICE.into() } else { String::new() };
     }
     if let Some((base, mark)) = held(&PICKED).take_if(|(base, _)| dir.starts_with(base)) {
-        keep_mark(&base, dir, &mark);
+        keep_mark(&bookmark_file(), &base, dir, &mark);
         *held(&OUTSIDE) = Some(dir.to_path_buf());
     }
     dir.to_string_lossy().to_string()
 }
 
-/// The bookmark kept: the folder it is of and the container in it, a line
+/// Where the bookmarks of vaults other people shared are kept, one each.
+fn guests() -> PathBuf {
+    onyx_core::paths::state_dir().join("guests")
+}
+
+/// A vault someone else shared, chosen in Files: let into again at the next
+/// launch, wherever it is.
+pub fn keep_guest(dir: &Path) {
+    if let Some((base, mark)) = held(&PICKED).take_if(|(base, _)| dir.starts_with(base)) {
+        let name = dir.to_string_lossy().bytes().fold(0u64, |h, b| h.wrapping_mul(31).wrapping_add(b as u64));
+        keep_mark(&guests().join(format!("{name:016x}.bookmark")), &base, dir, &mark);
+    }
+}
+
+/// A bookmark kept: the folder it is of and the container in it, a line
 /// each, and the system's own bytes after them.
-fn keep_mark(base: &Path, dir: &Path, mark: &[u8]) {
+fn keep_mark(at: &Path, base: &Path, dir: &Path, mark: &[u8]) {
     let mut bytes = format!("{}\n{}\n", base.display(), dir.display()).into_bytes();
     bytes.extend_from_slice(mark);
-    if let Err(e) = onyx_core::paths::write_atomic(&bookmark_file(), &bytes) {
+    if let Err(e) = onyx_core::paths::write_atomic(at, &bytes) {
         eprintln!("onyx: the container's bookmark was not kept: {e}");
     }
 }
@@ -146,27 +160,32 @@ pub fn reopen() {
         *held(&OUTSIDE) = Some(dir);
         return OPEN.store(true, Ordering::Release);
     }
-    if let Some((base, dir, mark)) = kept_mark() {
-        let data = NSData::with_bytes(&mark);
-        let mut stale = Bool::NO;
-        // SAFETY: NSURL's own class method, with the bookmark's bytes, no base and no error asked for, and a flag that outlives the call.
-        let url: Option<Retained<NSURL>> = unsafe { msg_send![<NSURL as objc2::ClassType>::class(), URLByResolvingBookmarkData: &*data, options: 0usize, relativeToURL: std::ptr::null::<NSURL>(), bookmarkDataIsStale: &mut stale, error: std::ptr::null_mut::<*mut AnyObject>()] };
-        if let Some(url) = url {
-            let_in(&url);
-            if let Some(now) = url.path().map(|p| PathBuf::from(p.to_string())) {
-                let at = dir.strip_prefix(&base).map_or_else(|_| now.clone(), |rest| if rest.as_os_str().is_empty() { now.clone() } else { now.join(rest) });
-                if stale.as_bool() || now != base {
-                    if let Some(mark) = mark_of(&url) {
-                        keep_mark(&now, &at, &mark);
-                    }
-                }
-                if at.is_dir() {
-                    *held(&OUTSIDE) = Some(at);
-                }
-            }
-        }
+    if let Some(at) = open_mark(&bookmark_file()) {
+        *held(&OUTSIDE) = Some(at);
+    }
+    for guest in std::fs::read_dir(guests()).into_iter().flatten().flatten() {
+        open_mark(&guest.path());
     }
     OPEN.store(true, Ordering::Release);
+}
+
+/// The folder a bookmark is of opened again, and where it is now.
+fn open_mark(file: &Path) -> Option<PathBuf> {
+    let (base, dir, mark) = kept_mark(file)?;
+    let data = NSData::with_bytes(&mark);
+    let mut stale = Bool::NO;
+    // SAFETY: NSURL's own class method, with the bookmark's bytes, no base and no error asked for, and a flag that outlives the call.
+    let url: Option<Retained<NSURL>> = unsafe { msg_send![<NSURL as objc2::ClassType>::class(), URLByResolvingBookmarkData: &*data, options: 0usize, relativeToURL: std::ptr::null::<NSURL>(), bookmarkDataIsStale: &mut stale, error: std::ptr::null_mut::<*mut AnyObject>()] };
+    let url = url?;
+    let_in(&url);
+    let now = PathBuf::from(url.path()?.to_string());
+    let at = dir.strip_prefix(&base).map_or_else(|_| now.clone(), |rest| if rest.as_os_str().is_empty() { now.clone() } else { now.join(rest) });
+    if stale.as_bool() || now != base {
+        if let Some(mark) = mark_of(&url) {
+            keep_mark(file, &now, &at, &mark);
+        }
+    }
+    at.is_dir().then_some(at)
 }
 
 /// Whether the folder chosen at an earlier launch is still on its way.
@@ -174,8 +193,8 @@ pub fn opening() -> bool {
     !OPEN.load(Ordering::Acquire)
 }
 
-fn kept_mark() -> Option<(PathBuf, PathBuf, Vec<u8>)> {
-    let bytes = std::fs::read(bookmark_file()).ok()?;
+fn kept_mark(file: &Path) -> Option<(PathBuf, PathBuf, Vec<u8>)> {
+    let bytes = std::fs::read(file).ok()?;
     let mut parts = bytes.splitn(3, |b| *b == b'\n');
     let mut path = || Some(PathBuf::from(String::from_utf8(parts.next()?.to_vec()).ok()?));
     let (base, dir) = (path()?, path()?);

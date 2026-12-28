@@ -639,6 +639,7 @@ impl Shell {
     /// for from there), the
     /// note shown, the tabs closed, the folders folded, the rows chosen.
     pub(crate) fn follow_moves(&mut self, moves: &[(PathBuf, PathBuf)], window: &mut Window, cx: &mut Context<Self>) {
+        file_core::together::moved(moves);
         crate::folder_look::moved(moves, cx);
         crate::menubar::moved(moves, cx);
         let moved = |p: &Path| {

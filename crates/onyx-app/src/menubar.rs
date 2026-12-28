@@ -631,7 +631,10 @@ impl MenuNote {
                 return None;
             }
         };
-        let set = Set { root: vault_of(&path), look: self.look.clone(), aids: writing_aids(), reading: false };
+        let root = vault_of(&path);
+        let reading = root.as_deref().is_some_and(crate::shell::together::locked);
+        crate::shell::together::settle(vec![path.clone()], cx);
+        let set = Set { root, look: self.look.clone(), aids: writing_aids(), reading };
         let note = Note::open(&path, &read, read.clone(), set, cx);
         let sub = note.hear(cx, Self::heard);
         Some(Held { path, note, _sub: sub, title: None })
@@ -763,12 +766,16 @@ impl MenuNote {
                 // A write is a temp file and a rename: what the disk has
                 // settles a moment on.
                 cx.background_executor().timer(Duration::from_millis(80)).await;
+                let _ = this.update(cx, |_, cx| crate::shell::together::settle(held.clone(), cx));
                 for path in held {
                     let read = path.clone();
                     let text = cx.background_executor().spawn(async move { vault::read(&read).ok() }).await;
                     let alive = this.update(cx, |this, cx| {
                         if let Some(text) = text {
                             this.take_disk(&path, text, cx);
+                        } else if let Some(to) = this.tab_of(&path).filter(|_| !path.exists()).and_then(|i| this.tabs[i].note.went_to(cx)).filter(|to| vault::is_note(to)) {
+                            // Renamed or moved elsewhere: its tab goes with it.
+                            this.follow_moves(&[(path.clone(), to)], cx);
                         }
                     });
                     if alive.is_err() {
@@ -789,6 +796,9 @@ impl MenuNote {
     }
 
     fn say_joined(&mut self, i: usize, cx: &mut Context<Self>) {
+        if !crate::shell::together::says_joined(&self.tabs[i].path) {
+            return;
+        }
         let name = vault::title(&self.tabs[i].path);
         self.say(tf("{name} changed outside Onyx; the changes are joined with yours.", &[("name", &name)]), cx);
     }
@@ -1440,7 +1450,7 @@ impl MenuNote {
     fn show_vault_menu(&mut self, root: PathBuf, named: NamedAt, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.vault_named_at = named;
         self.pressed = Some(root);
-        self.menus.show("vault", at, crate::shell::library::vault_menu());
+        self.menus.show("vault", at, crate::shell::library::vault_menu(self.pressed.as_deref()));
         cx.notify();
     }
 
@@ -1635,6 +1645,19 @@ impl MenuNote {
                     "look" => self.open_look(root.clone(), root, window, cx),
                     "copy-path" => cx.write_to_clipboard(ClipboardItem::new_string(root.to_string_lossy().to_string())),
                     "reveal" => crate::sys::reveal(&root),
+                    "share-vault" => crate::sys::share_folder(&root, window),
+                    "leave" => {
+                        self.vault_going(&root, true, cx);
+                        crate::shell::library::forget_vault(&root);
+                        if let Some(shell) = main_shell(cx).filter(|s| s.read(cx).vault_root() == Some(root.as_path())) {
+                            let handle = cx.try_global::<crate::MainShell>().map(|m| m.1);
+                            cx.defer(move |cx| {
+                                if let Some(handle) = handle {
+                                    let _ = handle.update(cx, |_, window, cx| shell.update(cx, |s, cx| s.let_vault_go(window, cx)));
+                                }
+                            });
+                        }
+                    }
                     "delete" => {
                         self.delete_ask = Some(root);
                         cx.notify();
@@ -1759,7 +1782,7 @@ impl MenuNote {
         let front = Front {
             key: "note-front",
             tree: tree.as_deref(),
-            kept: container.as_deref().map(|c| (crate::shell::home::container_icon(c), crate::sys::container_name(c).into())),
+            kept: crate::shell::home::kept_place(self.browse.vault.as_deref(), container.as_deref()),
             read: self.browse.vault.as_deref().and_then(|r| self.reads.of(r)),
             assets: None,
             square: None,
@@ -2608,6 +2631,9 @@ pub(crate) fn vault_of(path: &Path) -> Option<PathBuf> {
         }
     }
     let ui = UiState::load();
+    if let Some(guest) = ui.guests.iter().find(|g| path.starts_with(g)) {
+        return Some(guest.clone());
+    }
     ui.vault.iter().chain(ui.recent_vaults.iter()).filter(|v| path.starts_with(v)).max_by_key(|v| v.components().count()).cloned().or_else(|| path.parent().map(Path::to_path_buf))
 }
 
@@ -2618,9 +2644,9 @@ fn writing_aids() -> Aids {
 
 /// The vaults Onyx knows, as the main window's list has them: the main
 /// window's, then the container's, the last opened first
-/// (`library::vault_list`).
+/// (`library::vaults_here`).
 fn known_vaults() -> Vec<PathBuf> {
-    crate::shell::library::vault_list(crate::shell::library::container_now().as_deref())
+    crate::shell::library::vaults_here(crate::shell::library::container_now().as_deref())
 }
 
 fn vault_name(path: &Path) -> String {

@@ -2555,6 +2555,69 @@
     "de": "Erneut versuchen",
     "es": "Reintentar"
   },
+  "{name} was written on two devices at once; both are in it.": {
+    "zh-Hans": "“{name}”在两台设备上同时写过，两边的内容都在里面。",
+    "zh-Hant": "「{name}」在兩台裝置上同時寫過，兩邊的內容都在裡面。",
+    "ja": "「{name}」は 2 台のデバイスで同時に書かれました。両方の内容が入っています。",
+    "ko": "‘{name}’을(를) 두 기기에서 동시에 썼으며, 양쪽 내용이 모두 들어 있습니다.",
+    "fr": "« {name} » a été écrite sur deux appareils à la fois ; les deux textes y sont.",
+    "de": "„{name}“ wurde auf zwei Geräten gleichzeitig geschrieben; beides steht darin.",
+    "es": "«{name}» se escribió en dos dispositivos a la vez; ambos textos están en ella."
+  },
+  "{name} was changed on two devices at once; the other is beside it as {other}.": {
+    "zh-Hans": "“{name}”在两台设备上同时改过，另一份在它旁边，名为“{other}”。",
+    "zh-Hant": "「{name}」在兩台裝置上同時改過，另一份在它旁邊，名為「{other}」。",
+    "ja": "「{name}」は 2 台のデバイスで同時に変更されました。もう一方は隣に「{other}」としてあります。",
+    "ko": "‘{name}’을(를) 두 기기에서 동시에 바꿨으며, 다른 하나는 옆에 ‘{other}’(으)로 있습니다.",
+    "fr": "« {name} » a été modifié sur deux appareils à la fois ; l’autre est à côté, sous le nom « {other} ».",
+    "de": "„{name}“ wurde auf zwei Geräten gleichzeitig geändert; die andere Fassung liegt daneben als „{other}“.",
+    "es": "«{name}» se cambió en dos dispositivos a la vez; el otro está al lado como «{other}»."
+  },
+  "{name} is read only: its owner lets you read it.": {
+    "zh-Hans": "“{name}”是只读的：它的所有者允许你阅读。",
+    "zh-Hant": "「{name}」是唯讀的：它的擁有者允許你閱讀。",
+    "ja": "「{name}」は読み取り専用です。所有者が閲覧を許可しています。",
+    "ko": "‘{name}’은(는) 읽기 전용입니다. 소유자가 읽기를 허용했습니다.",
+    "fr": "« {name} » est en lecture seule : son propriétaire vous permet de le lire.",
+    "de": "„{name}“ ist schreibgeschützt: Der Eigentümer erlaubt dir das Lesen.",
+    "es": "«{name}» es de solo lectura: su propietario te permite leerla."
+  },
+  "Remove from Onyx": {
+    "zh-Hans": "从 Onyx 中移除",
+    "zh-Hant": "從 Onyx 中移除",
+    "ja": "Onyx から取り除く",
+    "ko": "Onyx에서 제거",
+    "fr": "Retirer d’Onyx",
+    "de": "Aus Onyx entfernen",
+    "es": "Quitar de Onyx"
+  },
+  "Shared with You": {
+    "zh-Hans": "与你共享",
+    "zh-Hant": "與你分享",
+    "ja": "あなたと共有",
+    "ko": "나와 공유됨",
+    "fr": "Partagés avec vous",
+    "de": "Mit dir geteilt",
+    "es": "Compartidas contigo"
+  },
+  "Written on two devices; both are here.": {
+    "zh-Hans": "两台设备同时写过，内容都在这里。",
+    "zh-Hant": "兩台裝置同時寫過，內容都在這裡。",
+    "ja": "2 台で書かれた内容がどちらもあります。",
+    "ko": "두 기기에서 쓴 내용이 모두 있습니다.",
+    "fr": "Écrite sur deux appareils ; tout est là.",
+    "de": "Auf zwei Geräten geschrieben; beides ist da.",
+    "es": "Escrita en dos dispositivos; todo está aquí."
+  },
+  "Joined with what was written elsewhere.": {
+    "zh-Hans": "已与别处写入的内容合并。",
+    "zh-Hant": "已與別處寫入的內容合併。",
+    "ja": "ほかで書かれた内容と合わせました。",
+    "ko": "다른 곳에서 쓴 내용과 합쳤습니다.",
+    "fr": "Réuni avec ce qui a été écrit ailleurs.",
+    "de": "Mit dem anderswo Geschriebenen vereint.",
+    "es": "Unida con lo escrito en otro lugar."
+  },
   "Share…": {
     "zh-Hans": "共享…",
     "zh-Hant": "分享…",

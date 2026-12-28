@@ -75,7 +75,7 @@ objc2-service-management = { version = "0.3", features = ["SMAppService"] }
 # The menu bar item's pictures, drawn from the window's SVGs by the resvg
 # gpui already builds.
 resvg = "0.49"
-objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSFileManager", "NSURL", "NSRange", "NSGeometry", "NSOrthography", "NSTextCheckingResult", "NSError", "NSValue"] }
+objc2-foundation = { version = "0.3", features = ["NSData", "NSString", "NSArray", "NSDictionary", "NSUserDefaults", "NSBundle", "NSFileManager", "NSURL", "NSRange", "NSGeometry", "NSOrthography", "NSTextCheckingResult", "NSError", "NSValue", "NSDate", "NSSet", "NSFileCoordinator", "NSFilePresenter", "NSFileVersion", "NSOperation", "NSPersonNameComponents", "block2"] }
 # The frames Emaki's panel is shown by (`sys::Frame`), as gpui paints them.
 objc2-core-video = { version = "=0.3.2", default-features = false, features = ["CVBuffer", "CVImageBuffer", "CVPixelBuffer"] }
 objc2-core-foundation = { version = "=0.3.2", default-features = false }
@@ -92,7 +92,7 @@ foreign-types = "0.5"
 [target.'cfg(target_os = "ios")'.dependencies]
 gpui_platform_ios = "0.3.0"
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSFileManager", "NSDictionary", "NSData", "NSArray", "NSMetadata", "NSMetadataAttributes", "NSNotification", "NSPredicate", "NSDate", "NSRange"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSFileManager", "NSDictionary", "NSData", "NSArray", "NSMetadata", "NSMetadataAttributes", "NSNotification", "NSPredicate", "NSDate", "NSRange", "NSError", "NSValue", "NSSet", "NSFileCoordinator", "NSFilePresenter", "NSFileVersion", "NSOperation", "NSPersonNameComponents", "block2"] }
 objc2-ui-kit = { version = "0.3", features = ["UIApplication", "UIResponder", "UIView", "UIWindow", "UIColor", "UIDevice", "UIVisualEffect", "UIVisualEffectView", "UIBlurEffect", "UIGlassEffect", "UIImage", "UIImageView", "UIInterface", "UICornerConfiguration", "UICornerRadius", "UIScreen", "UITraitCollection", "block2", "objc2-core-foundation", "objc2-quartz-core"] }
 objc2-core-foundation = "0.3"
 objc2-quartz-core = { version = "0.3", features = ["CALayer"] }

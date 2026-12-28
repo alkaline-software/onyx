@@ -12,9 +12,13 @@
 8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
 9. **A new front page,** on the Mac, iPad and iPhone. The vault's name is its title: press it for every vault in every container. Under it are the notes you wrote last, your folders and your notes, with Search and New Note always at hand, and on the Mac the arrow keys walk it.
 10. **Files on iPhone and iPad.** Word documents, decks, workbooks, PDFs and HEIC photos show in a note and on a page of their own, with tools a finger's size.
+11. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
+12. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
 
 **Fixes**
 
+- Words are no longer lost when two devices write a note before either has the other's, or while offline.
+- A note, folder or vault renamed on another device stays open here under its new name.
 - A callout with a title of its own (`> [!note] Title`) reads as one, and is exported as one.
 - A note with Windows line ends keeps them.
 - Quitting from the Dock, logging out and shutting down ask about a note that could not be written, and say why.

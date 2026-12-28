@@ -1341,3 +1341,34 @@ fn a_conversion_stopped_leaves_nothing() {
         std::fs::write(done.vaults[0].join("Note.md"), "y").unwrap();
     }
 }
+
+/// Two devices gave folders looks at once: every folder has one, the same
+/// whichever of the two joins them.
+#[test]
+fn folders_looks_written_on_two_devices_are_put_together() {
+    let (a, b) = (br##"{"Trip": {"color": "#112233"}, "Work": {"icon": "star"}}"##, br##"{"Trip": {"color": "#445566"}, "Home": {"icon": "house"}}"##);
+    let both = vault::both_looks(a, b).unwrap();
+    assert_eq!(Some(&both), vault::both_looks(b, a).as_ref());
+    let read: std::collections::BTreeMap<String, serde_json::Value> = serde_json::from_slice(&both).unwrap();
+    assert_eq!(read.keys().map(String::as_str).collect::<Vec<_>>(), ["Home", "Trip", "Work"]);
+    assert_eq!(vault::both_looks(&both, a).as_ref(), Some(&both));
+    assert!(vault::both_looks(a, b"half a fi").is_none());
+}
+
+/// A file nothing uses yet, on a vault other devices write too, waits for the
+/// note that uses it before it is put among the unused.
+#[test]
+fn a_picture_that_came_before_its_note_is_not_put_away() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    std::fs::create_dir_all(vault::assets(root).join("pictures")).unwrap();
+    std::fs::write(root.join("Note.md"), "words").unwrap();
+    std::fs::write(vault::assets(root).join("pictures/a.png"), "x").unwrap();
+    let mut linked = onyx_core::uses::Linked::default();
+    linked.shared = true;
+    let look = |linked: &mut onyx_core::uses::Linked| onyx_core::shelves::plan(root, &Default::default(), linked, &Default::default(), std::time::Duration::ZERO).unwrap();
+    assert!(look(&mut linked).done.moves.is_empty() && linked.passed);
+    linked.shared = false;
+    assert_eq!(look(&mut linked).done.moves.len(), 1);
+    assert!(!linked.passed);
+}
