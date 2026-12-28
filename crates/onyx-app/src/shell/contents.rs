@@ -2,9 +2,9 @@
 //! every width, under a pointer and under a finger, and in the menu bar note
 //! (`docs/window.md`, The vault's page). One page that scrolls: the garden
 //! from edge to edge at its top, the vault's name as its title, with where it
-//! is kept over it, the notes written last as cards, the folders with the
-//! assets last of them, and the notes in no folder. A press on a folder brings
-//! its page over this one from the right.
+//! is kept over it, the notes written last as cards, the folders, the notes in
+//! no folder, and last the assets, which are no notes. A press on a folder
+//! brings its page over this one from the right.
 //!
 //! The window says what is in it, what it is drawn by (`Sizes`, `Col`) and
 //! hears what is asked of it (`Ask`); nothing here knows which window it is.
@@ -34,7 +34,7 @@ use onyx_core::vault::{self, Entry};
 
 mod piles;
 
-pub(super) use piles::{small, Faces, Want, MIDDLE, NAME as PILE_NAME};
+pub(super) use piles::{small, stands_for, Faces, Want, MIDDLE, NAME as PILE_NAME};
 
 use super::library::{shelf_icon, shelf_title, vault_badge, vault_name, Folds, Listed};
 use super::{edge_fade, garden, TreeDrag};
@@ -108,6 +108,10 @@ pub(crate) struct Sizes {
     head_icon: f32,
     head: Line,
     head_room: [f32; 2],
+    /// A file on the assets' page: the least it is wide, on an iPhone and
+    /// elsewhere, and its room round its mat; and its name.
+    tile: ((f32, f32), f32),
+    tile_name: Line,
     /// What an empty page says.
     say: f32,
 }
@@ -149,6 +153,8 @@ pub(crate) const FINGER: Sizes = Sizes {
     head_icon: 30.,
     head: Line(29., 42.),
     head_room: [14., 12.],
+    tile: ((108., 158.), 5.),
+    tile_name: Line(13., 18.),
     say: 17.,
 };
 
@@ -189,6 +195,8 @@ pub(crate) const POINTER: Sizes = Sizes {
     head_icon: 24.,
     head: Line(22., 34.),
     head_room: [18., 10.],
+    tile: ((148., 172.), 8.),
+    tile_name: Line(12., 17.),
     say: 16.,
 };
 
@@ -247,6 +255,11 @@ impl Sizes {
 
     pub fn text_px(&self) -> f32 {
         self.text
+    }
+
+    /// A file's under its mat.
+    pub fn tile_px(&self) -> f32 {
+        self.tile_name.0
     }
 
     fn title_h(&self) -> f32 {
@@ -531,6 +544,10 @@ impl Page {
         self.folds.at(vault, of)
     }
 
+    pub(super) fn open_fold(&self, vault: &Path, of: Shelf) {
+        self.folds.open(vault, of);
+    }
+
     pub(super) fn turn_fold(&self, vault: &Path, of: Shelf) {
         self.folds.turn(vault, of);
     }
@@ -545,11 +562,6 @@ impl Page {
     /// The folder shown, where a note made from the page goes.
     pub fn folder(&self) -> Option<PathBuf> {
         self.at.borrow().clone()
-    }
-
-    /// Whether the files of a category of the assets are out.
-    pub fn shows(&self, vault: &Path, of: Shelf) -> bool {
-        self.folds.at(vault, of).0
     }
 
     /// Files and folders renamed or moved.
@@ -639,7 +651,7 @@ enum Piece {
     Head,
     Folders,
     Notes,
-    /// Between the folders and the notes, where the notes have no heading.
+    /// Between two lists, where the second has no heading.
     Rule,
     /// What an empty vault says.
     Nothing,
@@ -650,6 +662,8 @@ enum Kind {
     Card,
     Folder,
     Note,
+    /// The assets' own row, the last of the vault's page.
+    Assets,
 }
 
 /// Rows of one height, or cards: where the first stands, how wide each is, how
@@ -695,7 +709,7 @@ struct Laid {
 /// What a page holds, for `lay`.
 #[derive(Clone, Copy)]
 struct Holds {
-    /// The vault's own page, whose folders end with the assets.
+    /// The vault's own page, which ends with the assets.
     top: bool,
     assets: bool,
     folders: usize,
@@ -742,7 +756,7 @@ fn lay(h: Holds, col: &Col, s: &Sizes) -> Laid {
         put(&mut out, Piece::Head, &mut y, s.head.1);
         y += s.head_room[1];
     }
-    let folders = h.folders + (h.top && h.assets) as usize;
+    let folders = h.folders;
     let (across, apart, each) = col.rows(s);
     let run = |of: Kind, x: f32, y: f32, across: usize, count: usize| Run { of, x, y, each, tall: s.row, across, apart, count };
     // One alone has the whole line, what stands at its end with the rest's.
@@ -767,6 +781,14 @@ fn lay(h: Holds, col: &Col, s: &Sizes) -> Laid {
         let rest = spread(Kind::Note, y, h.notes);
         y = rest.end();
         out.runs.extend([first, rest]);
+    }
+    if h.top && h.assets {
+        if h.folders + h.notes > 0 {
+            put(&mut out, Piece::Rule, &mut y, s.line);
+        }
+        let last = spread(Kind::Assets, y, 1);
+        y = last.end();
+        out.runs.push(last);
     }
     if h.top && h.folders + h.notes == 0 {
         y += s.row * 0.77;
@@ -814,8 +836,8 @@ pub(crate) struct Front<'a> {
     /// The vault's assets in their categories, how many there are and whether
     /// they have been listed yet; none where the notes are shown alone.
     pub assets: Option<(Listed<'a>, usize, bool)>,
-    /// A picture's small square.
-    pub square: Option<&'a dyn Fn(&Path) -> AnyElement>,
+    /// A picture that is a drawing (SVG), whole in a box of this width and height.
+    pub drawing: Option<&'a dyn Fn(&Path, f32, f32) -> AnyElement>,
     /// Whom the page greets, where no title row does.
     pub greeting: Option<String>,
     pub page: &'a Rc<Page>,
@@ -823,6 +845,8 @@ pub(crate) struct Front<'a> {
     pub fig: &'a Rc<RefCell<Fig>>,
     pub s: Sizes,
     pub col: Col,
+    /// How tall the window is.
+    pub tall: f32,
     pub ground: Hsla,
     /// The page's own corners.
     pub round: Corners<Pixels>,
@@ -837,8 +861,8 @@ pub(crate) struct Front<'a> {
     pub coming: Option<PathBuf>,
     /// A name being written where it stands.
     pub naming: RefCell<Option<(PathBuf, AnyElement)>>,
-    /// What was read for the sheets, where there are any, and how wide what
-    /// stands at the other end of the title's line is.
+    /// What was read for the sheets and drawn of the assets, where there are
+    /// any, and how wide what stands at the other end of the title's line is.
     pub faces: Option<&'a RefCell<Faces>>,
     pub tools: f32,
     /// What a row dragged carries, where rows are dragged.
@@ -964,7 +988,7 @@ impl Front<'_> {
                 let end = |words: String| (!words.is_empty()).then(|| words.into());
                 let row = match (run.of, folds.get(ix)) {
                     (Kind::Folder, Some(f)) => Row { path: &f.path, icon: Some(folder_icon(&f.path, s.icon, &theme, cx)), name: f.name.clone().into(), end: end(self.page.holds(f).to_string()), press: Ask::Go(Some(f.path.clone())), into: Some(&f.path), carried: true },
-                    (Kind::Folder, None) => {
+                    (Kind::Assets, _) => {
                         let Some(dir) = self.assets_dir() else { continue };
                         let icon = Icon::default().path("icons/image.svg").with_size(px(s.icon)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element();
                         let holds = self.assets.as_ref().map_or(0, |a| a.1);
@@ -1003,12 +1027,12 @@ impl Front<'_> {
         }
     }
 
-    /// The assets' page: a row for each category, its files under it once it
-    /// is pressed.
+    /// The assets' page: every file there is, as it looks, under the name of its
+    /// category, which puts its files away and brings them back.
     fn assets_page(&self, shows: bool, cx: &mut App) -> AnyElement {
         let (Some(tree), Some((shelves, _, listed)), Some(dir)) = (self.tree, self.assets, self.assets_dir()) else { return div().into_any_element() };
         let theme = cx.theme().clone();
-        let (s, col) = (&self.s, &self.col);
+        let s = &self.s;
         let scroll = self.page.scroll(&Some(dir.clone()));
         if shows {
             self.scrollers.name(&scroll);
@@ -1018,7 +1042,12 @@ impl Front<'_> {
         let icon = Icon::default().path("icons/image.svg").with_size(px(s.head_icon)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element();
         out.push(div().absolute().left_0().w_full().top(px(s.head_room[0])).h(px(s.head.1)).child(self.head(&dir, icon, t("Assets").into(), false, shows, &theme)).into_any_element());
         let mut moving = false;
-        let shelf_runs = shelf_runs(&tree.path, shelves, self.page, col, s);
+        let shelf_runs = shelf_runs(&tree.path, shelves, self.page, &self.col, s);
+        // The one being named, wherever on the page it stands, for it to be brought in sight.
+        if let Some((path, _)) = self.naming.borrow().as_ref().filter(|_| shows) {
+            let at = shelves.iter().zip(&shelf_runs).find_map(|((_, files), (_, run, ..))| files.iter().position(|(p, _)| p == path).map(|ix| (run.place(ix).1, run.tall)));
+            self.named.set(at);
+        }
         for ((shelf, files), (y, run, open, t)) in shelves.iter().zip(&shelf_runs) {
             if sight.sees(*y, s.row) {
                 out.push(div().absolute().left_0().w_full().top(px(*y)).h(px(s.row)).child(self.shelf(&tree.path, *shelf, *open, files.len(), &theme)).into_any_element());
@@ -1033,15 +1062,7 @@ impl Front<'_> {
             for ix in run.seen(sight.from, sight.to.min(run.y + tall)) {
                 let (path, of) = &files[ix];
                 let (x, y) = run.place(ix);
-                let icon = match self.square.filter(|_| *of == FileType::Picture) {
-                    Some(square) => square(path),
-                    None => crate::file_icons::of_file(&vault_name(path), theme.mode.is_dark(), s.icon).flex_shrink_0().into_any_element(),
-                };
-                let icon = div().w(px(super::library::THUMB)).flex_shrink_0().flex().justify_center().child(icon).into_any_element();
-                if self.naming.borrow().as_ref().is_some_and(|(p, _)| p == path) {
-                    self.named.set(Some((y, s.row)));
-                }
-                inside = inside.child(self.row(Row { path, icon: Some(icon), name: vault_name(path).into(), end: None, press: Ask::Open(path.clone()), into: None, carried: false }, (x, y - run.y, run.each), s.row, true, shows, &theme));
+                inside = inside.child(self.tile(path, *of, (x, y - run.y), (run.each, run.tall), shows, &theme));
             }
             out.push(inside.into_any_element());
         }
@@ -1389,7 +1410,8 @@ impl Front<'_> {
             })
     }
 
-    /// A category of the assets: pressed, its files come out under it.
+    /// A category of the assets: pressed, its files are put away, or come out
+    /// under it again.
     fn shelf(&self, root: &Path, of: Shelf, open: bool, holds: usize, theme: &Theme) -> AnyElement {
         let (s, col) = (&self.s, &self.col);
         let light = format!("{}-shelf-{of:?}", self.key);
@@ -1417,8 +1439,8 @@ impl Front<'_> {
                 menu(Ask::Menu(dir.clone(), ev.position), window, cx);
             })
             .child(shelf_icon(of, theme.mode.is_dark(), s.icon, theme))
-            .child(div().flex_1().min_w_0().truncate().text_size(px(s.text)).text_color(theme.foreground).child(shelf_title(of)))
-            .child(div().flex_shrink_0().text_size(px(s.small)).text_color(theme.muted_foreground).child(holds.to_string()))
+            .child(div().min_w_0().truncate().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(shelf_title(of)))
+            .child(div().flex_1().text_size(px(s.small)).text_color(theme.muted_foreground).child(holds.to_string()))
             .child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px((s.icon * 0.65).round())).flex_shrink_0().text_color(theme.muted_foreground))
             .into_any_element()
     }
@@ -1495,20 +1517,23 @@ fn parted(entry: &Entry) -> (&[Entry], &[Entry]) {
 }
 
 /// The assets' categories as they stand on their page: each one's top, its
-/// files' rows under it, whether it is open and how far its files are out.
+/// files' tiles under it, whether it is open and how far its files are out.
 fn shelf_runs(root: &Path, shelves: Listed, page: &Page, col: &Col, s: &Sizes) -> Vec<(f32, Run, bool, f32)> {
     let mut y = s.head_room[0] + s.head.1 + s.head_room[1];
-    let (across, apart, _) = col.rows(s);
-    // Under a category's name, past its icon.
-    let x = col.left + s.icon + s.gap;
-    let each = ((col.wide - s.icon - s.gap - apart * (across - 1) as f32) / across as f32).floor();
+    let ((close, apart), pad) = s.tile;
+    // A tile's plate goes past the words by its room, so its mat stands under them.
+    let (x, wide) = (col.left - pad, col.wide + 2. * pad);
+    let across = ((wide / if col.compact { close } else { apart }) as usize).max(2);
+    let each = (wide / across as f32).floor();
+    let over = (wide - across as f32 * each) / (across - 1) as f32;
+    let tall = ((each - 2. * pad) * 0.76).round() + 2. * pad + piles::TILE_UNDER + s.tile_name.1;
     shelves
         .iter()
         .map(|(shelf, files)| {
             let (open, out) = page.fold(root, *shelf);
             let top = y;
-            let run = Run { of: Kind::Note, x, y: top + s.row + 3., each, tall: s.row.max(super::library::THUMB + 6.), across, apart, count: files.len() };
-            y = run.y + ((run.end() - run.y) * out).round();
+            let run = Run { of: Kind::Note, x, y: top + s.row, each, tall, across, apart: over, count: files.len() };
+            y = run.y + ((run.end() - run.y + s.row * 0.4) * out).round();
             (top, run, open, out)
         })
         .collect()
@@ -1549,7 +1574,8 @@ impl Front<'_> {
             for ix in 0..run.count {
                 let path = match run.of {
                     Kind::Card => self.read.as_ref().and_then(|r| r.last.get(ix)).map(|l| l.path.clone()),
-                    Kind::Folder => folds.get(ix).map(|f| f.path.clone()).or_else(|| self.assets_dir()),
+                    Kind::Folder => folds.get(ix).map(|f| f.path.clone()),
+                    Kind::Assets => self.assets_dir(),
                     Kind::Note => files.get(ix).map(|f| f.path.clone()),
                 };
                 out.extend(path.map(|path| Stop { path, card: run.of == Kind::Card, at: place(&run, ix) }));
@@ -1560,6 +1586,10 @@ impl Front<'_> {
 
     /// The page moved as little as has the keys' place in sight.
     pub fn show(&self, stop: &Stop) {
+        // The assets' shelf stands still at the window's foot.
+        if self.s.piles && self.assets_dir().as_ref() == Some(&stop.path) {
+            return;
+        }
         let at = if self.page.folder().is_some() && self.page.folder() == self.assets_dir() { self.assets_dir() } else { self.tree.and_then(|t| standing(t, self.page.folder())) };
         let scroll = self.page.scroll(&at);
         keep(&scroll, stop.at[1], stop.at[3], self.foot);
@@ -1707,11 +1737,13 @@ mod tests {
         let col = Col::of(402., true, &FINGER);
         assert_eq!((col.left, col.wide, col.left - col.out), (20., 362., 0.));
         let laid = lay(TOP, &col, &FINGER);
-        assert_eq!(laid.pieces.iter().map(|p| p.0).collect::<Vec<_>>(), [Piece::Garden, Piece::Title, Piece::Cards, Piece::Folders, Piece::Rule]);
+        assert_eq!(laid.pieces.iter().map(|p| p.0).collect::<Vec<_>>(), [Piece::Garden, Piece::Title, Piece::Cards, Piece::Folders, Piece::Rule, Piece::Rule]);
         let (folders, notes) = (laid.runs[1], laid.runs[2]);
-        assert_eq!((folders.count, folders.across, notes.across), (6, 1, 1));
-        assert_eq!(notes.y, folders.y + 6. * 52. + 17.);
-        assert_eq!(laid.tall, notes.y + 4. * 52.);
+        assert_eq!((folders.count, folders.across, notes.across), (5, 1, 1));
+        assert_eq!(notes.y, folders.y + 5. * 52. + 17.);
+        // The assets are no notes, and come after them.
+        assert_eq!((laid.runs[3].of, laid.runs[3].y), (Kind::Assets, notes.end() + 17.));
+        assert_eq!(laid.tall, laid.runs[3].end());
     }
 
     #[test]
@@ -1725,7 +1757,8 @@ mod tests {
         assert!((notes.x + notes.each - col.left - col.wide).abs() < 1.5);
         let (x, _) = cards.place(cards.count - 1);
         assert!((x + cards.each - col.left - col.wide).abs() < 1.);
-        assert_eq!(laid.tall, folders.end());
+        assert_eq!(laid.runs[3].y, folders.end() + POINTER.line);
+        assert_eq!(laid.tall, laid.runs[3].end());
         // One list far longer than the other has the whole width, two to a line.
         let laid = lay(Holds { notes: 300, ..TOP }, &col, &POINTER);
         assert_eq!((laid.runs[2].across, laid.runs[2].y > laid.runs[1].y), (2, true));
@@ -1738,13 +1771,34 @@ mod tests {
             for page in (300..2400).step_by(37) {
                 let col = Col::of(page as f32, false, s);
                 let laid = lay(TOP, &col, s);
-                assert_eq!((laid.runs[1].count, laid.runs[2].count), (6, 4));
+                assert_eq!((laid.runs[1].count, laid.runs[2].count, laid.runs[3].count), (5, 4, 1));
                 for run in &laid.runs {
                     for ix in 0..run.count {
                         let (x, y) = run.place(ix);
                         assert!(x >= col.left && x + run.each <= col.left + col.wide + 0.5, "{page}: {run:?}");
                         assert!(y + run.tall <= laid.tall);
                     }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_assets_page_has_every_file_out_at_every_width() {
+        use super::{shelf_runs, FileType, Page, Shelf};
+        let files = |n: usize| (0..n).map(|i| (PathBuf::from(format!("{i}")), FileType::Pdf)).collect::<Vec<_>>();
+        let shelves = [(Shelf::Of(FileType::Picture), files(8)), (Shelf::Of(FileType::Pdf), files(1)), (Shelf::Unused, files(4))];
+        for (s, compact) in [(&FINGER, true), (&FINGER, false), (&super::PILES, false)] {
+            for width in (320..2400).step_by(41) {
+                let col = Col::of(width as f32, compact, s);
+                let mut y = 0.;
+                for (top, run, open, out) in shelf_runs(Path::new("/v"), &shelves, &Page::default(), &col, s) {
+                    assert!(open && out == 1. && top >= y, "{width}");
+                    for ix in 0..run.count {
+                        let (x, _) = run.place(ix);
+                        assert!(x >= col.left - s.tile.1 - 0.5 && x + run.each <= col.left + col.wide + s.tile.1 + 0.5, "{width}: {run:?}");
+                    }
+                    y = run.end();
                 }
             }
         }
@@ -1772,7 +1826,8 @@ mod tests {
         assert_eq!(name(step(&stops, find("Folder1"), Way::Right)), "Note1");
         assert_eq!(name(step(&stops, find("Note1"), Way::Left)), "Folder1");
         assert_eq!(name(step(&stops, find("Folder0"), Way::Up)), "Card0");
-        assert_eq!(step(&stops, find("Folder5"), Way::Down), None);
+        assert_eq!(name(step(&stops, find("Folder4"), Way::Down)), "Assets0");
+        assert_eq!(step(&stops, find("Assets0"), Way::Down), None);
         assert_eq!(step(&stops, find("Card0"), Way::Left), None);
     }
 }

@@ -16,7 +16,7 @@ dir.create(out, showWarnings = FALSE)
 # The stone's middle is the picture's.
 width <- 232
 height <- 184
-ink <- list(deep = "#171431", glow = "#4A4588", moon = "#F6D684", pages = "#DAD8CF", paper = "#F8F7F2", line = "#474747", mark = "#E8A93A")
+ink <- list(deep = "#171431", glow = "#4A4588", moon = "#EFD5A9", pages = "#DAD8CF", paper = "#F8F7F2", line = "#474747", mark = "#E8A93A")
 
 # A layer of the drawing in one color, its ids its own.
 layer <- function(name, color, at = c(0, 0), size = c(220, 124)) {

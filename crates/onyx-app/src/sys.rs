@@ -1583,6 +1583,92 @@ pub fn picture_at_most(path: &std::path::Path, most: u32) -> Option<(u32, u32, V
     picture_whole(path, most)
 }
 
+/// What a file looks like, as the system's own previews have it: a document's
+/// first page, a film's first frame, no larger than `most` on its longer side.
+/// None for a kind it has no preview of, and nowhere but on Apple's systems.
+/// It waits for the system, so it is asked off the window's thread.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn file_cover(path: &std::path::Path, most: u32) -> Option<(u32, u32, Vec<u8>)> {
+    use block2::RcBlock;
+    use objc2::rc::Retained;
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::msg_send;
+    use objc2_foundation::{NSError, NSSize, NSString, NSURL};
+
+    #[link(name = "QuickLookThumbnailing", kind = "framework")]
+    unsafe extern "C" {}
+    /// A preview of what is in the file, never its icon.
+    const THUMBNAIL: usize = 1 << 2;
+    type Drawn = Option<(u32, u32, Vec<u8>)>;
+
+    let (tell, told) = std::sync::mpsc::channel::<Drawn>();
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        let (request, maker) = (AnyClass::get(c"QLThumbnailGenerationRequest")?, AnyClass::get(c"QLThumbnailGenerator")?);
+        let done = RcBlock::new(move |made: *mut AnyObject, _error: *mut NSError| {
+            // SAFETY: the preview is the system's, whole for as long as this runs.
+            let _ = tell.send((!made.is_null()).then(|| unsafe { cover_pixels(&*made) }).flatten());
+        });
+        // SAFETY: the class's own initializer and method with their own kinds of values; the block is kept by the system until it has run.
+        unsafe {
+            let ask: *mut AnyObject = msg_send![request, alloc];
+            let ask: *mut AnyObject = msg_send![ask, initWithFileAtURL: &*url, size: NSSize::new(most as f64, most as f64), scale: 1.0f64, representationTypes: THUMBNAIL];
+            let ask = Retained::from_raw(ask)?;
+            let maker: *mut AnyObject = msg_send![maker, sharedGenerator];
+            let _: () = msg_send![maker, generateBestRepresentationForRequest: &*ask, completionHandler: &*done];
+        }
+        Some(())
+    })?;
+    told.recv_timeout(std::time::Duration::from_secs(8)).ok().flatten()
+}
+
+#[cfg(target_os = "macos")]
+unsafe fn cover_pixels(made: &objc2::runtime::AnyObject) -> Option<(u32, u32, Vec<u8>)> {
+    use foreign_types::ForeignType as _;
+    /// Quartz's picture, for what the message gives back.
+    #[repr(C)]
+    struct Picture([u8; 0]);
+    // SAFETY: a `CGImageRef` is a pointer to the framework's own struct of this name.
+    unsafe impl objc2::encode::RefEncode for Picture {
+        const ENCODING_REF: objc2::encode::Encoding = objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct("CGImage", &[]));
+    }
+    unsafe extern "C" {
+        fn CGImageRetain(image: *mut std::ffi::c_void) -> *mut std::ffi::c_void;
+    }
+    // SAFETY: the preview's picture is its own; it is kept here for as long as it is read.
+    unsafe {
+        let picture: *mut Picture = objc2::msg_send![made, CGImage];
+        if picture.is_null() {
+            return None;
+        }
+        picture_io::pixels(&core_graphics::image::CGImage::from_ptr(CGImageRetain(picture.cast()) as _))
+    }
+}
+
+#[cfg(target_os = "ios")]
+unsafe fn cover_pixels(made: &objc2::runtime::AnyObject) -> Option<(u32, u32, Vec<u8>)> {
+    #[link(name = "UIKit", kind = "framework")]
+    unsafe extern "C" {
+        fn UIImagePNGRepresentation(image: *mut objc2::runtime::AnyObject) -> *mut objc2_foundation::NSData;
+    }
+    // SAFETY: the preview's picture is its own, and the PNG made of it is let go of with the pool.
+    let bytes = unsafe {
+        let picture: *mut objc2::runtime::AnyObject = objc2::msg_send![made, UIImage];
+        if picture.is_null() {
+            return None;
+        }
+        UIImagePNGRepresentation(picture).as_ref()?.to_vec()
+    };
+    let picture = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let (w, h) = picture.dimensions();
+    Some((w, h, picture.into_raw()))
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn file_cover(_: &std::path::Path, _: u32) -> Option<(u32, u32, Vec<u8>)> {
+    None
+}
+
 /// A picture's width and height as it is shown, from the top of its file:
 /// the two change places where its camera says it stands on its side, as
 /// the pixels of `picture_at_most` do. Every box a picture is drawn in is
@@ -1656,25 +1742,29 @@ mod picture_io {
             if made.is_null() {
                 return None;
             }
-            let picture = CGImage::from_ptr(made as _);
-            let (w, h) = (picture.width(), picture.height());
-            if w == 0 || h == 0 {
-                return None;
-            }
-            let mut context = CGContext::create_bitmap_context(None, w, h, 8, w * 4, &CGColorSpace::create_device_rgb(), kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
-            context.draw_image(CGRect::new(&CGPoint::new(0., 0.), &CGSize::new(w as f64, h as f64)), &picture);
-            let mut rgba = context.data().to_vec();
-            // Straight alpha, as the image crate gives it and the window takes it.
-            for px in rgba.chunks_exact_mut(4) {
-                let a = px[3] as u32;
-                if a != 0 && a != 255 {
-                    for c in &mut px[..3] {
-                        *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
-                    }
+            pixels(&CGImage::from_ptr(made as _))
+        }
+    }
+
+    /// A picture's pixels, straight RGBA.
+    pub fn pixels(picture: &CGImage) -> Option<(u32, u32, Vec<u8>)> {
+        let (w, h) = (picture.width(), picture.height());
+        if w == 0 || h == 0 {
+            return None;
+        }
+        let mut context = CGContext::create_bitmap_context(None, w, h, 8, w * 4, &CGColorSpace::create_device_rgb(), kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        context.draw_image(CGRect::new(&CGPoint::new(0., 0.), &CGSize::new(w as f64, h as f64)), picture);
+        let mut rgba = context.data().to_vec();
+        // Straight alpha, as the image crate gives it and the window takes it.
+        for px in rgba.chunks_exact_mut(4) {
+            let a = px[3] as u32;
+            if a != 0 && a != 255 {
+                for c in &mut px[..3] {
+                    *c = ((*c as u32 * 255 + a / 2) / a).min(255) as u8;
                 }
             }
-            Some((w as u32, h as u32, rgba))
         }
+        Some((w as u32, h as u32, rgba))
     }
 }
 

@@ -155,8 +155,8 @@ impl Library {
 }
 
 /// The categories of each vault's assets pressed in a list of them, whether
-/// each is open, and since when. One never pressed is shut. The Assets card
-/// and the vault's page have one each.
+/// each is open, and since when. One never pressed is open: a list says what
+/// there is unasked. The Assets card and the vault's page have one each.
 #[derive(Default)]
 pub(crate) struct Folds(RefCell<HashMap<(PathBuf, Shelf), Glide>>);
 
@@ -164,19 +164,19 @@ impl Folds {
     /// A category opened, or shut.
     pub fn turn(&self, vault: &Path, of: Shelf) {
         let mut all = self.0.borrow_mut();
-        let at = all.entry((vault.to_path_buf(), of)).or_insert(Glide::rest(0., FOLD_ANIM));
+        let at = all.entry((vault.to_path_buf(), of)).or_insert(Glide::rest(1., FOLD_ANIM));
         at.head(1. - at.to());
     }
 
     /// A category open at once, with no fold drawn.
-    fn open(&self, vault: &Path, of: Shelf) {
+    pub(super) fn open(&self, vault: &Path, of: Shelf) {
         self.0.borrow_mut().insert((vault.to_path_buf(), of), Glide::rest(1., FOLD_ANIM));
     }
 
     /// Whether a category is open, and how much of its files shows: 1 open, 0
     /// shut, between the two on its way.
     pub fn at(&self, vault: &Path, of: Shelf) -> (bool, f32) {
-        self.0.borrow().get(&(vault.to_path_buf(), of)).map_or((false, 0.), |at| (at.to() > 0., at.now()))
+        self.0.borrow().get(&(vault.to_path_buf(), of)).map_or((true, 1.), |at| (at.to() > 0., at.now()))
     }
 }
 
@@ -262,23 +262,28 @@ impl Shell {
         if self.library.kept.is_none() {
             self.library.kept = Some(crate::pictures::Kept::new(cx));
         }
+        let held = self.hand_covers();
         let Some(root) = self.vault_root().map(Path::to_path_buf) else {
             self.library.set(Vec::new());
             return;
         };
         self.library.root = root.clone();
         let task = cx.background_spawn(async move {
-            vault::asset_files(&root)
+            let files = vault::asset_files(&root)
                 .into_iter()
                 .map(|p| {
                     let of = FileType::of(&p);
                     (p, of)
                 })
-                .collect::<Vec<_>>()
+                .collect::<Vec<_>>();
+            // What was drawn of one written since is drawn anew.
+            let stale: Vec<PathBuf> = held.into_iter().filter(|(p, at)| std::fs::metadata(p).and_then(|m| m.modified()).ok() != *at).map(|(p, _)| p).collect();
+            (files, stale)
         });
         cx.spawn(async move |this, cx| {
-            let files = task.await;
+            let (files, stale) = task.await;
             let _ = this.update(cx, |s, cx| {
+                s.hand_covers_stale(&stale, cx);
                 let here: HashSet<&Path> = files.iter().map(|(f, _)| f.as_path()).collect();
                 s.library.thumbs.retain(|p, _| here.contains(p.as_path()));
                 s.library.set(files);
@@ -373,12 +378,11 @@ impl Shell {
     }
 
     /// Each picture's square not drawn yet, drawn off the main thread, two
-    /// at a time (`pictures::DECODING`), and only while the Assets card or the
-    /// vault's page is open with its pictures: a vault opened on its notes
-    /// reads none.
+    /// at a time (`pictures::DECODING`), and only while the Assets card is open
+    /// with its pictures: a vault opened on its notes reads none.
     pub(crate) fn draw_thumbs(&mut self, cx: &mut Context<Self>) {
         let Some(root) = self.vault_root() else { return };
-        let out = |shelf: Shelf| (self.side_view == SideView::Assets && self.library.folds.at(root, shelf).0) || self.home.shows(root, shelf);
+        let out = |shelf: Shelf| self.side_view == SideView::Assets && self.library.folds.at(root, shelf).0;
         let wanted: Vec<PathBuf> = self.library.files.iter().filter(|(p, k)| *k == FileType::Picture && !is_svg(p) && !self.library.thumbs.contains_key(p) && out(self.library.shelf(p))).map(|(p, _)| p.clone()).collect();
         for path in wanted {
             self.library.thumbs.insert(path.clone(), None);
@@ -900,7 +904,14 @@ impl Shell {
             .into_any_element()
     }
 
-    /// A picture's small square, in the Assets card and on the vault's page.
+    /// A picture that is a drawing, whole in a box of a size, for the vault's
+    /// page: drawn by the assets' own and let go of with them.
+    pub(crate) fn drawing(&self, path: &Path, w: f32, h: f32) -> AnyElement {
+        let Some(kept) = self.library.kept.as_ref() else { return div().into_any_element() };
+        img(crate::pictures::through(kept, ImageSource::Resource(Resource::Path(path.to_path_buf().into())), 420)).w(px(w)).h(px(h)).object_fit(ObjectFit::Contain).into_any_element()
+    }
+
+    /// A picture's small square, in the Assets card.
     pub(crate) fn square(&self, path: &Path, theme: &gpui_component::Theme) -> AnyElement {
         let square: AnyElement = if let Some(kept) = self.library.kept.as_ref().filter(|_| is_svg(path)) {
             img(crate::pictures::through(kept, ImageSource::Resource(Resource::Path(path.to_path_buf().into())), THUMB_PX)).size_full().object_fit(ObjectFit::Contain).into_any_element()
@@ -1019,7 +1030,10 @@ impl Shell {
     /// A choice on an asset's menu.
     pub(crate) fn asset_pick(&mut self, id: &str, path: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         match id {
-            "rename" => self.start_rename(path, self.menu_at, window, cx),
+            "rename" => {
+                self.to_its_tile(&path);
+                self.start_rename(path, self.menu_at, window, cx)
+            }
             "open" => self.open_asset(path, window, cx),
             "insert" => self.insert_asset(path, window, cx),
             id if id.starts_with("use") => self.show_use(id, window, cx),
