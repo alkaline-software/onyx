@@ -321,7 +321,9 @@ Drawn by one file (`shell/contents.rs`, `Front`) in the main window at every wid
 
 The sidebar beside the page has every folder and note by name, so the page has what a list of names has not: how they look (`shell/contents/piles.rs`, chosen by the person from five, December 28, 2026, after Quiet's folders of cards). The garden is not on it; it stands on the page before there is a vault, and beside an empty tree.
 
-- **A folder is a pile of paper**, the note written last in it, at any depth, on top (`Read::newest`), and one or two sheets under that where it holds more, each pile lying its own way (`LIE`). Its name is under it with its icon and how many notes it holds. One with nothing in it is a sheet's outline. The notes in no folder are a pile too, Loose Notes, last but for the assets, whose sheet is six of their pictures; its page is the vault's own folder's (`Page::folder` is the vault). In a vault with no folders the notes lie by themselves.
+- **A folder is a pile of paper**, the note written last in it, at any depth, on top (`Read::newest`), and one or two sheets under that where it holds more, each pile lying its own way (`LIE`). Its name is under it with its icon and how many notes it holds. One with nothing in it is a sheet's outline.
+- **A note in no folder** lies on the page by itself, one sheet, after the folders.
+- **The assets are no paper.** They lie in a tray sunk in the page, the last thing on it, as wide as the column (`Front::tray`): their name and how many at its left, and beside it as many as it holds whole, pictures as themselves first and other files as their icons. It is one press, to their page, and is not there in a vault with none.
 - **A sheet shows** the note's title, its first words, its first picture in the vault (`first::picture`; a drawing, SVG, is passed over) and its day: three lines over a picture, else as much as there is room for.
 - **Those written last come first** (`Page::order`), folders by what is on top. The sidebar keeps the names' order.
 - **As many as the column holds** (`Grid`), each from 164 to 236 wide, the last of a row ending where the column does, 1320 at most.
@@ -330,7 +332,7 @@ The sidebar beside the page has every folder and note by name, so the page has w
 - **What a sheet shows is read for the sheets in sight** (`Faces`): the frame asks, the reading and the drawing small of pictures are off the window's thread, and each comes in where it stands. Sixty pictures are kept at most.
 - The lower sheets are two drawings turned and scaled as they are painted: as paths they cost a pass over the window at each frame and a picture of its size.
 
-Tried and dropped: an onyx stone on each pile, in the drawing of the page, which drew the eye more than the notes did; and a Mac's page as the iPhone's made wide, a band of garden over cards and two lists, which said what the sidebar says and left most of the page bare.
+Tried and dropped: the notes in no folder as a pile and the assets as another, which read as two folders more; an onyx stone on each pile, in the drawing of the page, which drew the eye more than the notes did; and a Mac's page as the iPhone's made wide, a band of garden over cards and two lists, which said what the sidebar says and left most of the page bare.
 
 Tried and dropped, on every device: the vaults as a row of tabs over a frame split into notes and assets, each with a scroller of its own, New Folder and New Note as two wide buttons under it and the container's name in the corner, which was the page on a Mac and an iPad until December 2026: boxes in a box, and a container chosen in one place and its vaults in another.
 

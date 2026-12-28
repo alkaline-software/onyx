@@ -1,7 +1,8 @@
 //! The page as a Mac's main window has it: each folder a pile of paper with
 //! the note written last on top, as wide as the window has room for, and a
-//! note by itself one sheet (`docs/window.md`, The vault's page). The sidebar
-//! beside it has the names; here is how they look.
+//! note by itself one sheet (`docs/window.md`, The vault's page). The assets
+//! are no paper: they lie in a tray sunk in the page. The sidebar beside it has
+//! the names; here is how they look.
 //!
 //! A sheet shows the note's title, its first words and its first picture.
 //! Those are read, and the pictures drawn small, off the window's thread, for
@@ -142,9 +143,6 @@ pub(in crate::shell) fn small(path: &Path) -> Option<Arc<RenderImage>> {
 #[derive(Clone, Copy)]
 enum Thing<'a> {
     Folder(&'a Entry),
-    /// The notes in no folder, where there are folders.
-    Loose,
-    Assets,
     Note(&'a Entry),
 }
 
@@ -186,16 +184,21 @@ impl Grid {
     }
 }
 
-/// The two grids of a page, the piles and the notes by themselves, `notes`
-/// first where there is no folder over them.
-fn grids(col: &Col, from: f32, piles: usize, notes: usize, notes_first: bool) -> (Grid, Grid) {
-    if notes_first {
-        let sheets = Grid::of(col, from, false, notes);
-        (Grid::of(col, sheets.end(), true, piles), sheets)
-    } else {
-        let heaps = Grid::of(col, from, true, piles);
-        (heaps, Grid::of(col, heaps.end(), false, notes))
-    }
+/// How tall the assets' tray is, the room it has over it besides that under a sheet, its own room round what
+/// lies in it, a tile's size and the room between two, and the least its name has.
+const TRAY: f32 = 92.;
+const TRAY_OVER: f32 = 6.;
+const TRAY_IN: f32 = 12.;
+const TILE: (f32, f32) = (92., 68.);
+const TILE_GAP: f32 = 8.;
+const TRAY_NAME: f32 = 128.;
+
+/// Where a page's parts stand: its piles, its notes, each by itself, and last
+/// the assets' tray, where it has one.
+fn parts(col: &Col, from: f32, piles: usize, tray: bool, notes: usize) -> (Grid, Grid, Option<f32>) {
+    let heaps = Grid::of(col, from, true, piles);
+    let sheets = Grid::of(col, heaps.end(), false, notes);
+    (heaps, sheets, tray.then(|| sheets.end() + if notes > 0 { TRAY_OVER } else { 0. }))
 }
 
 /// How the sheets under the top one lie: turned so far, in degrees, and moved.
@@ -216,29 +219,14 @@ fn lying(g: &Grid, (turn, x, y): (f32, f32, f32), paper: Hsla, edge: Hsla) -> [S
 // -- drawing them -------------------------------------------------------------
 
 impl Front<'_> {
-    /// The notes in no folder, on a page of their own.
-    fn is_loose(&self, at: &Option<PathBuf>) -> bool {
-        at.is_some() && at.as_deref() == self.root()
-    }
-
     /// What a page has: its piles, and its notes by themselves, those written
     /// last first. Set in order once for what was read of the vault.
     fn things(&self, at: &Option<PathBuf>) -> (Vec<Thing<'_>>, Vec<Thing<'_>>) {
         let Some(tree) = self.tree else { return Default::default() };
         let entry = at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree);
         let (folds, files) = parted(entry);
-        let folds = if self.is_loose(at) { &[] } else { folds };
         let order = self.page.order(at, self.read.as_ref(), folds, files);
-        let mut piles: Vec<Thing> = order.0.iter().map(|ix| Thing::Folder(&folds[*ix])).collect();
-        let heap = at.is_none() && !folds.is_empty();
-        if heap && !files.is_empty() {
-            piles.push(Thing::Loose);
-        }
-        // None is there before there is one: the sidebar has where they go.
-        if at.is_none() && self.assets.as_ref().is_some_and(|a| a.1 > 0) {
-            piles.push(Thing::Assets);
-        }
-        (piles, if heap { Vec::new() } else { order.1.iter().map(|ix| Thing::Note(&files[*ix])).collect() })
+        (order.0.iter().map(|ix| Thing::Folder(&folds[*ix])).collect(), order.1.iter().map(|ix| Thing::Note(&files[*ix])).collect())
     }
 
     /// Where a page's piles and sheets begin.
@@ -246,9 +234,10 @@ impl Front<'_> {
         TOP + self.s.title_h() + UNDER_TITLE
     }
 
-    fn laid(&self, at: &Option<PathBuf>, piles: usize, notes: usize) -> (Grid, Grid) {
-        let first = at.is_none() && self.tree.is_some_and(|t| parted(t).0.is_empty());
-        grids(&self.col, self.below_title(), piles, notes, first)
+    fn laid(&self, at: &Option<PathBuf>, piles: usize, notes: usize) -> (Grid, Grid, Option<f32>) {
+        // None is there before there is one: the sidebar has where they go.
+        let tray = at.is_none() && self.assets.as_ref().is_some_and(|a| a.1 > 0);
+        parts(&self.col, self.below_title(), piles, tray, notes)
     }
 
     pub(super) fn piles_page(&self, at: &Option<PathBuf>, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
@@ -259,7 +248,7 @@ impl Front<'_> {
             self.scrollers.name(&scroll);
         }
         let (piles, notes) = self.things(at);
-        let (heaps, sheets) = self.laid(at, piles.len(), notes.len());
+        let (heaps, sheets, tray) = self.laid(at, piles.len(), notes.len());
         if shows {
             self.keep_pile_named(&piles, &notes, &heaps, &sheets);
         }
@@ -269,9 +258,9 @@ impl Front<'_> {
             let head = match at {
                 None => div().absolute().left_0().w_full().top(px(TOP)).h(px(self.s.title_h())).child(self.title(shows, window, cx)),
                 Some(path) => {
-                    let (icon, name) = if self.is_loose(at) { (Icon::default().path("icons/notes.svg").with_size(px(self.s.head_icon)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element(), t("Loose Notes").to_string()) } else { (folder_icon(path, self.s.head_icon, &theme, cx), vault_name(path)) };
+                    let (icon, name) = (folder_icon(path, self.s.head_icon, &theme, cx), vault_name(path));
                     let tall = self.s.head.1;
-                    div().absolute().left_0().w_full().top(px(MIDDLE - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, !self.is_loose(at), shows, &theme))
+                    div().absolute().left_0().w_full().top(px(MIDDLE - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, true, shows, &theme))
                 }
             };
             out.push(head.into_any_element());
@@ -285,12 +274,14 @@ impl Front<'_> {
                     standing = standing.child(self.pile(all[ix], ix, grid, read, shows, &theme, cx));
                 }
             }
+            if let Some(y) = tray.filter(|y| sight.sees(*y, TRAY)) {
+                standing = standing.children(self.tray(y, shows, &theme));
+            }
             out.push(crate::widgets::page_in(format!("{}-piles-{}", self.key, tree.path.display()), standing));
         }
-        let mut tall = heaps.end().max(sheets.end());
-        let nothing = notes.is_empty() && piles.iter().all(|p| matches!(p, Thing::Assets));
-        if nothing {
-            let from = heaps.end() + if piles.is_empty() { 90. } else { 10. };
+        let mut tall = tray.map_or(sheets.end(), |y| y + TRAY + 8.);
+        if piles.is_empty() && notes.is_empty() {
+            let from = tray.map_or(self.below_title() + 90., |y| y + TRAY + 40.);
             tall = from + 60.;
             out.push(div().absolute().left_0().w_full().top(px(from)).flex().justify_center().child(self.says(t("Folders and notes go here…"), &theme)).into_any_element());
         }
@@ -302,7 +293,7 @@ impl Front<'_> {
         let naming = self.naming.borrow();
         let Some((path, _)) = naming.as_ref() else { return };
         for (all, grid) in [(piles, heaps), (notes, sheets)] {
-            if let Some(ix) = all.iter().position(|t| matches!(t, Thing::Folder(e) | Thing::Note(e) if e.path == *path)) {
+            if let Some(ix) = all.iter().position(|(Thing::Folder(e) | Thing::Note(e))| e.path == *path) {
                 self.named.set(Some((grid.place(ix).1, grid.tall)));
             }
         }
@@ -311,20 +302,11 @@ impl Front<'_> {
     /// A pile with its folder's name under it, or a note's sheet by itself.
     #[allow(clippy::too_many_arguments)]
     fn pile(&self, thing: Thing, ix: usize, g: &Grid, read: &Read, shows: bool, theme: &Theme, cx: &mut App) -> AnyElement {
-        let Some(root) = self.root() else { return div().into_any_element() };
         let (x, y) = g.place(ix);
         let muted = theme.muted_foreground;
-        let sign = |name: &'static str| Icon::default().path(name).with_size(px(16.)).flex_shrink_0().text_color(muted).into_any_element();
-        let assets = self.assets_dir().unwrap_or_default();
         // What it is, the note on top, what its name wears, and how many it holds.
         let (path, top, icon, name, count) = match thing {
             Thing::Folder(e) => (e.path.as_path(), read.newest.get(&e.path).map(PathBuf::as_path), Some(folder_icon(&e.path, 16., theme, cx)), e.name.clone(), self.page.holds(e)),
-            Thing::Loose => {
-                let files = self.tree.map_or(&[][..], |t| parted(t).1);
-                let newest = files.iter().filter_map(|f| Some((read.times.get(&f.path)?, f.path.as_path()))).max_by(|a, b| a.0.cmp(b.0).then_with(|| b.1.cmp(a.1)));
-                (root, newest.map(|n| n.1), Some(sign("icons/notes.svg")), t("Loose Notes").to_string(), files.len())
-            }
-            Thing::Assets => (assets.as_path(), None, Some(sign("icons/image.svg")), t("Assets").to_string(), self.assets.as_ref().map_or(0, |a| a.1)),
             Thing::Note(e) => (e.path.as_path(), Some(e.path.as_path()), None, String::new(), 1),
         };
         let alone = matches!(thing, Thing::Note(_));
@@ -338,13 +320,9 @@ impl Front<'_> {
         let under = if alone { 0 } else { count.saturating_sub(1).min(2) };
         let lie = LIE[ix % LIE.len()];
         let (paper, line) = (card_ground(theme), theme.border);
-        let press = match thing {
-            Thing::Note(e) => Ask::Open(e.path.clone()),
-            _ => Ask::Go(Some(path.to_path_buf())),
-        };
-        let menus = matches!(thing, Thing::Folder(_) | Thing::Note(_));
-        let into = matches!(thing, Thing::Folder(_)).then(|| path.to_path_buf());
-        let field = if shows && menus { self.field(path) } else { None };
+        let press = if alone { Ask::Open(path.to_path_buf()) } else { Ask::Go(Some(path.to_path_buf())) };
+        let into = (!alone).then(|| path.to_path_buf());
+        let field = if shows { self.field(path) } else { None };
         let (field, title) = if alone { (None, field) } else { (field, None) };
         let (open, menu, asked) = (self.on.clone(), self.on.clone(), path.to_path_buf());
         let ink = if dark { black() } else { theme.foreground };
@@ -360,10 +338,7 @@ impl Front<'_> {
             .border_color(edge)
             // A folder with nothing in it is a place for paper, and no paper.
             .when(alone || count > 0, |d| d.bg(ground).shadow(vec![shadow(9., 22., -9., if dark { 0.5 } else { 0.13 }), shadow(1., 2., 0., if dark { 0.25 } else { 0.05 })]))
-            .map(|d| match thing {
-                Thing::Assets => d.children(self.contact(g, theme)),
-                _ => d.children(top.map(|note| self.sheet(note, read, title, ground, theme))),
-            });
+            .children(top.map(|note| self.sheet(note, read, title, ground, theme)));
         let el = div()
             .id(ElementId::Name(light.clone().into()))
             .absolute()
@@ -379,11 +354,9 @@ impl Front<'_> {
             })
             .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
                 swallow_click(window, cx);
-                if menus {
-                    menu(Ask::Menu(asked.clone(), ev.position), window, cx);
-                }
+                menu(Ask::Menu(asked.clone(), ev.position), window, cx);
             })
-            .when_some(self.drags.filter(|_| menus), |d, drag| d.on_drag(drag(path), |drag: &TreeDrag, _, _, cx| cx.new(|_| drag.clone())))
+            .when_some(self.drags, |d, drag| d.on_drag(drag(path), |drag: &TreeDrag, _, _, cx| cx.new(|_| drag.clone())))
             // They come out a little as the pointer is on them.
             .children(lie[2 - under..].iter().flat_map(|(turn, x, y)| lying(g, (turn * (1. + 0.6 * by), x * (1. + 0.9 * by), *y), paper, line)))
             .child(sheet)
@@ -444,51 +417,77 @@ impl Front<'_> {
             .into_any_element()
     }
 
-    /// The assets' sheet: the first of their pictures, six to it.
-    fn contact(&self, g: &Grid, theme: &Theme) -> Vec<AnyElement> {
-        const IN: f32 = 8.;
-        const GAP: f32 = 5.;
-        let shelves = self.assets.map_or(&[][..], |a| a.0);
-        let pictures: Vec<&PathBuf> = shelves.iter().flat_map(|(_, files)| files).filter(|(p, of)| *of == FileType::Picture && !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"))).map(|(p, _)| p).take(6).collect();
-        if pictures.is_empty() {
-            return vec![div().size_full().flex().items_center().justify_center().child(Icon::default().path("icons/image.svg").with_size(px(30.)).text_color(theme.muted_foreground.opacity(0.7))).into_any_element()];
-        }
-        let (w, h) = (((g.each - 2. - 2. * IN - GAP) / 2.).floor(), ((g.sheet - 2. - 2. * IN - 2. * GAP) / 3.).floor());
-        pictures
-            .iter()
-            .enumerate()
-            .map(|(ix, path)| {
-                let drawn = self.faces.and_then(|faces| faces.borrow_mut().picture(path));
-                div()
-                    .absolute()
-                    .left(px(IN + (ix % 2) as f32 * (w + GAP)))
-                    .top(px(IN + (ix / 2) as f32 * (h + GAP)))
-                    .w(px(w))
-                    .h(px(h))
-                    .rounded(px(4.))
-                    .bg(theme.foreground.opacity(0.05))
-                    .children(drawn.map(|drawn| super::super::library::fade_keyed(format!("contact-{}", path.display()), img(drawn).size_full().rounded(px(4.)).object_fit(ObjectFit::Cover))))
-                    .into_any_element()
-            })
-            .collect()
+    /// The assets: a tray sunk in the page, their name at its left and as many
+    /// of them beside it as it holds whole, a picture as itself and any other
+    /// file as its icon. All of it is one press, to their page.
+    fn tray(&self, y: f32, shows: bool, theme: &Theme) -> Option<AnyElement> {
+        let (dir, (shelves, count, _)) = (self.assets_dir()?, self.assets?);
+        let col = &self.col;
+        let light = format!("{}-tray", self.key);
+        let held = self.stands_on(false, &dir) && shows;
+        let by = lit(&light).max(crate::widgets::chosen(&light, held));
+        let ink = theme.foreground;
+        let dark = theme.mode.is_dark();
+        let ground = ink.opacity(if dark { 0.045 } else { 0.035 } + 0.03 * by);
+        let fits = (((col.wide - 2. * TRAY_IN - TRAY_NAME + TILE_GAP) / (TILE.0 + TILE_GAP)) as usize).min(12);
+        let tile = |(path, of): &(PathBuf, FileType)| {
+            let picture = *of == FileType::Picture && !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg"));
+            let drawn = if picture { self.faces.and_then(|faces| faces.borrow_mut().picture(path)) } else { None };
+            div()
+                .w(px(TILE.0))
+                .h(px(TILE.1))
+                .flex_shrink_0()
+                .rounded(px(6.))
+                .bg(ink.opacity(0.05))
+                .flex()
+                .items_center()
+                .justify_center()
+                .children((!picture).then(|| crate::file_icons::of_file(&vault_name(path), dark, 26.)))
+                .children(drawn.map(|drawn| super::super::library::fade_keyed(format!("tray-{}", path.display()), img(drawn).size_full().rounded(px(6.)).object_fit(ObjectFit::Cover))))
+        };
+        // The pictures first, which say the most.
+        let files = shelves.iter().flat_map(|(_, files)| files);
+        let (pictures, rest): (Vec<_>, Vec<_>) = files.partition(|(_, of)| *of == FileType::Picture);
+        let open = self.on.clone();
+        Some(
+            h_flex()
+                .id(ElementId::Name(light.clone().into()))
+                .absolute()
+                .left(px(col.left))
+                .top(px(y))
+                .w(px(col.wide))
+                .h(px(TRAY))
+                .px(px(TRAY_IN))
+                .rounded(px(12.))
+                .bg(ground)
+                .cursor_pointer()
+                .child(hover_layer(light))
+                .on_mouse_down(MouseButton::Right, |_, window, cx| swallow_click(window, cx))
+                .on_click(move |_, window, cx| {
+                    swallow_click(window, cx);
+                    open(Ask::Go(Some(dir.clone())), window, cx);
+                })
+                .child(
+                    v_flex().flex_1().min_w(px(TRAY_NAME - TRAY_IN)).pl(px(4.)).gap(px(3.)).child(h_flex().gap(px(8.)).child(Icon::default().path("icons/image.svg").with_size(px(17.)).flex_shrink_0().text_color(theme.muted_foreground)).child(div().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(t("Assets")))).child(div().pl(px(25.)).text_size(px(self.s.small)).text_color(theme.muted_foreground).child(count.to_string())),
+                )
+                .child(h_flex().flex_shrink_0().gap(px(TILE_GAP)).children(pictures.into_iter().chain(rest).take(fits).map(tile)))
+                .into_any_element(),
+        )
     }
 
     /// Everywhere the keys can stand on a page of piles.
     pub(super) fn pile_stops(&self, at: &Option<PathBuf>) -> Vec<Stop> {
         let (piles, notes) = self.things(at);
-        let (heaps, sheets) = self.laid(at, piles.len(), notes.len());
+        let (heaps, sheets, tray) = self.laid(at, piles.len(), notes.len());
         let mut out: Vec<Stop> = Vec::new();
         for (grid, all) in [(heaps, piles), (sheets, notes)] {
-            out.extend(all.iter().enumerate().filter_map(|(ix, thing)| {
-                let path = match thing {
-                    Thing::Folder(e) | Thing::Note(e) => e.path.clone(),
-                    Thing::Loose => self.root()?.to_path_buf(),
-                    Thing::Assets => self.assets_dir()?,
-                };
+            out.extend(all.iter().enumerate().map(|(ix, thing)| {
+                let (Thing::Folder(e) | Thing::Note(e)) = thing;
                 let (x, y) = grid.place(ix);
-                Some(Stop { path, card: matches!(thing, Thing::Note(_)), at: [x, y, grid.each, grid.tall] })
+                Stop { path: e.path.clone(), card: matches!(thing, Thing::Note(_)), at: [x, y, grid.each, grid.tall] }
             }));
         }
+        out.extend(tray.zip(self.assets_dir()).map(|(y, path)| Stop { path, card: false, at: [self.col.left, y, self.col.wide, TRAY] }));
         out.sort_by(|a, b| a.at[1].total_cmp(&b.at[1]).then(a.at[0].total_cmp(&b.at[0])));
         out
     }
@@ -496,7 +495,7 @@ impl Front<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{grids, Faces, KEPT};
+    use super::{parts, Faces, KEPT};
     use crate::shell::contents::{Col, PILES};
     use std::path::Path;
     use std::time::{Duration, SystemTime};
@@ -505,8 +504,8 @@ mod tests {
     fn piles_fill_the_column_at_every_width() {
         for page in (360..2600).step_by(23) {
             let col = Col::of(page as f32, false, &PILES);
-            let (heaps, sheets) = grids(&col, 90., 7, 5, false);
-            assert!(sheets.y >= heaps.end() && heaps.each >= 120., "{page}: {heaps:?}");
+            let (heaps, sheets, tray) = parts(&col, 90., 7, true, 5);
+            assert!(sheets.y >= heaps.end() && tray.is_some_and(|y| y >= sheets.end()) && heaps.each >= 120., "{page}: {heaps:?}");
             for grid in [heaps, sheets] {
                 for ix in 0..grid.count {
                     let (x, y) = grid.place(ix);

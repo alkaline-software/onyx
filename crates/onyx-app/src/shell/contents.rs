@@ -606,13 +606,9 @@ pub(super) fn entry_at<'a>(tree: &'a Entry, path: &Path) -> Option<&'a Entry> {
 }
 
 /// The page to show for the one asked: itself while its folder is there,
-/// else the nearest one over it that is, else the vault's own. The vault's
-/// folder itself is the page of the notes in no folder (`piles.rs`).
+/// else the nearest one over it that is, else the vault's own.
 pub(super) fn standing(tree: &Entry, at: Option<PathBuf>) -> Option<PathBuf> {
     let mut at = at?;
-    if at == tree.path {
-        return Some(at);
-    }
     while at != tree.path {
         if entry_at(tree, &at).is_some() {
             return Some(at);
@@ -874,7 +870,7 @@ impl Front<'_> {
         let assets = self.assets_dir();
         let stands = |of: Option<PathBuf>| if of.is_some() && of == assets { of } else { standing(tree, of) };
         let at = stands(self.page.folder());
-        self.page.set_up(at.as_ref().filter(|a| Some(*a) != assets.as_ref() && **a != tree.path).and_then(|a| a.parent()).filter(|p| *p != tree.path).map(Path::to_path_buf));
+        self.page.set_up(at.as_ref().filter(|a| Some(*a) != assets.as_ref()).and_then(|a| a.parent()).filter(|p| *p != tree.path).map(Path::to_path_buf));
         self.named.set(None);
         let turn = self.page.turn().map(|(was, t)| (stands(was), t)).filter(|(was, _)| *was != at);
         let Some((was, t)) = turn else {
@@ -1669,8 +1665,7 @@ mod tests {
         assert_eq!(at("/v/a/b"), Some(PathBuf::from("/v/a/b")));
         assert_eq!(at("/v/a/gone/deep"), Some(PathBuf::from("/v/a")));
         assert_eq!(at("/v/gone"), None);
-        // The vault's own folder is the page of the notes in no folder.
-        assert_eq!(at("/v"), Some(PathBuf::from("/v")));
+        assert_eq!(at("/v"), None);
         assert_eq!(at("/elsewhere"), None);
         assert_eq!(notes_in(&tree), 2);
         assert!(entry_at(&tree, Path::new("/v/a/b")).is_some());

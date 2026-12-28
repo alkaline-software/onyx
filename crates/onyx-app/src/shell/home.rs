@@ -135,9 +135,6 @@ impl Shell {
         }
         let root = self.vault_root()?;
         let at = self.home.folder()?;
-        if at == root {
-            return Some(None);
-        }
         Some(at.parent().filter(|p| *p != root && at != vault::assets(root)).map(Path::to_path_buf))
     }
 
@@ -377,8 +374,7 @@ impl Shell {
             let Some(to) = step(&stops, at, way).map(|ix| stops[ix].clone()) else { return };
             self.front(cx, |front, _| front.show(&to));
             // The file the keys stand on is the one chosen, as in the tree.
-            // The assets and the vault itself are no file of the tree's.
-            if to.path.is_dir() && self.vault_root().is_some_and(|r| to.path == r || to.path.starts_with(vault::own(r))) {
+            if to.path.is_dir() && self.vault_root().is_some_and(|r| to.path.starts_with(vault::own(r))) {
                 self.choice.marked.clear();
             } else {
                 self.choose(&to.path, cx);
@@ -529,7 +525,7 @@ impl Shell {
             let assets = self.vault_root().is_some_and(|r| vault::assets(r) == *path);
             let show = part(folder) * if piles { passed_title(y(folder), garden) } else { passed_head(y(folder)) };
             if show > 0.004 {
-                let name = if assets { t("Assets").to_string() } else if self.vault_root() == Some(path.as_path()) { t("Loose Notes").to_string() } else { vault_name(path) };
+                let name = if assets { t("Assets").to_string() } else { vault_name(path) };
                 row = row.child(line(show).child(div().min_w_0().truncate().text_size(px(text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name)));
             }
         }
