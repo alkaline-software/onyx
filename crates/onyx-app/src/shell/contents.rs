@@ -32,6 +32,10 @@ use onyx_core::preview::FileType;
 use onyx_core::shelves::Shelf;
 use onyx_core::vault::{self, Entry};
 
+mod piles;
+
+pub(super) use piles::{small, Faces, Want, MIDDLE, NAME as PILE_NAME};
+
 use super::library::{shelf_icon, shelf_title, vault_badge, vault_name, Folds, Listed};
 use super::{edge_fade, garden, TreeDrag};
 use crate::i18n::t;
@@ -63,6 +67,8 @@ pub(crate) struct Sizes {
     /// Whether the page is a low one, whose garden stands less tall; the room
     /// under it, and the greeting where that has a line.
     low: bool,
+    /// Whether the folders are piles of paper (`piles.rs`): a Mac's window's.
+    pub piles: bool,
     under: f32,
     greet: Line,
     /// The title: the room over its two lines, between them and under them,
@@ -114,6 +120,7 @@ pub(crate) const FINGER: Sizes = Sizes {
     widest: 1000.,
     two: 560.,
     low: false,
+    piles: false,
     under: 8.,
     greet: Line(24., 42.),
     title: [9., 7., 11.],
@@ -145,7 +152,7 @@ pub(crate) const FINGER: Sizes = Sizes {
     say: 17.,
 };
 
-/// A pointer's, in the main window.
+/// A pointer's.
 pub(crate) const POINTER: Sizes = Sizes {
     side: 20.,
     out: 10.,
@@ -153,6 +160,7 @@ pub(crate) const POINTER: Sizes = Sizes {
     widest: 920.,
     two: 520.,
     low: false,
+    piles: false,
     under: 6.,
     greet: Line(20., 34.),
     title: [7., 5., 8.],
@@ -183,6 +191,10 @@ pub(crate) const POINTER: Sizes = Sizes {
     head_room: [18., 10.],
     say: 16.,
 };
+
+/// A pointer's, in the main window.
+/// A folder's heading, and the assets', stands on the line of the title's name.
+pub(crate) const PILES: Sizes = Sizes { widest: 1320., piles: true, head_room: [MIDDLE - POINTER.head.1 / 2., 16.], ..POINTER };
 
 /// The menu bar note's, whose card is small.
 pub(crate) const SMALL: Sizes = Sizes {
@@ -317,6 +329,8 @@ struct Last {
 pub(crate) struct Read {
     times: HashMap<PathBuf, SystemTime>,
     last: Vec<Last>,
+    /// The note written last in each folder, at any depth.
+    newest: HashMap<PathBuf, PathBuf>,
 }
 
 impl Read {
@@ -352,7 +366,14 @@ impl Read {
                 Last { path: path.clone(), at, words }
             })
             .collect();
-        Self { times, last }
+        let mut top: HashMap<&Path, (&PathBuf, SystemTime)> = HashMap::new();
+        for (path, at) in &times {
+            for folder in path.ancestors().skip(1) {
+                top.entry(folder).and_modify(|had| if order(&(path, *at), had).is_lt() { *had = (path, *at) }).or_insert((path, *at));
+            }
+        }
+        let newest = top.into_iter().map(|(folder, (note, _))| (folder.to_path_buf(), note.clone())).collect();
+        Self { last, newest, times }
     }
 }
 
@@ -435,7 +456,13 @@ pub(crate) struct Page {
     /// How many notes each folder drawn holds at any depth, counted once a
     /// tree (`tree_changed`).
     counts: RefCell<HashMap<PathBuf, usize>>,
+    /// Each page's folders and notes, those written last first, for what was
+    /// read of the vault then.
+    orders: RefCell<HashMap<Option<PathBuf>, (usize, Order)>>,
 }
+
+/// The folders of a page and its notes, by their places in the tree.
+type Order = Rc<(Vec<usize>, Vec<usize>)>;
 
 impl Page {
     /// A folder's page, or the vault's own.
@@ -541,6 +568,27 @@ impl Page {
     /// The tree read anew: what was counted of it is counted again.
     pub(crate) fn tree_changed(&self) {
         self.counts.borrow_mut().clear();
+        self.orders.borrow_mut().clear();
+    }
+
+    fn order(&self, at: &Option<PathBuf>, read: Option<&Arc<Read>>, folds: &[Entry], files: &[Entry]) -> Order {
+        let of = read.map_or(0, |r| Arc::as_ptr(r) as usize);
+        if let Some((was, order)) = self.orders.borrow().get(at) {
+            if *was == of && (order.0.len(), order.1.len()) == (folds.len(), files.len()) {
+                return order.clone();
+            }
+        }
+        let by = |all: &[Entry], at: &dyn Fn(&Entry) -> Option<SystemTime>| {
+            let when: Vec<Option<SystemTime>> = all.iter().map(at).collect();
+            let mut order: Vec<usize> = (0..all.len()).collect();
+            // Of one time, or none, as the tree has them.
+            order.sort_by(|a, b| when[*b].cmp(&when[*a]));
+            order
+        };
+        let written = |path: &Path| read.and_then(|r| r.times.get(path)).copied();
+        let order = Rc::new((by(folds, &|e| read.and_then(|r| r.newest.get(&e.path)).and_then(|n| written(n))), by(files, &|e| written(&e.path))));
+        self.orders.borrow_mut().insert(at.clone(), (of, order.clone()));
+        order
     }
 
     /// How many notes a folder holds, at any depth.
@@ -558,9 +606,13 @@ pub(super) fn entry_at<'a>(tree: &'a Entry, path: &Path) -> Option<&'a Entry> {
 }
 
 /// The page to show for the one asked: itself while its folder is there,
-/// else the nearest one over it that is, else the vault's own.
+/// else the nearest one over it that is, else the vault's own. The vault's
+/// folder itself is the page of the notes in no folder (`piles.rs`).
 pub(super) fn standing(tree: &Entry, at: Option<PathBuf>) -> Option<PathBuf> {
     let mut at = at?;
+    if at == tree.path {
+        return Some(at);
+    }
     while at != tree.path {
         if entry_at(tree, &at).is_some() {
             return Some(at);
@@ -789,6 +841,10 @@ pub(crate) struct Front<'a> {
     pub coming: Option<PathBuf>,
     /// A name being written where it stands.
     pub naming: RefCell<Option<(PathBuf, AnyElement)>>,
+    /// What was read for the sheets, where there are any, and how wide what
+    /// stands at the other end of the title's line is.
+    pub faces: Option<&'a RefCell<Faces>>,
+    pub tools: f32,
     /// What a row dragged carries, where rows are dragged.
     pub drags: Option<&'a dyn Fn(&Path) -> TreeDrag>,
     /// Where the title was last drawn, for the list that drops from it, and
@@ -818,7 +874,7 @@ impl Front<'_> {
         let assets = self.assets_dir();
         let stands = |of: Option<PathBuf>| if of.is_some() && of == assets { of } else { standing(tree, of) };
         let at = stands(self.page.folder());
-        self.page.set_up(at.as_ref().filter(|a| Some(*a) != assets.as_ref()).and_then(|a| a.parent()).filter(|p| *p != tree.path).map(Path::to_path_buf));
+        self.page.set_up(at.as_ref().filter(|a| Some(*a) != assets.as_ref() && **a != tree.path).and_then(|a| a.parent()).filter(|p| *p != tree.path).map(Path::to_path_buf));
         self.named.set(None);
         let turn = self.page.turn().map(|(was, t)| (stands(was), t)).filter(|(was, _)| *was != at);
         let Some((was, t)) = turn else {
@@ -834,8 +890,16 @@ impl Front<'_> {
         let w = self.col.page;
         held.child(div().absolute().top_0().left(px((-0.3 * w * (1. - out)).round())).w(px(w)).h_full().child(under))
             .child(div().absolute().top_0().left(px((w * out).round())).w(px(w)).h_full().corner_radii(self.round).bg(self.ground).child(over).child(div().absolute().top_0().bottom(self.round.bottom_left).left(px(-1.)).w(px(1.)).bg(theme.border)))
+            .children(self.feet(&theme))
             .when(!self.page.pulled(), |d| d.child(crate::widgets::next_frame()))
             .into_any_element()
+    }
+
+    /// The page's lower corners covered in what stands round it, while pages
+    /// slide past them: what they hold is cut square.
+    fn feet(&self, theme: &Theme) -> Option<AnyElement> {
+        let r = f32::from(self.round.bottom_left.max(self.round.bottom_right));
+        (r > 0. && self.s.piles).then(|| div().absolute().left_0().right_0().bottom_0().h(px(r)).overflow_hidden().child(div().absolute().left_0().right_0().bottom_0().h(px(4. * r)).child(crate::widgets::round_corners(theme.title_bar, r))).into_any_element())
     }
 
     /// Files from another app let go on the page, and rows from the sidebar, go
@@ -864,6 +928,9 @@ impl Front<'_> {
     /// The vault's own page, or a folder's.
     fn notes_page(&self, at: &Option<PathBuf>, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
         let Some(tree) = self.tree else { return div().into_any_element() };
+        if self.s.piles {
+            return self.piles_page(at, shows, window, cx);
+        }
         let theme = cx.theme().clone();
         let (s, col) = (&self.s, &self.col);
         let scroll = self.page.scroll(at);
@@ -1043,13 +1110,13 @@ impl Front<'_> {
         let place = self.title_at.clone();
         let light = format!("{}-title", self.key);
         let full = col.compact || writing;
-        let greets = self.greeting.clone().filter(|_| col.rows(s).0 == 2).map(|words| {
+        let greets = self.greeting.clone().filter(|_| !s.piles && col.rows(s).0 == 2).map(|words| {
             let room = col.wide * 0.45;
             let long = words_w(self.look, &words, s.greet.0, window);
             let size = (s.greet.0 * (room / long).min(1.)).max(13.);
             (long.min(room), div().absolute().right(px(col.page - col.left - col.wide)).bottom(px(s.title[2])).h(px(s.name.1)).max_w(px(room)).text_size(px(size)).line_height(px(s.name.1)).truncate().child(self.look.styled(words, theme.foreground)))
         });
-        let most = col.wide + 2. * s.out - greets.as_ref().map_or(0., |(w, _)| w + 24.);
+        let most = col.wide + 2. * s.out - greets.as_ref().map_or(0., |(w, _)| w + 24.) - self.tools;
         let (press, menu) = (self.on.clone(), self.on.clone());
         let button = v_flex()
             .id(ElementId::Name(light.clone().into()))
@@ -1243,7 +1310,7 @@ impl Front<'_> {
         h_flex()
             .absolute()
             .left(px(col.left))
-            .w(px(col.wide))
+            .w(px(col.wide - self.tools))
             .h_full()
             .gap(px((s.head_icon * 0.43).round()))
             .when(folder, |d| {
@@ -1255,7 +1322,7 @@ impl Front<'_> {
             .children(back)
             .child(icon)
             .child(div().flex_1().min_w_0().flex().child(self.words(self.look.styled_at(name, theme.foreground, FontWeight::BOLD), field, s.head)))
-            .when(folder, |d| d.child(self.new_folder(theme)))
+            .when(folder && !s.piles, |d| d.child(self.new_folder(theme)))
             .into_any_element()
     }
 
@@ -1273,9 +1340,8 @@ impl Front<'_> {
         let coming = self.coming.as_deref() == Some(r.path);
         let press = r.press;
         let ink = theme.foreground;
-        let into = r.into.map(Path::to_path_buf).filter(|_| self.drags.is_some());
-        let wash = theme.primary.opacity(0.16);
-        h_flex()
+        let into = r.into.map(Path::to_path_buf);
+        let row = h_flex()
             .id(ElementId::Name(light.clone().into()))
             .absolute()
             .left(px(x - out))
@@ -1300,27 +1366,31 @@ impl Front<'_> {
                 }
             })
             .when_some(self.drags.filter(|_| r.carried), |d, drag| d.on_drag(drag(r.path), |drag: &TreeDrag, _, _, cx| cx.new(|_| drag.clone())))
-            .when_some(into, |d, into| {
-                let (moved, brought, to, on_row) = (self.on.clone(), self.on.clone(), into.clone(), self.page.on_row.clone());
-                d.drag_over::<TreeDrag>(move |d, _, _, _| d.bg(wash))
-                    .drag_over::<ExternalPaths>(move |d, _, _, _| {
-                        on_row.set(true);
-                        d.bg(wash)
-                    })
-                    .on_drop(move |drag: &TreeDrag, window, cx| {
-                        cx.stop_propagation();
-                        moved(Ask::Moved(drag.clone(), into.clone()), window, cx);
-                    })
-                    .on_drop(move |paths: &ExternalPaths, window, cx| {
-                        cx.stop_propagation();
-                        brought(Ask::Brought(paths.paths().to_vec(), to.clone()), window, cx);
-                    })
-            })
             .children(r.icon)
             .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).text_color(ink), r.name, field))
             .when(coming, |d| d.child(super::library::coming(s.text, ink)))
-            .children(r.end.filter(|_| !coming).map(|end| div().flex_shrink_0().text_size(px(s.small)).text_color(theme.muted_foreground).child(end)))
-            .into_any_element()
+            .children(r.end.filter(|_| !coming).map(|end| div().flex_shrink_0().text_size(px(s.small)).text_color(theme.muted_foreground).child(end)));
+        self.lands(row, into, theme).into_any_element()
+    }
+
+    /// What is let go on a folder goes in it: rows, and files from another app.
+    fn lands(&self, el: Stateful<Div>, into: Option<PathBuf>, theme: &Theme) -> Stateful<Div> {
+        let Some(into) = into.filter(|_| self.drags.is_some()) else { return el };
+        let wash = theme.primary.opacity(0.16);
+        let (moved, brought, to, on_row) = (self.on.clone(), self.on.clone(), into.clone(), self.page.on_row.clone());
+        el.drag_over::<TreeDrag>(move |d, _, _, _| d.bg(wash))
+            .drag_over::<ExternalPaths>(move |d, _, _, _| {
+                on_row.set(true);
+                d.bg(wash)
+            })
+            .on_drop(move |drag: &TreeDrag, window, cx| {
+                cx.stop_propagation();
+                moved(Ask::Moved(drag.clone(), into.clone()), window, cx);
+            })
+            .on_drop(move |paths: &ExternalPaths, window, cx| {
+                cx.stop_propagation();
+                brought(Ask::Brought(paths.paths().to_vec(), to.clone()), window, cx);
+            })
     }
 
     /// A category of the assets: pressed, its files come out under it.
@@ -1475,6 +1545,9 @@ impl Front<'_> {
             return out;
         }
         let at = standing(tree, asked);
+        if s.piles {
+            return self.pile_stops(&at);
+        }
         let (folds, files) = parted(at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree));
         for run in lay(self.holds(at.is_none(), folds.len(), files.len()), col, s).runs {
             for ix in 0..run.count {
@@ -1596,7 +1669,8 @@ mod tests {
         assert_eq!(at("/v/a/b"), Some(PathBuf::from("/v/a/b")));
         assert_eq!(at("/v/a/gone/deep"), Some(PathBuf::from("/v/a")));
         assert_eq!(at("/v/gone"), None);
-        assert_eq!(at("/v"), None);
+        // The vault's own folder is the page of the notes in no folder.
+        assert_eq!(at("/v"), Some(PathBuf::from("/v")));
         assert_eq!(at("/elsewhere"), None);
         assert_eq!(notes_in(&tree), 2);
         assert!(entry_at(&tree, Path::new("/v/a/b")).is_some());

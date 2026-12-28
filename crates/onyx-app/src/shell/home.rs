@@ -9,7 +9,8 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
@@ -20,19 +21,26 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::vault;
 
-use super::contents::{card_ground, keep, notes_in, rule, step, words_w, Ask, Col, Front, Reads, Sizes, Stop, Way, FINGER, POINTER};
+use super::contents::{card_ground, keep, notes_in, rule, small, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Want, Way, FINGER, MIDDLE, PILES, PILE_NAME};
 use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
 use crate::menu::Entry;
 use crate::widgets::{choice_pill, disc_pill, in_hand, kbd_hint, lit, mix, press_light, swallow_click, tip, Glide, Lights as _, Press, SLIDE};
 
-/// How tall what floats over the page's foot is, a finger's and a pointer's,
-/// and the room under it: the least on an iPhone, on an iPad and on a Mac.
-const FOOT: (f32, f32) = (52., 36.);
-const FOOT_IN: [f32; 3] = [12., 20., 16.];
+/// How tall what floats over the page's foot is under a finger, and the room
+/// under it: the least on an iPhone, and on an iPad.
+const FOOT: f32 = 52.;
+const FOOT_IN: [f32; 2] = [12., 20.];
 /// How wide the search is there on a wide page.
-const SEARCH_W: (f32, f32) = (290., 230.);
+const SEARCH_W: f32 = 290.;
+/// On a Mac Search, New Note and New Folder stand on the title's line: how
+/// tall they are, how wide the search is, and the room between two.
+const TOOL: f32 = 34.;
+const TOOL_SEARCH: f32 = 210.;
+const TOOL_GAP: f32 = 8.;
+/// The room under a Mac's page.
+const UNDER: f32 = 18.;
 
 /// The list of the vaults: the room over its rows, a container's row and a
 /// vault's, its words, their icons and the column those stand in.
@@ -88,6 +96,8 @@ pub(crate) struct Home {
     /// A vault made in the list and being named there, shown once it is.
     pub(super) fresh: Option<PathBuf>,
     reads: Reads,
+    /// What the sheets of a Mac's page show (`contents/piles.rs`).
+    faces: RefCell<Faces>,
     /// Where the keys stand on the page: on a card or on a row.
     stands: Option<(bool, PathBuf)>,
     /// Where each container's own button stands in the list.
@@ -125,6 +135,9 @@ impl Shell {
         }
         let root = self.vault_root()?;
         let at = self.home.folder()?;
+        if at == root {
+            return Some(None);
+        }
         Some(at.parent().filter(|p| *p != root && at != vault::assets(root)).map(Path::to_path_buf))
     }
 
@@ -132,6 +145,7 @@ impl Shell {
     /// the window's thread: all of them, or only those just written.
     pub(super) fn read_notes(&mut self, only: Option<Vec<PathBuf>>, cx: &mut Context<Self>) {
         let Some(v) = &self.vault else { return };
+        self.hand.faces.get_mut().again();
         if only.is_none() {
             self.home.tree_changed();
         }
@@ -141,7 +155,13 @@ impl Shell {
     // -- the page -----------------------------------------------------------
 
     fn front_sizes() -> &'static Sizes {
-        if in_hand() { &FINGER } else { &POINTER }
+        if in_hand() { &FINGER } else { &PILES }
+    }
+
+    /// Whether the names on the page showing are those of piles and sheets,
+    /// which are in the words' face; the assets' are in rows.
+    pub(super) fn names_on_piles(&self) -> bool {
+        Self::front_sizes().piles && !self.home.folder().is_some_and(|f| self.vault_root().is_some_and(|r| f == vault::assets(r)))
     }
 
     fn front_col(&self) -> Col {
@@ -155,6 +175,8 @@ impl Shell {
         let size = match self.rename_at {
             NameAt::Vault => s.name_px(),
             _ if self.rename == self.home.folder() => s.head_px(),
+            // A folder's under its pile, and a note's on its sheet.
+            _ if self.names_on_piles() => PILE_NAME.0,
             _ => s.text_px(),
         };
         let naming = self.rename.clone().filter(|_| matches!(self.rename_at, NameAt::Page | NameAt::Vault)).and_then(|p| self.naming_at(&p, self.rename_at, size, cx).map(|field| (p, field)));
@@ -179,11 +201,13 @@ impl Shell {
             ground: theme.background,
             round: if self.compact { Corners::default() } else { Corners { bottom_left: CARD_R, bottom_right: CARD_R, ..Default::default() } },
             foot: self.hand_foot_room(),
-            fade: if self.keys_out { 0. } else { self.hand_foot_in() + self.foot_h() + if in_hand() { if f32::from(self.safe.bottom) > 0. { 52. } else { 40. } } else { 26. } },
+            fade: if self.keys_out || !in_hand() { 0. } else { self.hand_foot_in() + FOOT + if f32::from(self.safe.bottom) > 0. { 52. } else { 40. } },
             pressed: self.pressed.clone().filter(|_| self.menus.open.is_some()),
             stands: self.hand.stands.clone(),
             coming: self.fetching.clone(),
             naming: RefCell::new(naming),
+            faces: s.piles.then_some(&self.hand.faces),
+            tools: if s.piles { self.tools_w(cx) + 24. } else { 0. },
             drags: (!in_hand()).then_some(&drag),
             title_at: self.hand.title_at.clone(),
             named: &self.hand.named,
@@ -198,7 +222,9 @@ impl Shell {
 
     pub(super) fn render_home(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.vault.is_some() {
-            return self.front(cx, |front, cx| front.render(window, cx));
+            let page = self.front(cx, |front, cx| front.render(window, cx));
+            self.read_faces(cx);
+            return if in_hand() { page } else { div().size_full().relative().child(page).children(self.home_tools(cx)).into_any_element() };
         }
         // What to do first: a container chosen or made, then a vault in it.
         let theme = cx.theme().clone();
@@ -221,6 +247,60 @@ impl Shell {
             (t("Choose a container to start."), h_flex().flex_wrap().justify_center().gap(px(8.)).child(choose).child(obsidian))
         };
         self.front(cx, |front, cx| front.before(words, does, window, cx))
+    }
+
+    /// What the frame just built asked for its sheets: notes' first words and
+    /// first pictures, and pictures drawn small, off the window's thread, each
+    /// shown as it comes.
+    fn read_faces(&self, cx: &mut Context<Self>) {
+        let wants = self.hand.faces.borrow_mut().wanted();
+        let Some(root) = self.vault_root().filter(|_| !wants.is_empty()).map(Path::to_path_buf) else { return };
+        let mut notes = Vec::new();
+        for want in wants {
+            match want {
+                Want::Note(path, at) => notes.push((path, at)),
+                Want::Picture(path) => {
+                    let task = cx.background_spawn({
+                        let path = path.clone();
+                        async move {
+                            let _turn = crate::pictures::DECODING.acquire().await;
+                            vault::at_hand(&path).then(|| small(&path)).flatten()
+                        }
+                    });
+                    cx.spawn(async move |this, cx| {
+                        let drawn = task.await;
+                        let _ = this.update(cx, |s, cx| {
+                            let old = s.hand.faces.get_mut().drew(path, drawn);
+                            old.into_iter().for_each(|image| cx.drop_image(image, None));
+                            cx.notify();
+                        });
+                    })
+                    .detach();
+                }
+            }
+        }
+        if notes.is_empty() {
+            return;
+        }
+        let files = Arc::new(self.library.shelves().iter().flat_map(|(_, files)| files).map(|(p, _)| p.clone()).collect::<Vec<_>>());
+        let task = cx.background_spawn(async move {
+            let read = |(path, at): (PathBuf, SystemTime)| {
+                let text = vault::at_hand(&path).then(|| vault::read(&path).ok()).flatten()?;
+                let picture = onyx_core::first::picture(&root, &path, &text, &files);
+                Some((onyx_core::first::words(&text, &vault::title(&path)), picture, path, at))
+            };
+            notes.into_iter().filter_map(read).collect::<Vec<_>>()
+        });
+        cx.spawn(async move |this, cx| {
+            let read = task.await;
+            let _ = this.update(cx, |s, cx| {
+                for (words, picture, path, at) in read {
+                    s.hand.faces.get_mut().read(path, at, words, picture);
+                }
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     /// The keys stand nowhere on the page, and the file they had chosen is let
@@ -297,7 +377,8 @@ impl Shell {
             let Some(to) = step(&stops, at, way).map(|ix| stops[ix].clone()) else { return };
             self.front(cx, |front, _| front.show(&to));
             // The file the keys stand on is the one chosen, as in the tree.
-            if to.path.is_dir() && self.vault_root().is_some_and(|r| to.path.starts_with(vault::own(r))) {
+            // The assets and the vault itself are no file of the tree's.
+            if to.path.is_dir() && self.vault_root().is_some_and(|r| to.path == r || to.path.starts_with(vault::own(r))) {
                 self.choice.marked.clear();
             } else {
                 self.choose(&to.path, cx);
@@ -369,22 +450,18 @@ impl Shell {
 
     // -- the foot's room ----------------------------------------------------
 
-    fn foot_h(&self) -> f32 {
-        if in_hand() { FOOT.0 } else { FOOT.1 }
-    }
-
     /// What the foot's buttons take of the page, from the screen's edge, or
     /// the keyboard while a name is written.
     fn hand_foot_room(&self) -> f32 {
         if self.keys_out {
             return f32::from(self.foot()) + 8.;
         }
-        self.hand_foot_in() + self.foot_h()
+        if in_hand() { self.hand_foot_in() + FOOT } else { UNDER }
     }
 
     /// The room under the foot's buttons.
     fn hand_foot_in(&self) -> f32 {
-        if self.compact { f32::from(self.safe.bottom).max(FOOT_IN[0]) } else if in_hand() { FOOT_IN[1] } else { FOOT_IN[2] }
+        if self.compact { f32::from(self.safe.bottom).max(FOOT_IN[0]) } else { FOOT_IN[1] }
     }
 
     /// The row being named brought clear of the keyboard and the page's top.
@@ -402,7 +479,8 @@ impl Shell {
     pub(super) fn hand_title(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let y = |of: &Option<PathBuf>| -f32::from(self.home.scroll(of).offset().y);
-        let garden = self.front_col().garden(Self::front_sizes()) + if self.compact { 0. } else { 16. };
+        let piles = Self::front_sizes().piles;
+        let garden = if piles { 12. } else { self.front_col().garden(Self::front_sizes()) + if self.compact { 0. } else { 16. } };
         let home = if self.vault.is_some() { passed_title(y(&None), garden) } else { 0. };
         // How far each page is in front, while one turns to the other.
         let at = self.home.folder().filter(|_| self.vault.is_some());
@@ -448,9 +526,10 @@ impl Shell {
         let folders = [at.clone(), turn.as_ref().and_then(|(was, _)| was.clone())];
         for (ix, folder) in folders.iter().enumerate() {
             let Some(path) = folder.as_ref().filter(|p| ix == 0 || Some(*p) != at.as_ref()) else { continue };
-            let show = part(folder) * passed_head(y(folder));
+            let assets = self.vault_root().is_some_and(|r| vault::assets(r) == *path);
+            let show = part(folder) * if piles { passed_title(y(folder), garden) } else { passed_head(y(folder)) };
             if show > 0.004 {
-                let name = if self.vault_root().is_some_and(|r| vault::assets(r) == *path) { t("Assets").to_string() } else { vault_name(path) };
+                let name = if assets { t("Assets").to_string() } else if self.vault_root() == Some(path.as_path()) { t("Loose Notes").to_string() } else { vault_name(path) };
                 row = row.child(line(show).child(div().min_w_0().truncate().text_size(px(text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name)));
             }
         }
@@ -496,10 +575,13 @@ impl Shell {
 
     /// Search and New Note, over the page's foot, and nothing else: what
     /// reads and changes a note is on a note's own bar. An iPhone's are as
-    /// wide as the screen, under the thumb; a wide page's stand together at
-    /// the right end of its column, where the hand that holds an iPad has its
-    /// thumb, and under a pointer each says its keys.
+    /// wide as the screen, under the thumb; an iPad's stand together at the
+    /// right end of its column, where the hand that holds it has its thumb. A
+    /// Mac's are on the title's line (`home_tools`).
     pub(super) fn hand_foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        if !in_hand() {
+            return None;
+        }
         // The search's own bar has the glass this one stood on, in the same place.
         let on = self.vault.is_some() && !self.keys_out && !(self.compact && self.hand.sheet_open) && !(self.safari() && self.search_open);
         let moving = self.motion.amount("hand-foot", on, cx);
@@ -509,10 +591,7 @@ impl Shell {
         }
         let theme = cx.theme().clone();
         let glass = crate::glass::on();
-        let finger = in_hand();
-        let tall = self.foot_h();
         let col = self.front_col();
-        let keyed = !finger && col.wide >= 480.;
         // Each its own width where there is room, else the two fill the row.
         let apart = !self.compact && col.wide >= 480.;
         let [search_at, new_at] = self.hand.foot_at.clone();
@@ -528,19 +607,18 @@ impl Shell {
                 .id("hand-search")
                 .relative()
                 .occlude()
-                .map(|d| if apart { d.w(px(if finger { SEARCH_W.0 } else { SEARCH_W.1 })).flex_shrink_0() } else { d.flex_1().min_w_0() })
-                .h(px(tall))
-                .pl(px(if finger { 18. } else { 13. }))
-                .pr(px(if finger { 16. } else { 11. }))
-                .gap(px(if finger { 11. } else { 8. }))
+                .map(|d| if apart { d.w(px(SEARCH_W)).flex_shrink_0() } else { d.flex_1().min_w_0() })
+                .h(px(FOOT))
+                .pl(px(18.))
+                .pr(px(16.))
+                .gap(px(11.))
                 .rounded_full()
                 .cursor_pointer()
                 .when(!glass, |d| d.child(crate::widgets::hover_layer("hand-search")).bg(mix(ground, ground.blend(theme.foreground.opacity(0.05)), by)).border_1().border_color(theme.foreground.opacity(0.16)))
                 .children(crate::glass::plate("search-field", 999.))
                 .children(press_light(999.))
-                .child(crate::glass::icon("icons/search.svg", if finger { 20. } else { 15. }, theme.foreground.opacity(if finger { 0.86 } else { 0.7 })))
-                .child(crate::glass::words(t("Search your notes"), if finger { 17. } else { 13. }, theme.muted_foreground))
-                .when(keyed, |d| d.child(kbd_hint("⌘K", &theme)))
+                .child(crate::glass::icon("icons/search.svg", 20., theme.foreground.opacity(0.86)))
+                .child(crate::glass::words(t("Search your notes"), 17., theme.muted_foreground))
                 .child(canvas(move |b, _, _| search_at.set(b), |_, _, _, _| ()).absolute().inset_0())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -548,24 +626,18 @@ impl Shell {
                     this.open_search(window, cx);
                 }))
         });
-        let new = if finger {
-            div()
-                .id("hand-new-note")
-                .size(px(tall))
-                .rounded_full()
-                .bg(theme.primary)
-                .shadow(super::float_shadow(&theme))
-                .flex()
-                .items_center()
-                .justify_center()
-                .cursor_pointer()
-                .child(Icon::default().path("icons/file-plus.svg").with_size(px(23.)).text_color(theme.primary_foreground))
-                .children(press_light(999.))
-        } else {
-            let by = lit("disc-hand-new-note");
-            disc_pill("hand-new-note", "icons/file-plus.svg", t("New Note"), keyed.then_some("⌘N"), tall, true, &theme).bg(mix(ground, ground.blend(theme.foreground.opacity(0.05)), by))
-        };
-        let new = new
+        let new = div()
+            .id("hand-new-note")
+            .size(px(FOOT))
+            .rounded_full()
+            .bg(theme.primary)
+            .shadow(super::float_shadow(&theme))
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .child(Icon::default().path("icons/file-plus.svg").with_size(px(23.)).text_color(theme.primary_foreground))
+            .children(press_light(999.))
             .relative()
             .occlude()
             .flex_shrink_0()
@@ -575,7 +647,7 @@ impl Shell {
                 swallow_click(window, cx);
                 this.new_note(&NewNote, window, cx)
             }));
-        let pair = h_flex().gap(px(if finger { 10. } else { 8. })).opacity(shown).children(search).when(!(self.safari() && self.search_open), |d| d.child(new)).when(moving.is_some(), |d| d.child(crate::widgets::next_frame()));
+        let pair = h_flex().gap(px(10.)).opacity(shown).children(search).when(!(self.safari() && self.search_open), |d| d.child(new)).when(moving.is_some(), |d| d.child(crate::widgets::next_frame()));
         let at = div().absolute().left_0().right_0().bottom(px(self.hand_foot_in()));
         Some(
             if self.compact {
@@ -586,6 +658,101 @@ impl Shell {
             }
             .into_any_element(),
         )
+    }
+
+    /// How much of themselves a Mac's tools show, by the room: the search as a
+    /// field and New Note with its keys, New Note's name alone, or an icon each.
+    fn tools_show(&self) -> (bool, bool) {
+        let wide = self.front_col().wide;
+        (wide >= 640., wide >= 440.)
+    }
+
+    /// How wide a Mac's tools are, for the title to end before them.
+    fn tools_w(&self, cx: &App) -> f32 {
+        let (field, named) = self.tools_show();
+        let words = file_view::ribbon::measure(t("New Note"), 13., FontWeight::MEDIUM, cx);
+        let new = if named { words + 46. + if field { 50. } else { 0. } } else { TOOL };
+        (if field { TOOL_SEARCH } else { TOOL }) + new + TOOL + 2. * TOOL_GAP
+    }
+
+    /// Search, New Note and New Folder at the right end of the title's line,
+    /// the same on each page of the vault: they go up with the page, and stand
+    /// still as one page turns to another.
+    fn home_tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        self.vault.as_ref()?;
+        let theme = cx.theme().clone();
+        let col = self.front_col();
+        let gone = |of: &Option<PathBuf>| f32::from(self.home.scroll(of).offset().y);
+        let at = self.home.folder();
+        let up = match self.home.turn() {
+            Some((was, t)) => gone(&at) * t + gone(&was) * (1. - t),
+            None => gone(&at),
+        };
+        let top = MIDDLE - TOOL / 2. + up;
+        if top + TOOL <= 0. {
+            return None;
+        }
+        let (field, named) = self.tools_show();
+        let ground = card_ground(&theme);
+        let lit_ground = |light: &str| mix(ground, ground.blend(theme.foreground.opacity(0.05)), lit(light));
+        let round = |id: &'static str, icon: &'static str| {
+            div()
+                .id(id)
+                .relative()
+                .size(px(TOOL))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded_full()
+                .border_1()
+                .border_color(theme.foreground.opacity(0.16))
+                .bg(lit_ground(id))
+                .cursor_pointer()
+                .child(crate::widgets::hover_layer(id))
+                .child(Icon::default().path(icon).with_size(px(16.)).text_color(theme.foreground.opacity(0.8)))
+        };
+        let search = if field {
+            h_flex()
+                .id("home-search")
+                .relative()
+                .w(px(TOOL_SEARCH))
+                .h(px(TOOL))
+                .flex_shrink_0()
+                .pl(px(13.))
+                .pr(px(10.))
+                .gap(px(8.))
+                .rounded_full()
+                .border_1()
+                .border_color(theme.foreground.opacity(0.16))
+                .bg(lit_ground("home-search"))
+                .cursor_pointer()
+                .child(crate::widgets::hover_layer("home-search"))
+                .child(Icon::default().path("icons/search.svg").with_size(px(15.)).flex_shrink_0().text_color(theme.foreground.opacity(0.7)))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(theme.muted_foreground).child(t("Search your notes")))
+                .child(kbd_hint("⌘K", &theme))
+        } else {
+            round("home-search", "icons/search.svg").managed_tooltip(|window, cx| tip(t("Search (⌘K)"), window, cx))
+        };
+        let new = if named { disc_pill("home-new-note", "icons/file-plus.svg", t("New Note"), field.then_some("⌘N"), TOOL, true, &theme).bg(lit_ground("disc-home-new-note")) } else { round("home-new-note", "icons/file-plus.svg").managed_tooltip(|window, cx| tip(t("New Note (⌘N)"), window, cx)) };
+        let pair = h_flex()
+            .absolute()
+            .top(px(top))
+            .right(px(col.page - col.left - col.wide))
+            .gap(px(TOOL_GAP))
+            .child(search.on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.open_search(window, cx);
+            })))
+            .child(new.flex_shrink_0().on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.new_note(&NewNote, window, cx)
+            })))
+            .child(round("home-new-folder", "icons/folder-plus.svg").managed_tooltip(|window, cx| tip(t("New Folder (⌘⇧N)"), window, cx)).on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.new_folder(&NewFolder, window, cx)
+            })));
+        Some(div().absolute().inset_0().overflow_hidden().child(pair).into_any_element())
     }
 
     // -- the list of the vaults ---------------------------------------------

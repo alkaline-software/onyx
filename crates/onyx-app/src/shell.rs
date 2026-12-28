@@ -2553,7 +2553,7 @@ impl Shell {
     fn new_note_dir(&self) -> Option<PathBuf> {
         let root = self.vault_root()?;
         // From the vault's page, the folder its page shows.
-        let page = self.home.folder().filter(|d| self.shown.is_none() && d.is_dir());
+        let page = self.home.folder().filter(|d| self.shown.is_none() && d.is_dir() && !d.starts_with(vault::own(root)));
         Some(self.shown.as_ref().filter(|n| vault::is_note(n)).and_then(|n| n.parent()).map(Path::to_path_buf).or(page).unwrap_or_else(|| root.to_path_buf()))
     }
 
@@ -2720,7 +2720,7 @@ impl Shell {
         // A page's title is in the words' faces.
         let faced = match self.rename_at {
             NameAt::Vault => true,
-            NameAt::Page => self.rename == self.home.folder(),
+            NameAt::Page => self.rename == self.home.folder() || self.names_on_piles(),
             _ => false,
         };
         self.rename_input.update(cx, |i, cx| {

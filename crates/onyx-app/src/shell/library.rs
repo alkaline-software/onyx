@@ -181,7 +181,7 @@ impl Folds {
 }
 
 /// Pixels in RGBA as the window paints them: gpui's images are BGRA.
-fn render_image(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
+pub(super) fn render_image(width: u32, height: u32, mut rgba: Vec<u8>) -> Option<Arc<RenderImage>> {
     for px in rgba.chunks_exact_mut(4) {
         px.swap(0, 2);
     }
@@ -237,7 +237,7 @@ fn type_title(of: FileType) -> &'static str {
 
 /// Something that fades in the first time it is drawn under this id: a
 /// square or a page that has just been drawn.
-fn fade_keyed(id: String, el: impl IntoElement) -> impl IntoElement {
+pub(super) fn fade_keyed(id: String, el: impl IntoElement) -> impl IntoElement {
     div().size_full().child(el).with_animation(ElementId::Name(id.into()), Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
 }
 

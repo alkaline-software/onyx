@@ -710,6 +710,15 @@
     "de": "Neuer Ordner (⌘⇧N)",
     "es": "Nueva carpeta (⌘⇧N)"
   },
+  "Loose Notes": {
+    "zh-Hans": "零散的笔记",
+    "zh-Hant": "零散的筆記",
+    "ja": "未整理のノート",
+    "ko": "폴더 없는 노트",
+    "fr": "Notes volantes",
+    "de": "Lose Notizen",
+    "es": "Notas sueltas"
+  },
   "New Note": {
     "zh-Hans": "新建笔记",
     "zh-Hant": "新增筆記",

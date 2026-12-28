@@ -32,11 +32,12 @@ crates/onyx-app/           the window
   src/shell/editing.rs       the buttons at the ends of the tabs' row, and the Editing Tools: under it, at an iPad's foot, over a phone's keyboard
   src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab, a rename that follows its links
   src/shell/places.rs        the sidebar's card before there is a vault
-  src/shell/home.rs          the vault's page in the main window: what it is drawn from and what it asks for, Search and New Note over its foot, the keys on it, the list of every container's vaults
+  src/shell/home.rs          the vault's page in the main window: what it is drawn from and what it asks for, Search and New Note over its foot or on a Mac's title line, what its sheets show read, the keys on it, the list of every container's vaults
   src/shell/obsidian.rs      From Obsidian…: its window, the two folders and the arrow between them, what could not be copied
   src/shell/together.rs      a vault several devices write: versions put aside joined, files moved elsewhere followed, vaults other people shared
   src/shell/intake.rs        files and where they belong: Show in Note, files dropped on the sidebar, loose files put in the assets, the assets kept in their folders
   src/shell/contents.rs      the vault's page itself, one design for the main window at every width, an iPad, an iPhone and the menu bar note: its measures, where everything stands, how it is drawn, what is read of the notes
+  src/shell/contents/piles.rs  the page as a Mac has it: folders as piles of paper, notes as sheets
   src/shell/garden.rs        the drawing over that page, from the layers scripts/garden.R writes
   src/tabs.rs                the tabs' drawing and motion, for either window (TabHost): a folder's on one pill, the plate, the widths
   src/export.rs              the way to the studio's export sheet and to printing (export_touch.rs, Share, on an iPhone and an iPad)

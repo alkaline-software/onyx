@@ -10,7 +10,7 @@
 6. **Gold.** A new icon and accent in gold, seven accents to choose from, and new icons and cursors.
 7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
 8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
-9. **A new front page,** on the Mac, iPad and iPhone. The vault's name is its title: press it for every vault in every container. Under it are the notes you wrote last, your folders and your notes, with Search and New Note always at hand, and on the Mac the arrow keys walk it.
+9. **A new front page.** The vault's name is its title: press it for every vault in every container. On the Mac each folder is a pile of paper with the note you wrote last on top, its words and its picture showing; on iPad and iPhone a garden stands over the notes you wrote last, your folders and your notes. Search and New Note are always at hand.
 10. **Files on iPhone and iPad.** Word documents, decks, workbooks, PDFs and HEIC photos show in a note and on a page of their own, with tools a finger's size.
 11. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
 12. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.

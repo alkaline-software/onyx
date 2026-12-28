@@ -69,7 +69,7 @@ Covers from the entry below to the commit that adds this one: texts joined word 
 
 - **What is remembered of a note to join it by** (`file_core::together`) was up to 48 whole texts, written to the disk on the window's thread every ten seconds and all read at the launch: 20 MB at a time for a note of 410 KB. It is 2 MB a note at most, written on a thread of its own, and read for a note as it is first asked about.
 - **The system's coordination** is about 1 ms a read or a write, and waits 1.2 seconds at most for one that holds the file.
-- **The front page** is 0.5 ms a draw, 0.9 with 400 folders and 5,100 notes, and at rest draws nothing (0.0%, no wakeups, 146 MB).
+- **The front page** is 0.5 ms a draw, 0.9 with 400 folders and 5,100 notes, and at rest draws nothing (0.0%, no wakeups, 146 MB). A Mac's page of piles is 1.4 ms with those, each a sheet with its shadow, its words and its picture, and at rest draws nothing; what each folder has on top and the order they stand in are worked out as the notes are read, once.
 
 Left for later: every measure on a device, and how long iCloud itself takes.
 

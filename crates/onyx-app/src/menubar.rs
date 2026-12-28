@@ -1800,6 +1800,8 @@ impl MenuNote {
             stands: None,
             coming: None,
             naming: Default::default(),
+            faces: None,
+            tools: 0.,
             drags: None,
             title_at: self.title_at.clone(),
             named: &named,

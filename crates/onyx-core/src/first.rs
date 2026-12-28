@@ -1,6 +1,10 @@
 //! A note's first words, for its card on the vault's page of an iPhone and an
 //! iPad: what is read of it, with none of its marks.
 
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use crate::vault;
 use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 
 /// How much of a note is read for them, in bytes, and how many letters are
@@ -67,6 +71,23 @@ pub fn words(text: &str, name: &str) -> String {
     out.trim().chars().take(ENOUGH).collect()
 }
 
+/// The first picture a note shows, a file of the vault: `files` are those,
+/// asked for where the link does not say its place. A drawing (SVG) is passed
+/// over: it is made of lines for one ground.
+pub fn picture(root: &Path, note: &Path, text: &str, files: &Arc<Vec<PathBuf>>) -> Option<PathBuf> {
+    let mut end = text.len().min(4 * READ);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    crate::uses::links(&text[..end]).into_iter().find_map(|(link, ..)| {
+        let named = Path::new(link.split(['|', '#', '?']).next().unwrap_or_default());
+        if !vault::is_picture(named) || named.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+            return None;
+        }
+        vault::find_file_with(Some(root), note, &link, &mut || files.clone())
+    })
+}
+
 /// A space between two lines, but after Chinese and Japanese, which have none.
 fn part(out: &mut String) {
     if out.chars().last().is_some_and(|c| !c.is_whitespace() && !matches!(c as u32, 0x2E80..=0x9FFF | 0xF900..=0xFAFF | 0xFF00..=0xFFEF)) {
@@ -87,6 +108,20 @@ mod tests {
         assert_eq!(words("| 项 | 数 |\n|---|---|\n| 书 | 210 |", ""), "项 数 书 210");
         assert_eq!(words("a\n\n> [!tip]- Go early\n> Nobody is there.\n\n> [!NOTE]\n> See.\n\n> [1] said", ""), "a Go early Nobody is there. See. [1] said");
         assert_eq!(words("", ""), "");
+    }
+
+    #[test]
+    fn a_notes_first_picture_is_the_first_file_it_shows() {
+        let dir = std::env::temp_dir().join(format!("onyx-picture-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("in")).unwrap();
+        for f in ["a.svg", "in/b.jpg", "c.png"] {
+            std::fs::write(dir.join(f), "x").unwrap();
+        }
+        let files = std::sync::Arc::new(vec![dir.join("a.svg"), dir.join("in/b.jpg"), dir.join("c.png")]);
+        let of = |text: &str| super::picture(&dir, &dir.join("n.md"), text, &files);
+        assert_eq!(of("[x](https://a.b/z.png) ![[a.svg]] ![[gone.png]]\n\n![[b.jpg|300]] ![](c.png)"), Some(dir.join("in/b.jpg")));
+        assert_eq!(of("words"), None);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
