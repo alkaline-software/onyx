@@ -20,7 +20,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::vault;
 
-use super::contents::{card_ground, keep, notes_in, read_faces, rule, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Way, FINGER, MIDDLE, PILES, WIDE};
+use super::contents::{card_ground, entry_at, keep, notes_in, read_faces, rule, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Way, FINGER, MIDDLE, PILES, WIDE};
 use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
@@ -154,6 +154,11 @@ impl Shell {
         if in_hand() { &FINGER } else { &PILES }
     }
 
+    /// Whether a folder of the vault has folders in it.
+    fn has_folders(&self, dir: &Path) -> bool {
+        self.vault.as_ref().and_then(|v| entry_at(&v.tree, dir)).is_some_and(|e| e.children.iter().any(|c| c.dir))
+    }
+
     /// Whether the page showing is the assets'.
     fn on_assets(&self) -> bool {
         self.home.folder().is_some_and(|f| self.vault_root().is_some_and(|r| f == vault::assets(r)))
@@ -199,7 +204,11 @@ impl Shell {
             NameAt::Vault => s.name_px(),
             _ if self.rename == self.home.folder() => s.head_px(),
             // A folder's under its pile, and a note's on its sheet.
-            _ if self.names_on_piles() => WIDE.name_px(),
+            _ if self.names_on_piles() => match self.rename.as_deref().filter(|p| vault::is_note(p)) {
+                // On its slip where the page has folders, and else on its sheet.
+                Some(note) => WIDE.title_px(note.parent().is_some_and(|up| self.has_folders(up))),
+                None => WIDE.name_px(),
+            },
             _ if self.on_assets() => s.tile_px(),
             _ => s.text_px(),
         };

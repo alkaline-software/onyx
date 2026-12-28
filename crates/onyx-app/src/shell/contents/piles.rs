@@ -14,9 +14,9 @@
 
 use std::collections::HashSet;
 
-use onyx_core::sheet::Block;
+use crate::note::still::{self, Picture, Sheet, Top};
+use file_core::notes::Width;
 
-use super::paper::Hand;
 use super::*;
 
 /// What a page of piles is measured by.
@@ -35,18 +35,18 @@ pub(crate) struct Pile {
     down: f32,
     name: Line,
     icon: f32,
-    /// A sheet: its corners, its own room at the sides and over its title, its
-    /// title, its words, and its day's line at its foot.
+    /// A sheet: its corners, its own room at the sides and over its title, the
+    /// size its note's words are set at, and its day's line at its foot.
     round: f32,
     pad: f32,
     over: f32,
+    text: f32,
+    day: (f32, f32),
+    /// A slip: its title and its words, how tall, the least it is wide, the room
+    /// between two, its own room at the sides and over its title, and its
+    /// picture.
     title: Line,
     words: Line,
-    day: (f32, f32),
-    /// The shape of its picture.
-    cut: Cut,
-    /// A slip: how tall, the least it is wide, the room between two, its own
-    /// room at the sides and over its title, and its picture.
     slip: (f32, f32),
     slip_gap: f32,
     slip_in: (f32, f32),
@@ -57,6 +57,11 @@ impl Pile {
     /// The size a folder's name is written in under its pile.
     pub fn name_px(&self) -> f32 {
         self.name.0
+    }
+
+    /// A note's on its sheet, and on a slip.
+    pub fn title_px(&self, slip: bool) -> f32 {
+        if slip { self.title.0 } else { self.text * onyx_core::rhythm::TITLE }
     }
 }
 
@@ -74,10 +79,10 @@ pub(crate) const WIDE: Pile = Pile {
     round: 7.,
     pad: 13.,
     over: 11.,
+    text: 10.,
+    day: (11., 31.),
     title: Line(14., 19.),
     words: Line(12., 19.),
-    day: (11., 31.),
-    cut: Cut::Sheet,
     slip: (104., 296.),
     slip_gap: 16.,
     slip_in: (16., 13.),
@@ -98,10 +103,10 @@ pub(crate) const LITTLE: Pile = Pile {
     round: 6.,
     pad: 10.,
     over: 8.,
+    text: 8.,
+    day: (9.5, 23.),
     title: Line(12., 16.),
     words: Line(10., 15.),
-    day: (9.5, 23.),
-    cut: Cut::Low,
     slip: (78., 260.),
     slip_gap: 10.,
     slip_in: (12., 9.),
@@ -113,27 +118,26 @@ pub(crate) const LITTLE: Pile = Pile {
 pub(in crate::shell) const MIDDLE: f32 = WIDE.top + 7. + 17. + 5. + 17.;
 /// How tall a sheet stands by its width.
 const TALL: f32 = 1.24;
-/// Over a sheet's picture.
-const PICTURE_OVER: f32 = 8.;
 /// The covers kept: past the most, those seen longest ago go.
 const KEPT: (usize, usize) = (90, 60);
 
-/// The shape a picture is cut to, for where it is drawn: a sheet's, three wide
-/// to two tall, or on a small one lower, for words to have their room; a square; or none, all of it there.
+/// The shape a picture is cut to, for where it is drawn: as it is on a sheet,
+/// but of a tall one no more than a sheet's length; a square; or all of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 enum Cut {
     Sheet,
-    Low,
     Square,
     Whole,
 }
 
+/// How tall a picture is on a sheet by its width, at the most.
+const TALLEST: f32 = 1.4;
+
 impl Cut {
-    /// Its box in pixels, at twice the most it is drawn at.
-    fn px(self) -> (u32, u32) {
+    /// Its box in pixels for a picture of a size, at twice the most it is drawn at.
+    fn px(self, (w, h): (u32, u32)) -> (u32, u32) {
         match self {
-            Cut::Sheet => (456, 304),
-            Cut::Low => (320, 160),
+            Cut::Sheet => (456, (456. * (h as f32 / w.max(1) as f32).min(TALLEST)).ceil().max(1.) as u32),
             Cut::Square => (168, 168),
             Cut::Whole => (420, 420),
         }
@@ -142,15 +146,39 @@ impl Cut {
 
 // -- what a sheet shows -------------------------------------------------------
 
-/// A note's first words on one line, the top of it as it is set, and its first
-/// picture with how many of those blocks stand over it, as it was when written
-/// `at`.
+/// A picture on a sheet: its file, its own size in points, and the width asked
+/// for it in the note.
+#[derive(Clone)]
+struct Shown {
+    path: PathBuf,
+    size: (f32, f32),
+    asked: Option<Width>,
+}
+
+impl Shown {
+    /// How wide and how tall it stands in a column of a sheet whose words are
+    /// `k` of their size in the note.
+    fn at(&self, column: f32, k: f32) -> (f32, f32) {
+        let w = match self.asked {
+            Some(Width::Px(w)) => w as f32 * k,
+            Some(Width::Share(of)) => column * of as f32 / 100.,
+            None => self.size.0 * k,
+        };
+        let w = w.clamp(8., column.max(8.)).round();
+        (w, (w * (self.size.1 / self.size.0.max(1.)).min(TALLEST)).round().max(2.))
+    }
+}
+
+/// A note's first words on one line, the top of it as the note is drawn, and
+/// its first picture, as it was when written `at`.
 #[derive(Clone)]
 struct Face {
     at: SystemTime,
     words: SharedString,
-    blocks: Arc<Vec<Block>>,
-    picture: Option<(usize, PathBuf)>,
+    sheet: Rc<Sheet>,
+    /// The picture that stands on its sheet, and the one a slip has.
+    picture: Option<Shown>,
+    first: Option<PathBuf>,
 }
 
 /// What was read of a note, off the window's thread.
@@ -158,28 +186,23 @@ pub(crate) struct Leaf {
     path: PathBuf,
     at: SystemTime,
     words: String,
-    blocks: Vec<Block>,
-    picture: Option<(usize, PathBuf)>,
+    top: Top,
+    picture: Option<(usize, Shown)>,
+    first: Option<PathBuf>,
 }
 
 impl Leaf {
     fn read(root: &Path, path: PathBuf, at: SystemTime, files: &Arc<Vec<PathBuf>>) -> Option<Self> {
         let text = vault::at_hand(&path).then(|| vault::read(&path).ok()).flatten()?;
         let name = vault::title(&path);
-        let mut picture = None;
-        let mut blocks = Vec::new();
-        for block in onyx_core::sheet::blocks(&text, &name) {
-            let Block::Picture(link) = &block else {
-                blocks.push(block);
-                continue;
-            };
-            if picture.is_none() {
-                picture = onyx_core::first::picture_at(root, &path, link, files).filter(|p| stands_for(p)).map(|p| (blocks.len(), p));
-            }
-        }
-        // One further down than a sheet goes stands at its foot all the same.
-        let picture = picture.or_else(|| onyx_core::first::picture(root, &path, &text, files).filter(|p| stands_for(p)).map(|p| (blocks.len(), p)));
-        Some(Self { words: onyx_core::first::words(&text, &name), path, at, blocks, picture })
+        let top = still::top(&text, &name);
+        let picture = top.pictures.iter().find_map(|(line, link, asked)| {
+            let path = onyx_core::first::picture_at(root, &path, link, files)?;
+            let size = size_of(&path)?;
+            Some((*line, Shown { path, size, asked: *asked }))
+        });
+        let first = picture.as_ref().map(|(_, p)| p.path.clone()).or_else(|| onyx_core::first::picture(root, &path, &text, files).filter(|p| size_of(p).is_some()));
+        Some(Self { words: onyx_core::first::words(&text, &name), path, at, top, picture, first })
     }
 }
 
@@ -266,7 +289,8 @@ impl Faces {
     }
 
     fn read(&mut self, leaf: Leaf) {
-        self.notes.insert(leaf.path, Face { at: leaf.at, words: leaf.words.into(), blocks: Arc::new(leaf.blocks), picture: leaf.picture });
+        let sheet = Rc::new(Sheet::new(&leaf.top, leaf.picture.as_ref().map(|p| p.0)));
+        self.notes.insert(leaf.path, Face { at: leaf.at, words: leaf.words.into(), sheet, picture: leaf.picture.map(|p| p.1), first: leaf.first });
     }
 
     /// A cover drawn, and those let go of for it.
@@ -290,21 +314,30 @@ impl Faces {
 /// A picture too small, across or down, to stand for a note.
 const SPECK: u32 = 48;
 
-/// Whether a picture can stand on a note's sheet: it is on its way from iCloud,
-/// or can be read and is no speck. A photo only the system reads has no size here.
-fn stands_for(path: &Path) -> bool {
-    !vault::at_hand(path) || crate::sys::picture_size(path).map_or_else(|| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif")), |(w, h)| w.min(h) >= SPECK)
+/// A picture's size where it can stand for its note: it can be read and is no
+/// speck. One on its way from iCloud, and a photo only the system reads, whose
+/// size is not known here, are taken for one of the usual shape.
+fn size_of(path: &Path) -> Option<(f32, f32)> {
+    let usual = (1200., 900.);
+    if !vault::at_hand(path) {
+        return Some(usual);
+    }
+    match crate::sys::picture_size(path) {
+        Some((w, h)) => (w.min(h) >= SPECK).then_some((w as f32, h as f32)),
+        None => path.extension().is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif")).then_some(usual),
+    }
 }
 
 /// A file's cover small enough for where it is drawn, and cut to its shape: a
 /// picture itself, and of any other file its first page.
 fn small(path: &Path, cut: Cut) -> Option<Arc<RenderImage>> {
     let picture = FileType::of(path) == FileType::Picture;
-    let (bw, bh) = cut.px();
+    let own = if picture { crate::sys::picture_size(path) } else { None };
+    let (bw, bh) = cut.px(own.unwrap_or((4, 3)));
     let most = if cut == Cut::Whole { bw } else {
         // Large enough that the box is filled by what is cut out of it.
         let fills = |(w, h): (u32, u32)| (w.max(h) as f32 * (bw as f32 / w.max(1) as f32).max(bh as f32 / h.max(1) as f32)).ceil() as u32;
-        if picture { crate::sys::picture_size(path).map_or(4 * bw, fills).clamp(bw.min(bh), 4096) } else { 2 * bw }
+        if picture { own.map_or(4 * bw, fills).clamp(bw.min(bh), 4096) } else { 2 * bw }
     };
     let (w, h, rgba) = if picture { crate::sys::picture_at_most(path, most) } else { crate::sys::file_cover(path, most) }?;
     let whole = image::RgbaImage::from_raw(w, h, rgba)?;
@@ -665,21 +698,47 @@ impl Front<'_> {
         }
     }
 
-    /// What of a note is read for it, and its first picture's cover with how many
-    /// of its blocks stand over that, once each is here: of one whose contents
-    /// are hidden nothing but its day.
-    fn face(&self, note: &Path, read: &Read, cut: Cut) -> (Option<SystemTime>, Option<Face>, Option<(usize, Option<Arc<RenderImage>>)>) {
+    /// When a note was written, and what of it was read for its sheet, once it is
+    /// here: of one whose contents are hidden nothing but the day.
+    fn face(&self, note: &Path, read: &Read) -> (Option<SystemTime>, Option<Face>) {
         let at = read.times.get(note).copied();
         if self.covers.hides(note) {
-            return (at, None, None);
+            return (at, None);
         }
-        let face = self.faces.zip(at).and_then(|(faces, at)| faces.borrow_mut().note(note, at));
-        let picture = face.as_ref().and_then(|f| f.picture.as_ref()).filter(|(_, p)| !self.covers.hides(p)).zip(self.faces).and_then(|((over, p), faces)| {
-            let drawn = faces.borrow_mut().cover(p, cut);
-            // One that cannot be drawn leaves no empty box.
-            (drawn.is_some() || !faces.borrow().bare(p, cut)).then_some((*over, drawn))
+        (at, self.faces.zip(at).and_then(|(faces, at)| faces.borrow_mut().note(note, at)))
+    }
+
+    /// A picture's cover, once it is there; none at all of one that is hidden or
+    /// cannot be drawn, which leaves no empty box.
+    fn covered(&self, path: &Path, cut: Cut) -> Option<Option<Arc<RenderImage>>> {
+        let faces = self.faces.filter(|_| !self.covers.hides(path))?;
+        let drawn = faces.borrow_mut().cover(path, cut);
+        (drawn.is_some() || !faces.borrow().bare(path, cut)).then_some(drawn)
+    }
+
+    /// The top of a note as the note is drawn, its words at a size, `most` tall
+    /// at the most.
+    pub(super) fn top_of(&self, note: &Path, read: &Read, size: f32, most: f32, ground: Hsla, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+        let face = self.face(note, read).1?;
+        let picture = face.picture.as_ref().and_then(|p| Some((p.clone(), self.covered(&p.path, Cut::Sheet)?))).map(|(shown, drawn)| {
+            let k = size / 16.;
+            let (id, ink) = (format!("{}-sheet-{}", self.key, note.display()), theme.foreground.opacity(0.05));
+            // The column it stands in, told as it is measured, before it is drawn.
+            let column = Rc::new(Cell::new(0.));
+            let (told, at) = (column.clone(), shown.clone());
+            Picture {
+                tall: Rc::new(move |wide| {
+                    told.set(wide);
+                    at.at(wide, k).1
+                }),
+                draw: Rc::new(move |_, _| {
+                    let (w, h) = shown.at(column.get(), k);
+                    let drawn = drawn.clone().map(|drawn| super::super::library::fade_keyed(id.clone(), img(drawn).w(px(w)).h(px(h)).aspect_ratio(w / h).rounded(px(4.)).object_fit(ObjectFit::Fill)));
+                    div().w(px(w)).h(px(h)).overflow_hidden().rounded(px(4.)).bg(ink).children(drawn).into_any_element()
+                }),
+            }
         });
-        (at, face, picture)
+        Some(face.sheet.draw(size, ground, most, picture, cx).into_any_element())
     }
 
     /// What stands for contents that are hidden.
@@ -687,39 +746,21 @@ impl Front<'_> {
         Icon::default().path("icons/eye-off.svg").with_size(px(size)).flex_shrink_0().text_color(theme.muted_foreground.opacity(0.65))
     }
 
-    /// Words cut where their room ends, the last of them going where there is
-    /// more: `most` is that room.
-    pub(super) fn cut_off(&self, inside: Div, most: f32, line: f32, ground: Hsla) -> Div {
-        let fade = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.85));
-        inside.relative().max_h(px(most)).overflow_hidden().child(div().absolute().left_0().right_0().top(px(most - 1.5 * line)).h(px(1.5 * line)).bg(fade))
-    }
-
-    /// A note's sheet: its title, and the top of it set as the note is, its first
-    /// picture among the rest where it stands there.
+    /// A note's sheet: its title over a line and the top of it, all as the note
+    /// itself is drawn, small.
     #[allow(clippy::too_many_arguments)]
     fn sheet(&self, note: &Path, read: &Read, title: Option<AnyElement>, g: &Grid, ground: Hsla, theme: &Theme, cx: &mut App) -> AnyElement {
         let m = *self.pile_of();
-        let (at, face, picture) = self.face(note, read, m.cut);
+        let at = read.times.get(note).copied();
         let coming = self.coming.as_deref() == Some(note);
         // Every part has its room by the sheet's own size, so nothing in it
         // can push another out of it.
         let wide = g.each - 2. - 2. * m.pad;
-        let box_h = { let (w, h) = m.cut.px(); (wide * h as f32 / w as f32).round() };
         let room = g.sheet - 2. - m.day.1;
-        let most = room - if picture.is_some() { box_h + PICTURE_OVER } else { 0. };
-        let hand = Hand { look: self.look, theme, words: m.words };
-        let blocks = face.map(|f| f.blocks).unwrap_or_default();
-        let (over, under) = blocks.split_at(picture.as_ref().map_or(blocks.len(), |(over, _)| (*over).min(blocks.len())));
-        let head = v_flex()
-            .w(px(wide))
-            .flex_shrink_0()
-            .pt(px(m.over))
-            .child(match title {
-                Some(field) => self.written(String::new(), Some(field), m.title, theme).flex_none().w_full(),
-                None => div().flex_shrink_0().text_size(px(m.title.0)).line_height(px(m.title.1)).font(Font { weight: FontWeight::BOLD, ..self.look.words() }).overflow_hidden().text_ellipsis().line_clamp(2).child(self.look.styled_at(vault::title(note), theme.foreground, FontWeight::BOLD)),
-            })
-            .children(hand.blocks(over, cx));
-        let hidden = self.covers.hides(note);
+        let line = m.text * onyx_core::rhythm::LINE;
+        let name = m.text * onyx_core::rhythm::TITLE;
+        let name = Line(name, (name * onyx_core::rhythm::TITLE_LINE).round());
+        let fade = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.85));
         div()
             .size_full()
             .relative()
@@ -730,16 +771,18 @@ impl Front<'_> {
                     .left(px(m.pad))
                     .w(px(wide))
                     .h(px(room))
+                    .pt(px(m.over))
                     .overflow_hidden()
-                    .child(self.cut_off(head, most, m.words.1, ground))
-                    .children(picture.map(|(_, drawn)| self.cut(format!("sheet-{}", note.display()), drawn, (wide, box_h), 4., theme).mt(px(PICTURE_OVER))))
-                    // What goes on past the foot goes out there, in the room under the picture alone.
-                    .when(!under.is_empty(), |d| {
-                        let fade = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.85));
-                        d.child(v_flex().relative().w_full().flex_1().min_h_0().overflow_hidden().children(hand.blocks(under, cx)).child(div().absolute().left_0().right_0().bottom_0().h(px(1.5 * m.words.1)).bg(fade)))
-                    }),
+                    .child(match title {
+                        Some(field) => self.written(String::new(), Some(field), name, theme).flex_none().w_full(),
+                        None => div().flex_shrink_0().text_size(px(name.0)).line_height(px(name.1)).font(Font { weight: FontWeight::BOLD, ..self.look.words() }).overflow_hidden().text_ellipsis().line_clamp(2).child(self.look.styled_at(vault::title(note), theme.foreground, FontWeight::BOLD)),
+                    })
+                    .child(div().flex_shrink_0().w_full().h(px(1.)).mt(px((line * 0.4).round())).mb(px((line * 0.6).round())).bg(rule(theme)))
+                    .children(self.top_of(note, read, m.text, room, ground, theme, cx))
+                    // What goes on past the foot goes out there.
+                    .child(div().absolute().left_0().right_0().bottom_0().h(px((1.5 * line).round())).bg(fade)),
             )
-            .when(hidden, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(self.hidden(m.title.0 * 1.4, theme))))
+            .when(self.covers.hides(note), |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(self.hidden(m.title.0 * 1.4, theme))))
             .child(h_flex().absolute().left(px(m.pad)).w(px(wide)).bottom_0().h(px(m.day.1)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().flex_1().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground))))
             .into_any_element()
     }
@@ -763,7 +806,8 @@ impl Front<'_> {
     fn slip(&self, e: &Entry, (x, y): (f32, f32), wide: f32, read: &Read, shows: bool, theme: &Theme) -> AnyElement {
         let m = *self.pile_of();
         let path = e.path.as_path();
-        let (at, face, picture) = self.face(path, read, Cut::Square);
+        let (at, face) = self.face(path, read);
+        let picture = face.as_ref().and_then(|f| f.first.as_deref()).and_then(|p| self.covered(p, Cut::Square));
         let coming = self.coming.as_deref() == Some(path);
         let light = format!("{}-slip-{}", self.key, path.display());
         let held = self.pressed.as_deref() == Some(path) || self.stands_on(true, path) && shows;
@@ -809,7 +853,7 @@ impl Front<'_> {
                     .child(div().mt(px(3.)).h(px(2. * m.words.1)).overflow_hidden().text_size(px(m.words.0)).line_height(px(m.words.1)).text_ellipsis().line_clamp(2).children(words.map(|words| self.look.styled(words, theme.muted_foreground))).when(self.covers.hides(path), |d| d.child(h_flex().h(px(m.words.1)).child(self.hidden(m.words.0 * 1.2, theme)))))
                     .child(h_flex().mt(px((m.words.1 / 4.).round())).h(px(m.day.0 + 5.)).gap(px(6.)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground)))),
             )
-            .children(picture.map(|(_, drawn)| self.cut(format!("slip-{}", path.display()), drawn, (m.slip_picture, m.slip_picture), 7., theme)))
+            .children(picture.map(|drawn| self.cut(format!("slip-{}", path.display()), drawn, (m.slip_picture, m.slip_picture), 7., theme)))
             .into_any_element()
     }
 
@@ -1007,7 +1051,7 @@ impl Front<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut_of, parts, Cut, Faces, Leaf, KEPT, LITTLE, WIDE};
+    use super::{cut_of, parts, still, Cut, Faces, Leaf, KEPT, LITTLE, WIDE};
     use crate::shell::contents::{Col, PILES, SMALL};
     use std::path::Path;
     use std::time::{Duration, SystemTime};
@@ -1038,8 +1082,8 @@ mod tests {
     #[test]
     fn a_picture_of_any_shape_is_cut_to_the_box_it_is_in() {
         for size in [(120, 2400), (3000, 160), (900, 1600), (9, 9), (1, 4000), (1200, 900)] {
-            for cut in [Cut::Sheet, Cut::Low, Cut::Square] {
-                let (bw, bh) = cut.px();
+            for cut in [Cut::Sheet, Cut::Square] {
+                let (bw, bh) = cut.px(size);
                 let (x, y, w, h) = cut_of(size, (bw, bh), true);
                 assert!(w >= 1 && h >= 1 && x + w <= size.0 && y + h <= size.1, "{size:?}");
                 let (is, asked) = (w as f32 / h as f32, bw as f32 / bh as f32);
@@ -1056,7 +1100,7 @@ mod tests {
         let (note, at) = (Path::new("/v/n.md"), SystemTime::UNIX_EPOCH);
         assert!(faces.note(note, at).is_none() && faces.note(note, at).is_none());
         assert_eq!(faces.wanted().len(), 1, "asked for once");
-        faces.read(Leaf { path: note.into(), at, words: "words".into(), blocks: Vec::new(), picture: None });
+        faces.read(Leaf { path: note.into(), at, words: "words".into(), top: still::top("words", "n"), picture: None, first: None });
         let later = at + Duration::from_secs(1);
         assert_eq!(faces.note(note, later).unwrap().words.as_ref(), "words");
         assert_eq!(faces.wanted().len(), 1);

@@ -28,9 +28,6 @@ serde_json.workspace = true
 gpui = "0.3.0"
 gpui_platform = { version = "0.3.0", features = ["font-kit", "x11", "wayland", "runtime_shaders"] }
 gpui-component = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
-# A code's words as the highlighter reads them (`shell/contents/paper.rs`), at
-# the version the editor builds.
-ropey = "2.0.0-beta.1"
 gpui-component-assets = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }
 # The window's text selection layer, to end a drag a swallowed click would leave open.
 gpui-base = { git = "https://github.com/longbridge/gpui-component", rev = "fd3bc2bbb8a2c4dfe268c1475682476ada54cd0c" }

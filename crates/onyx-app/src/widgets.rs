@@ -1304,25 +1304,16 @@ impl Fig {
     }
 }
 
-/// A rounded box's corners kept round over what is drawn in it. gpui
-/// clips a box's content to its rectangle and never to its rounded corners
-/// (`overflow_hidden` too), so whatever reaches a corner (a page scrolled
-/// under it, a picture drawn past its room, a strip along an edge) is drawn
-/// square over the curve: a sharp corner. Laid as the box's last child, it
-/// paints the four corners' outsides in `ground`, the box's own ground,
-/// opaque, inside its border and round as the border's inside is
-/// (`round`, the box's radius less its border); the border is drawn after.
-/// It paints only inside the box, so whatever stands behind the box (a
-/// selection, another ground) shows past its corners as it should.
-///
-/// It is the border of a larger box with the same middle, whose inside is as
-/// round, cut to the box. Drawn as four paths it cost a pass over the whole
-/// window at each frame and a picture of the window's size kept for it, 16 MB
-/// for a window of 1200 by 860, which is how gpui draws any path.
+/// What lies past the round corners of a box, covered in the ground it stands
+/// on, where the engine clips to a square. On an Apple system a box that hides
+/// what is past it clips to its curves itself, and this paints nothing.
 pub fn round_corners(ground: Hsla, round: f32) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |b, _, window, _| {
+            if cfg!(target_vendor = "apple") {
+                return;
+            }
             let r = px(round);
             window.with_content_mask(Some(ContentMask { bounds: b }), |window| {
                 // Its inside is the same ink, clear: the curve is mixed of the two.
@@ -1331,9 +1322,7 @@ pub fn round_corners(ground: Hsla, round: f32) -> impl IntoElement {
         },
     )
     .absolute()
-    .top_0()
-    .left_0()
-    .size_full()
+    .inset_0()
 }
 
 /// Where each control that drops a menu was last drawn, by its id, so its

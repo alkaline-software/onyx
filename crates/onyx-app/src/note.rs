@@ -22,6 +22,8 @@ use std::time::Duration;
 use gpui::*;
 use gpui_component::v_flex;
 
+/// A note's top as it reads, for a sheet of it.
+pub(crate) use file_view::pane::still;
 pub(crate) use shared::*;
 pub(crate) use words::{Aids, AssetDrag, Look};
 

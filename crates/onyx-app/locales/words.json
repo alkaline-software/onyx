@@ -3229,5 +3229,32 @@
     "fr": "Afficher le contenu sur la page d’accueil",
     "de": "Inhalt auf der Startseite zeigen",
     "es": "Mostrar el contenido en la portada"
+  },
+  "Expand All Folders": {
+    "zh-Hans": "展开所有文件夹",
+    "zh-Hant": "展開所有資料夾",
+    "ja": "すべてのフォルダを展開",
+    "ko": "모든 폴더 펼치기",
+    "fr": "Développer tous les dossiers",
+    "de": "Alle Ordner ausklappen",
+    "es": "Expandir todas las carpetas"
+  },
+  "Expand All": {
+    "zh-Hans": "全部展开",
+    "zh-Hant": "全部展開",
+    "ja": "すべて展開",
+    "ko": "모두 펼치기",
+    "fr": "Tout développer",
+    "de": "Alle ausklappen",
+    "es": "Expandir todo"
+  },
+  "Collapse All": {
+    "zh-Hans": "全部收起",
+    "zh-Hant": "全部收合",
+    "ja": "すべて折りたたむ",
+    "ko": "모두 접기",
+    "fr": "Tout réduire",
+    "de": "Alle einklappen",
+    "es": "Contraer todo"
   }
 }

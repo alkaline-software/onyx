@@ -14,6 +14,8 @@
 10. **Assets at a glance.** Every file of a vault as it looks, pictures whole and documents by their first page, on one open page, and some of them on a shelf under the Mac's front page.
 11. **Notes as they read, on the front page.** Lists, tasks, tables and code show as they do in the note, in the menu bar note too.
 12. **Hide what is private.** A folder, note or file can keep its contents off the front page, from its menu.
+13. **Expand All and Collapse All** stand side by side over the sidebar's list, for folders and for the kinds of assets.
+14. **Round corners stay round,** whatever a frame, card or list holds, and a picture's edge no longer lights as the pointer passes over it.
 13. **Files on iPhone and iPad.** Word documents, decks, workbooks, PDFs and HEIC photos show in a note and on a page of their own, with tools a finger's size.
 14. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
 15. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
@@ -29,6 +31,7 @@
 - One note open in the main window and the menu bar keeps every letter typed in either.
 - A window that stopped redrawing after the system's appearance changed or a panel closed.
 - Renaming or moving a file that many notes show no longer holds the window.
+- A picture's edge no longer flashes as the pointer passes over it, and its corners are clean.
 - Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
 - Onyx opens sooner.
 - On iPhone and iPad, a list with an item indented under a task opens, choosing an icon no longer brings the keyboard over the icons, and a name being written stays clear of the keyboard.

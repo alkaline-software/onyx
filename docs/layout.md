@@ -9,7 +9,6 @@ crates/onyx-core/          everything without a window
   src/watch.rs               the watcher on an iPhone and an iPad: a descriptor a folder, never one a file
   src/config.rs              the settings file
   src/first.rs               a note's first words with no marks, for a slip of the vault's page, and its first picture
-  src/sheet.rs               the top of a note as blocks, for its card and its sheet there
   src/faces.rs               a face fetched when asked: its pack checked and unpacked; packs.rs, written in the standards, holds each pack's sum
   src/you.rs                 the person's name and picture, one for every app of the studio (~/.alkaline/you)
   src/paths.rs               ~/.alkaline/onyx (~/.onyx moved there at the first launch), overridden by ONYX_HOME; atomic writes
@@ -39,7 +38,6 @@ crates/onyx-app/           the window
   src/shell/intake.rs        files and where they belong: Show in Note, files dropped on the sidebar, loose files put in the assets, the assets kept in their folders
   src/shell/contents.rs      the vault's page itself, one design for the main window at every width, an iPad, an iPhone and the menu bar note: its measures, where everything stands, how it is drawn, what is read of the notes
   src/shell/contents/piles.rs  the page as a Mac has it: folders as piles of paper, notes as sheets and slips, the assets' shelf and tiles
-  src/shell/contents/paper.rs  the top of a note set small, as the note is
   src/shell/garden.rs        the drawing over that page, from the layers scripts/garden.R writes
   src/tabs.rs                the tabs' drawing and motion, for either window (TabHost): a folder's on one pill, the plate, the widths
   src/export.rs              the way to the studio's export sheet and to printing (export_touch.rs, Share, on an iPhone and an iPad)

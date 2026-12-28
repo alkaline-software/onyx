@@ -3034,6 +3034,16 @@ impl Shell {
     }
 
     /// Every folder of the vault shut.
+    fn expand_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(v) = self.vault.as_mut() {
+            let mut all = Vec::new();
+            library::folders_of(&v.tree, &mut all);
+            v.unfolded.extend(all);
+        }
+        self.save_ui(window);
+        cx.notify();
+    }
+
     fn collapse_all(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(v) = self.vault.as_mut() {
             v.unfolded.clear();

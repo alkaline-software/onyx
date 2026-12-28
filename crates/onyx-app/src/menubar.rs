@@ -1295,6 +1295,16 @@ impl MenuNote {
         self.make_named(dir, true, cx);
     }
 
+    /// Every folder of the tree opened.
+    fn expand_all(&mut self, cx: &mut Context<Self>) {
+        let mut all = Vec::new();
+        if let Some(tree) = &self.browse.tree {
+            crate::shell::library::folders_of(tree, &mut all);
+        }
+        self.browse.open.extend(all);
+        cx.notify();
+    }
+
     /// The tree's folders all shut, as the sidebar's Collapse All Folders.
     fn collapse_all(&mut self, cx: &mut Context<Self>) {
         self.browse.open.clear();
@@ -2008,25 +2018,21 @@ impl MenuNote {
     }
 
     /// The vault at the top of its tree, the sidebar's own band
-    /// (`library::vault_root_row`), Collapse All Folders alone at its
-    /// right as there (`library::collapse_tool`); while the pointer is on
+    /// (`library::vault_root_row`), Expand All and Collapse All at its
+    /// right as there (`library::fold_tools`); while the pointer is on
     /// it, New Note and New Folder at the vault's top in the two end
     /// columns before it, as a folder's row shows its own, with plates of
     /// their own since the band does not light (`library::band_tool`). A
     /// right click gives the vault's menu.
     fn render_tree_head(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::shell::library::{band_line, band_tool, collapse_tool, vault_root_row, SIDE_GAP};
+        use crate::shell::library::{band_line, band_tool, fold_tools, folds_of, vault_root_row, SIDE_GAP};
         let theme = cx.theme().clone();
         let Some(root) = self.browse.vault.clone() else { return div().h(px(8.)).into_any_element() };
         let name = vault_name(&root);
         let field = self.naming_field(&root, NamedAt::Band, hand(12.5), &theme);
-        let any_open = self.browse.tree.as_ref().is_some_and(|tree| self.browse.open.iter().any(|p| *p != root && tree.holds(p)));
-        let collapse = collapse_tool("menu-note-collapse", any_open, &theme).when(any_open, |d| {
-            d.on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.collapse_all(cx);
-            }))
-        });
+        let state = self.browse.tree.as_ref().map_or((false, false), |tree| folds_of(tree, &|p| self.browse.open.contains(p)));
+        let me = cx.entity().downgrade();
+        let folds = fold_tools(["menu-note-expand", "menu-note-collapse"], true, state, move |open, _, cx| drop(me.update(cx, |this, cx| if open { this.expand_all(cx) } else { this.collapse_all(cx) })), &theme);
         let tools = h_flex()
             .flex_shrink_0()
             .gap(px(SIDE_GAP))
@@ -2041,7 +2047,7 @@ impl MenuNote {
                     this.start_folder(folder_in.clone(), cx);
                 })))
             })
-            .child(collapse);
+            .child(folds);
         let line = band_line(&root, &theme, cx);
         // The mark in the sidebar's first column, the tool in its last
         // (`COL_AT`).

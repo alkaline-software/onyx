@@ -29,11 +29,9 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, StyledExt as _, Theme};
 
 use onyx_core::preview::FileType;
-use onyx_core::sheet::Block;
 use onyx_core::shelves::Shelf;
 use onyx_core::vault::{self, Entry};
 
-mod paper;
 mod piles;
 
 pub(super) use piles::MIDDLE;
@@ -332,13 +330,11 @@ impl Col {
 
 // -- what the disk says of the notes ------------------------------------------
 
-/// A note on a card: when it was written, and its first words, once they are
-/// on the device.
+/// A note on a card, and when it was written.
 #[derive(Clone, PartialEq, Debug)]
 struct Last {
     path: PathBuf,
     at: SystemTime,
-    words: Option<Arc<Vec<Block>>>,
 }
 
 /// What the disk says of a vault's notes: when each was last written, and the
@@ -379,9 +375,7 @@ impl Read {
         let last = newest
             .into_iter()
             .map(|(path, at)| {
-                let kept = was.and_then(|w| w.last.iter().find(|l| l.path == *path && l.at == at)).and_then(|l| l.words.clone());
-                let words = kept.or_else(|| vault::at_hand(path).then(|| vault::read(path).ok()).flatten().map(|text| Arc::new(onyx_core::sheet::blocks(&text, &vault::title(path)))));
-                Last { path: path.clone(), at, words }
+                Last { path: path.clone(), at }
             })
             .collect();
         let mut top: HashMap<&Path, (&PathBuf, SystemTime)> = HashMap::new();
@@ -917,16 +911,8 @@ impl Front<'_> {
         let w = self.col.page;
         held.child(div().absolute().top_0().left(px((-0.3 * w * (1. - out)).round())).w(px(w)).h_full().child(under))
             .child(div().absolute().top_0().left(px((w * out).round())).w(px(w)).h_full().corner_radii(self.round).bg(self.ground).child(over).child(div().absolute().top_0().bottom(self.round.bottom_left).left(px(-1.)).w(px(1.)).bg(theme.border)))
-            .children(self.feet(&theme))
             .when(!self.page.pulled(), |d| d.child(crate::widgets::next_frame()))
             .into_any_element()
-    }
-
-    /// The page's lower corners covered in what stands round it, while pages
-    /// slide past them: what they hold is cut square.
-    fn feet(&self, theme: &Theme) -> Option<AnyElement> {
-        let r = f32::from(self.round.bottom_left.max(self.round.bottom_right));
-        (r > 0. && self.s.piles.is_some()).then(|| div().absolute().left_0().right_0().bottom_0().h(px(r)).overflow_hidden().child(div().absolute().left_0().right_0().bottom_0().h(px(4. * r)).child(crate::widgets::round_corners(theme.title_bar, r))).into_any_element())
     }
 
     /// Files from another app let go on the page, and rows from the sidebar, go
@@ -1228,7 +1214,7 @@ impl Front<'_> {
         let (open, menu, to, asked) = (self.on.clone(), self.on.clone(), l.path.clone(), l.path.clone());
         let coming = self.coming.as_ref() == Some(&l.path);
         let hidden = self.covers.hides(&l.path);
-        let blocks = l.words.as_ref().filter(|_| !hidden).map(|b| paper::Hand { look: self.look, theme, words: s.card_words }.blocks(b, cx)).unwrap_or_default();
+        let top = self.read.clone().and_then(|read| self.top_of(&l.path, &read, (s.card_words.0 * 0.86).round(), s.card.1, ground, theme, cx));
         let small = |d: Div| d.text_size(px(s.card_day.0)).text_color(theme.muted_foreground);
         v_flex()
             .id(ElementId::Name(light.clone().into()))
@@ -1261,7 +1247,7 @@ impl Front<'_> {
                     .flex_1()
                     .min_h_0()
                     .overflow_hidden()
-                    .children(blocks)
+                    .children(top)
                     .when(hidden, |d| d.child(div().size_full().flex().items_center().justify_center().child(self.hidden(s.card_name.0 * 1.3, theme))))
                     .child(div().absolute().left_0().right_0().bottom_0().h(relative(0.3)).bg(fade)),
             )
@@ -1725,8 +1711,6 @@ mod tests {
         let read = Read::of(&notes, None, None);
         let names = |r: &Read| r.last.iter().map(|l| vault::title(&l.path)).collect::<Vec<_>>();
         assert_eq!(names(&read), ["n8", "n7", "n6", "n5", "n4", "n3"]);
-        let said = |r: &Read| format!("{:?}", r.last[0].words);
-        assert!(said(&read).contains("words 8"));
         assert_eq!(read.times.len(), 9);
         // One written since, by itself: it comes first, the rest as they were.
         note(&dir, "n0.md", "new words", 0);
@@ -1734,7 +1718,6 @@ mod tests {
         std::fs::remove_file(&gone).unwrap();
         let again = Read::of(&[], Some(&read), Some(&[notes[0].clone(), gone]));
         assert_eq!(names(&again), ["n0", "n7", "n6", "n5", "n4", "n3"]);
-        assert!(said(&again).contains("new words"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

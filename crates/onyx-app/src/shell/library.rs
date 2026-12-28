@@ -168,6 +168,11 @@ impl Folds {
         at.head(1. - at.to());
     }
 
+    /// All of a vault's categories opened, or put away, that are not.
+    pub fn turn_all(&self, vault: &Path, shelves: impl Iterator<Item = Shelf>, open: bool) {
+        shelves.filter(|of| self.at(vault, *of).0 != open).for_each(|of| self.turn(vault, of));
+    }
+
     /// A category open at once, with no fold drawn.
     pub(super) fn open(&self, vault: &Path, of: Shelf) {
         self.0.borrow_mut().insert((vault.to_path_buf(), of), Glide::rest(1., FOLD_ANIM));
@@ -599,8 +604,8 @@ impl Shell {
     /// The tools at the foot of a compact window's sidebar, where the
     /// Mac has them on the vault's row, which a compact window leaves
     /// out, and its title row: New Note and
-    /// New Folder at the vault's top, Collapse All Folders, and Search.
-    /// Each is a finger's size, spread across the drawer. The first three
+    /// New Folder at the vault's top, Expand All, Collapse All, and Search.
+    /// Each is a finger's size, spread across the drawer. The first two
     /// are the notes': over Assets they stand pale and take nothing, as the
     /// Mac's do on the tabs' row.
     fn render_side_tools(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
@@ -624,6 +629,7 @@ impl Shell {
             crate::widgets::glass_button(d, id, icon, 22., if quiet { muted.opacity(0.35) } else { muted }, None, theme.mode.is_dark())
         };
         let notes = self.side_view == SideView::Notes;
+        let (open, shut) = self.folds_here();
         let root = root.filter(|_| notes);
         h_flex()
             .flex_shrink_0()
@@ -649,13 +655,14 @@ impl Shell {
                     }
                 }
             })))
-            // The assets' list has no folders to fold.
-            .child(tool("side-tool-collapse", "icons/fold.svg", !notes).on_click(cx.listener(move |this, _, window, cx| {
-                swallow_click(window, cx);
-                if notes {
-                    this.collapse_all(window, cx);
-                }
-            })))
+            .children([("side-tool-expand", "icons/unfold.svg", shut, true), ("side-tool-collapse", "icons/fold.svg", open, false)].map(|(id, icon, live, opens)| {
+                tool(id, icon, !live).on_click(cx.listener(move |this, _, window, cx| {
+                    swallow_click(window, cx);
+                    if live {
+                        this.fold_all(opens, window, cx);
+                    }
+                }))
+            }))
             .child(tool("side-tool-search", "icons/search.svg", false).on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.open_search(window, cx)
@@ -716,9 +723,33 @@ impl Shell {
         )
     }
 
+    /// Whether the list showing has anything open, and anything shut: folders,
+    /// or the assets' categories.
+    fn folds_here(&self) -> (bool, bool) {
+        match self.side_view {
+            SideView::Notes => self.vault.as_ref().map_or((false, false), |v| folds_of(&v.tree, &|p| v.unfolded.contains(p))),
+            _ => {
+                let root = self.vault_root().unwrap_or(Path::new(""));
+                self.library.shelves().iter().fold((false, false), |(open, shut), (of, _)| if self.library.folds.at(root, *of).0 { (true, shut) } else { (open, true) })
+            }
+        }
+    }
+
+    /// All of the list showing opened, or put away.
+    fn fold_all(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if self.side_view == SideView::Notes {
+            return if open { self.expand_all(window, cx) } else { self.collapse_all(window, cx) };
+        }
+        if let Some(root) = self.vault_root().map(Path::to_path_buf) {
+            self.library.folds.turn_all(&root, self.library.shelves().iter().map(|(of, _)| *of), open);
+            self.draw_thumbs(cx);
+            cx.notify();
+        }
+    }
+
     /// The vault at the head of its card (`vault_root_row`), a band with
     /// its line under it (`band_line`), over the pills of Notes and
-    /// Assets, with Collapse All Folders at its right (`collapse_tool`),
+    /// Assets, with Expand All and Collapse All at its right (`fold_tools`),
     /// pale while no folder is open. A right click gives the vault's menu;
     /// a row let go on it goes to the vault's top. A compact window has no
     /// such row: its drawer names the vault on the block at its top.
@@ -726,14 +757,8 @@ impl Shell {
         let root = self.vault_root()?.to_path_buf();
         let name = self.vault.as_ref().map(|v| v.tree.name.clone()).unwrap_or_default();
         let wash = theme.primary.opacity(0.22);
-        // Over Assets, whose list has no folders, there is none to fold.
-        let any_open = self.side_view == SideView::Notes && self.vault.as_ref().is_some_and(|v| v.unfolded.iter().any(|p| *p != v.root && v.tree.holds(p)));
-        let collapse = collapse_tool("side-collapse", any_open, theme).when(any_open, |d| {
-            d.on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.collapse_all(window, cx);
-            }))
-        });
+        let me = cx.entity().downgrade();
+        let folds = fold_tools(["side-expand", "side-collapse"], self.side_view == SideView::Notes, self.folds_here(), move |open, window, cx| drop(me.update(cx, |this, cx| this.fold_all(open, window, cx))), theme);
         let line = band_line(&root, theme, cx);
         let field = self.naming_at(&root, super::NameAt::Band, hand(12.5), cx);
         let band = vault_root_row("side-vault-root", &root, &name, field, theme, cx)
@@ -754,7 +779,7 @@ impl Shell {
                     cx.stop_propagation();
                     this.tree_drop(drag, root.clone(), window, cx)
                 }))
-                .child(collapse);
+                .child(folds);
         Some(v_flex().flex_shrink_0().child(band).child(line).into_any_element())
     }
 
@@ -1426,13 +1451,38 @@ pub(crate) fn vault_menu(root: Option<&Path>) -> Vec<Entry> {
     entries
 }
 
-/// Collapse All Folders at the right end of the vault's band, the same
-/// in both trees: Emaki's at the end of its computer's band, its icon and
-/// its plate. While no folder is open (`on` false) it stands pale and
-/// takes no press and no hover; its tip says what it is either way. The
-/// caller gives it its press.
-pub(crate) fn collapse_tool(key: &'static str, on: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
-    band_tool(key, "icons/fold.svg", t("Collapse All Folders").into(), on, theme)
+/// Expand All and Collapse All side by side, at the right of a band over what
+/// folds: folders, or the assets' categories. Each is pale and takes nothing
+/// while there is nothing for it to do.
+pub(crate) fn fold_tools(key: [&'static str; 2], folders: bool, (open, shut): (bool, bool), does: impl Fn(bool, &mut Window, &mut App) + Clone + 'static, theme: &gpui_component::Theme) -> Div {
+    let words = if folders { [t("Expand All Folders"), t("Collapse All Folders")] } else { [t("Expand All"), t("Collapse All")] };
+    let tool = |ix: usize, icon: &'static str, on: bool| {
+        let does = does.clone();
+        band_tool(key[ix], icon, words[ix].into(), on, theme).when(on, |d| {
+            d.on_click(move |_, window, cx| {
+                swallow_click(window, cx);
+                does(ix == 0, window, cx);
+            })
+        })
+    };
+    h_flex().flex_shrink_0().gap(px(SIDE_GAP)).child(tool(0, "icons/unfold.svg", shut)).child(tool(1, "icons/fold.svg", open))
+}
+
+/// Whether any folder of a tree but its root is open, and any shut.
+pub(crate) fn folds_of(tree: &vault::Entry, open: &dyn Fn(&Path) -> bool) -> (bool, bool) {
+    tree.children.iter().filter(|c| c.dir).fold((false, false), |(some, none), c| {
+        let is = open(&c.path);
+        let (a, b) = folds_of(c, open);
+        (some || is || a, none || !is || b)
+    })
+}
+
+/// Every folder of a tree but its root.
+pub(crate) fn folders_of(tree: &vault::Entry, out: &mut Vec<PathBuf>) {
+    for c in tree.children.iter().filter(|c| c.dir) {
+        out.push(c.path.clone());
+        folders_of(c, out);
+    }
 }
 
 /// How wide a tool on the vault's band is.
@@ -1471,7 +1521,7 @@ pub(crate) fn band_tool(key: &'static str, icon: &'static str, words: SharedStri
 /// the head of Emaki's computer card, across the tree's width, on its
 /// gray whatever the vault's color (the line under it wears that), with
 /// its mark, its name in bold
-/// and room at its right for Collapse All Folders (`collapse_tool`). The
+/// and room at its right for Expand All and Collapse All (`fold_tools`). The
 /// caller gives it the padding that puts the mark in the chevrons' column
 /// and the tool in the rows' own, its presses, and `band_line` under it.
 ///
