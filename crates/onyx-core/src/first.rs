@@ -23,11 +23,14 @@ pub fn words(text: &str, name: &str) -> String {
     // Inside something of which no words are taken.
     let mut hidden = 0;
     let options = Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_WIKILINKS | Options::ENABLE_FOOTNOTES | Options::ENABLE_YAML_STYLE_METADATA_BLOCKS;
-    for event in Parser::new_ext(&text[..end], options) {
+    // Whether a quote's first words are next.
+    let mut quote: Option<()> = None;
+    for event in pulldown_cmark::TextMergeStream::new(Parser::new_ext(&text[..end], options)) {
         match event {
             Event::Start(tag) => {
                 match tag {
                     Tag::Image { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_) => hidden += 1,
+                    Tag::BlockQuote(_) => quote = Some(()),
                     Tag::Heading { .. } if first => heading = Some(out.len()),
                     _ => {}
                 }
@@ -51,6 +54,8 @@ pub fn words(text: &str, name: &str) -> String {
                     out.push(' ');
                 }
             }
+            // A callout's mark, whose title is among the words and whose kind is not.
+            Event::Text(words) if hidden == 0 && quote.take().is_some() && words.starts_with("[!") && words.contains(']') => out.push_str(words.split_once(']').map_or("", |(_, title)| title.trim_start_matches(['-', '+']).trim_start())),
             Event::Text(words) | Event::Code(words) if hidden == 0 => out.push_str(&words.replace("==", "")),
             Event::SoftBreak | Event::HardBreak if hidden == 0 => part(&mut out),
             _ => {}
@@ -80,6 +85,7 @@ mod tests {
         assert_eq!(words("四月，城后面的山\n开始变粉。\n\n- 第一天走路", "京都"), "四月，城后面的山开始变粉。第一天走路");
         assert_eq!(words("```\ncode\n```\n<div>x</div>\n\nSee [[Lisbon|the plan]]", ""), "See the plan");
         assert_eq!(words("| 项 | 数 |\n|---|---|\n| 书 | 210 |", ""), "项 数 书 210");
+        assert_eq!(words("a\n\n> [!tip]- Go early\n> Nobody is there.\n\n> [!NOTE]\n> See.\n\n> [1] said", ""), "a Go early Nobody is there. See. [1] said");
         assert_eq!(words("", ""), "");
     }
 

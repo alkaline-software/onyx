@@ -45,8 +45,6 @@ pub enum Entry {
     /// its icon is a picture in its own colors (a flag) rather than an
     /// icon in the ink.
     Choice { id: SharedString, icon: &'static str, label: SharedString, picture: bool, chosen: bool },
-    /// A choice that is another app's, in that app's color.
-    Of { id: SharedString, icon: &'static str, label: SharedString, color: crate::widgets::Gem },
     /// A choice that takes something away, last and in the danger's ink.
     Danger { id: SharedString, icon: &'static str, label: SharedString },
     /// A vault, with its mark in the icon's place (`library::Badge`).
@@ -68,14 +66,14 @@ pub enum Entry {
 impl Entry {
     fn id(&self) -> Option<&SharedString> {
         match self {
-            Entry::Choice { id, .. } | Entry::Of { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
+            Entry::Choice { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
             Entry::Place { .. } | Entry::Rule => None,
         }
     }
 
     fn label(&self) -> Option<&SharedString> {
         match self {
-            Entry::Choice { label, .. } | Entry::Of { label, .. } | Entry::Danger { label, .. } | Entry::Mark { label, .. } | Entry::More { label, .. } | Entry::At { label, .. } => Some(label),
+            Entry::Choice { label, .. } | Entry::Danger { label, .. } | Entry::Mark { label, .. } | Entry::More { label, .. } | Entry::At { label, .. } => Some(label),
             Entry::Quiet { .. } | Entry::Place { .. } | Entry::Rule => None,
         }
     }
@@ -302,7 +300,7 @@ fn here(entries: Vec<Entry>) -> Vec<Entry> {
     let mut out: Vec<Entry> = Vec::with_capacity(entries.len());
     for entry in entries {
         match &entry {
-            Entry::Choice { id, .. } | Entry::Of { id, .. } | Entry::Danger { id, .. } if NOT_HERE.contains(&id.as_ref()) => {}
+            Entry::Choice { id, .. } | Entry::Danger { id, .. } if NOT_HERE.contains(&id.as_ref()) => {}
             Entry::Rule if out.is_empty() || matches!(out.last(), Some(Entry::Rule)) => {}
             _ => out.push(entry),
         }
@@ -594,7 +592,6 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, se
             // In the dark appearance the palette's hover is a shade off the
             // card and cannot be seen: a wash of the ink is.
             let wash = match &entry {
-                Entry::Of { color, .. } => color.lit,
                 _ => wash,
             };
             let place = match &entry {
@@ -603,7 +600,6 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, se
             };
             let (id, icon, label, picture, chosen, ink, mark) = match entry {
                 Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, None, None),
-                Entry::Of { id, icon, label, color } => (id, icon, label, false, false, Some(color.ink), None),
                 Entry::Danger { id, icon, label } => (id, icon, label, false, false, Some(theme.danger), None),
                 Entry::Mark { id, mark, label, chosen, .. } => (id, "", label, false, chosen, None, Some(mark)),
                 Entry::Rule | Entry::Place { .. } | Entry::Quiet { .. } | Entry::More { .. } | Entry::At { .. } => unreachable!(),

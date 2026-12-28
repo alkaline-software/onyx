@@ -60,11 +60,11 @@ pub(crate) enum NameAt {
     Band,
     Switch,
     Title,
-    /// On the vault's page (`contents`), and a vault's tab over it, or the
-    /// page's title under a finger (`home`).
+    /// On the vault's page, a row of it or a folder's own heading, and its
+    /// title (`contents`).
     Page,
     Vault,
-    /// In the list of the vaults under a finger (`home`).
+    /// In the list of the vaults its title opens (`home`).
     Sheet,
 }
 
@@ -72,7 +72,6 @@ pub(crate) mod library;
 pub(crate) mod places;
 pub(crate) mod contents;
 pub(crate) mod garden;
-pub(crate) mod landing;
 pub(crate) mod home;
 mod editing;
 mod intake;
@@ -144,14 +143,19 @@ fn rail_entry() -> Pixels {
 fn rail_gap() -> Pixels {
     px(crate::widgets::hand(4.))
 }
-/// The first rail button's top: under the lights' column on a Mac;
-/// elsewhere, with no lights to clear, on the tabs' row, its middle level
-/// with theirs.
+thread_local! {
+    /// What the system lays over the main window's top left corner
+    /// (`sys::window_corner`), said as each frame is built.
+    static CORNER: Cell<Size<Pixels>> = const { Cell::new(Size { width: px(0.), height: px(0.) }) };
+}
+/// The first rail button's top: under the lights' column on a Mac, and under
+/// the buttons of an iPad's window; elsewhere, with none to clear, on the
+/// tabs' row, its middle level with theirs.
 fn rail_top() -> Pixels {
     if cfg!(target_os = "macos") {
         px(crate::widgets::hand(92.))
     } else {
-        px(1.) + FRAME / 2. + titlebar_h() / 2. - rail_entry() / 2.
+        (px(1.) + FRAME / 2. + titlebar_h() / 2. - rail_entry() / 2.).max(CORNER.get().height + px(4.))
     }
 }
 /// Where the notes card flies out from the rail.
@@ -409,10 +413,8 @@ pub struct Shell {
     /// for meanwhile.
     fetching: Option<PathBuf>,
     side_scroll: ScrollHandle,
-    /// The vault's page, where it stands in the vault, and the vaults' tabs
-    /// over it.
+    /// Which page of the vault shows, its own or a folder's (`contents.rs`).
     home: Rc<contents::Page>,
-    home_vaults: Rc<landing::Vaults>,
     vault: Option<Vault>,
     /// The open notes, in the row's order: a folder's together.
     tabs: Vec<Tab>,
@@ -506,8 +508,6 @@ pub struct Shell {
     /// Where the rail's Notes and Assets were last drawn: with a card out,
     /// the layer that takes every press off it hears theirs.
     rail_tabs: Rc<Cell<[Bounds<Pixels>; 2]>>,
-    /// A press under way on New Vault found its field open (`start_new_vault`).
-    vault_pressed: bool,
     /// The search over the vault: its field, what it found, and the
     /// search under way, which the next keystroke drops.
     search_open: bool,
@@ -590,10 +590,8 @@ pub struct Shell {
     /// that can ask one was opened.
     rename_at: NameAt,
     pub(crate) menu_at: NameAt,
-    /// What the vault's page of an iPhone and an iPad keeps (`home.rs`).
+    /// What the vault's page keeps between frames (`home.rs`).
     hand: home::Home,
-    /// Where the container's name stands on the vault's page, for its menu.
-    container_at: Rc<Cell<Bounds<Pixels>>>,
     /// A vault's Delete asked, while its sheet waits for the answer, and
     /// where the keyboard is meanwhile, so Esc reaches the sheet.
     delete_ask: Option<PathBuf>,
@@ -1081,7 +1079,6 @@ impl Shell {
             side_drag: false,
             side_scroll: ScrollHandle::new(),
             home: Default::default(),
-            home_vaults: Default::default(),
             vault: None,
             tabs: Vec::new(),
             shown: None,
@@ -1100,7 +1097,6 @@ impl Shell {
             user_name: String::new(),
             rail_fly: None,
             rail_tabs: Rc::default(),
-            vault_pressed: false,
             search_open: false,
             search_at: 0,
             search_input,
@@ -1133,7 +1129,6 @@ impl Shell {
             rename_at: NameAt::Row,
             menu_at: NameAt::Row,
             hand: Default::default(),
-            container_at: Rc::default(),
             delete_ask: None,
             unwritten: None,
             delete_focus: cx.focus_handle(),
@@ -1729,6 +1724,13 @@ impl Shell {
     /// The container kept in the settings.
     fn set_container(&mut self, dir: PathBuf, cx: &mut Context<Self>) {
         let path = crate::sys::keep_container(&dir);
+        // The one before it stays in the list of the vaults, on a Mac, until
+        // it is closed.
+        if cfg!(not(target_os = "ios")) {
+            let mut ui = UiState::load();
+            self.container().into_iter().chain([dir]).for_each(|place| ui.remember_container(place));
+            ui.save_later();
+        }
         self.cfg.app.container = path.clone();
         self.keep(move |c| c.app.container = path, cx);
         library::forget_vaults();
@@ -1745,16 +1747,28 @@ impl Shell {
         cx.notify();
     }
 
-    /// The container let go, from its menu on the vault's page: the vault shown
-    /// closes and the window is as at its first launch, the page offering
-    /// Choose Container…. The vaults stay where they are on the disk.
-    pub(crate) fn close_container(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// A container let go, from its row in the list of the vaults. The one in
+    /// use gives way to another in the list; with none, the vault shown closes
+    /// and the window is as at its first launch, the page offering Choose
+    /// Container…. The vaults stay where they are on the disk.
+    pub(crate) fn close_container(&mut self, dir: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        let here = self.container().as_deref() == Some(dir.as_path());
+        let mut ui = UiState::load();
+        let next = ui.forget_container(&dir);
+        ui.save_later();
+        self.close_vaults(cx);
+        if !here {
+            return cx.notify();
+        }
         if self.vault.is_some() {
             self.close_vault(window, cx);
         }
         self.cfg.app.container.clear();
         self.keep(|c| c.app.container.clear(), cx);
         library::forget_vaults();
+        if let Some(next) = next {
+            self.use_container(next, window, cx);
+        }
         cx.notify();
     }
 
@@ -1787,8 +1801,8 @@ impl Shell {
     // -- a new vault ------------------------------------------------------------
 
     /// A new vault, made at once under the first free "Notes" and shown on
-    /// the vault's page, which comes forward for it, its name chosen in its
-    /// tab to be written over. With no container, the container is asked for
+    /// the vault's page, which comes forward for it, its name chosen in the
+    /// title to be written over. With no container, the container is asked for
     /// first.
     pub(crate) fn start_new_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(container) = self.container() else {
@@ -2425,9 +2439,15 @@ impl Shell {
             }
         }
         self.rename = None;
-        // From the page under a finger a folder is named in its row there,
-        // and a note, which opens, in its title.
-        if self.hand_home() && !(self.compact && self.sidebar_open) {
+        // Asked for on the vault's page (`Home::here`), a folder is named in its
+        // row there, and under a finger a note, which opens, in its title.
+        let here = std::mem::take(&mut self.hand.here);
+        if self.hand_home() && !(self.compact && self.sidebar_open) && if folder { here } else { cfg!(target_os = "ios") } {
+            // In a folder whose page is not the one showing: its page first.
+            let page = Some(dir.clone()).filter(|d| self.vault_root() != Some(d.as_path()));
+            if folder && self.home.folder() != page {
+                self.home.go(page);
+            }
             return match vault::create(&dir, &name, folder) {
                 Ok(path) => {
                     self.reread_tree(cx);
@@ -2656,8 +2676,8 @@ impl Shell {
         let chosen = if path.is_dir() { name.len() } else { stem.len() };
         self.rename = Some(path);
         self.rename_at = if at == NameAt::Title { NameAt::Row } else { at };
-        // A page's title under a finger is in the words' faces.
-        let faced = home::HERE && match self.rename_at {
+        // A page's title is in the words' faces.
+        let faced = match self.rename_at {
             NameAt::Vault => true,
             NameAt::Page => self.rename == self.home.folder(),
             _ => false,
@@ -3069,20 +3089,9 @@ impl Shell {
             ("entry", "collapse") => self.collapse_all(window, cx),
             ("vault" | "vaults", "new") => self.start_new_vault(window, cx),
             ("vaults", "container") => self.choose_container(window, cx),
-            ("container", "container") => self.choose_container(window, cx),
-            ("container", "obsidian") => self.open_from_obsidian(cx),
-            ("container", "reveal") => {
-                if let Some(dir) = self.container() {
-                    crate::sys::reveal(&dir);
-                }
-            }
-            ("container", "close") => self.close_container(window, cx),
-            // One of an iPhone's own places, or the folder chosen before.
-            ("container", at) => {
-                if let Some(dir) = at.strip_prefix("at-").and_then(|n| n.parse().ok()).and_then(|n: usize| crate::sys::containers().get(n).cloned()) {
-                    if self.container().as_ref() != Some(&dir) {
-                        self.use_container(dir, window, cx);
-                    }
+            ("container", id) => {
+                if let Some(dir) = pressed {
+                    if id == "reveal" { crate::sys::reveal(&dir) } else { self.close_container(dir, window, cx) }
                 }
             }
             ("shelf", "copy-path") => {
@@ -3137,6 +3146,7 @@ impl Shell {
             }
             ("entry", "new-folder") => {
                 if let Some(p) = pressed {
+                    self.hand.here = self.menu_at == NameAt::Page;
                     self.new_folder_in(p, window, cx);
                 }
             }
@@ -5035,7 +5045,7 @@ impl Shell {
         };
         let row_y = px(1.) + FRAME / 2. + (titlebar_h() - strip_btn()) / 2.;
         let rail_x = rail_w() / 2. - rail_entry() / 2.;
-        let strip_left = if cfg!(target_os = "macos") { TRAFFIC_W + px(2.) } else { px(10.) };
+        let strip_left = if cfg!(target_os = "macos") { TRAFFIC_W + px(2.) } else { px(10.).max(CORNER.get().width + px(6.)) };
         // In a compact window the two go to the ends of the tabs' row as
         // the note's page comes: the sidebar's at its left, where the way
         // back is looked for, the search's at its right.
@@ -5175,7 +5185,10 @@ impl Shell {
         let done = n.done.clone();
         let (seen, ask) = (n.seen.clone(), n.ask.clone());
         let quiet = done.is_some() || n.icon.is_some();
-        let stacked = ask.is_some() && crate::widgets::compact();
+        // Beside its answers where the page has room for both.
+        let beside = |words: &str| file_view::ribbon::measure(words, hand(12.5), FontWeight::NORMAL, cx);
+        let needs = beside(&n.words) + beside(t("Move to Assets")) + beside(t("Leave Them")) + 150.;
+        let stacked = ask.is_some() && (crate::widgets::compact() || needs > self.page_w * 0.9);
         let pill = h_flex()
             .id("notice")
             .occlude()
@@ -5218,7 +5231,7 @@ impl Shell {
                     swallow_click(window, cx);
                     this.loose_answered(&no, false, cx);
                 }));
-                // A phone's width does not hold the question beside its
+                // A narrow page does not hold the question beside its
                 // answers: they stand under it.
                 if stacked {
                     return d.child(h_flex().w_full().justify_end().flex_wrap().gap(px(8.)).child(no).child(yes));
@@ -5415,6 +5428,9 @@ impl Shell {
     fn lead(&self) -> Pixels {
         if cfg!(target_os = "macos") && self.compact {
             return (TRAFFIC_W + px(2.) - self.card_x).max(strip_end());
+        }
+        if self.compact && CORNER.get().width > px(0.) {
+            return (CORNER.get().width + px(6.) - self.card_x).max(strip_end());
         }
         strip_end()
     }
@@ -6210,11 +6226,8 @@ impl Shell {
 
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((note, field, path)) = self.shown_tab().map(|t| (t.note.clone(), t.title.clone(), t.path.clone())) else {
-            if home::HERE {
-                // Another vault's page fades in where it stands.
-                return page_in(format!("home-{}", self.hand_page_id()), div().size_full().child(self.render_hand_home(window, cx)));
-            }
-            return page_in("no-note", div().size_full().child(self.render_no_note(window, cx)));
+            // Another vault's page fades in where it stands.
+            return page_in(format!("home-{}", self.hand_page_id()), div().size_full().child(self.render_home(window, cx)));
         };
         // A file that is not words has a page of its own.
         if !note.reads_as_words() {
@@ -6350,6 +6363,7 @@ impl Shell {
 
     pub(crate) fn new_folder(&mut self, _: &NewFolder, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(dir) = self.new_note_dir() {
+            self.hand.here = true;
             self.new_folder_in(dir, window, cx);
         }
     }
@@ -6756,6 +6770,7 @@ impl Render for Shell {
         }
         self.keys_out = insets.ime.bottom > insets.safe_area.bottom;
         crate::widgets::set_kept(self.safe);
+        CORNER.set(crate::sys::window_corner(window));
         let whole = window.viewport_size();
         self.room = size(whole.width - self.safe.left - self.safe.right, whole.height - self.safe.top - self.safe.bottom);
         let compact = self.room.width < MIN_W;
@@ -6843,7 +6858,7 @@ impl Render for Shell {
         let center = if compact {
             div().flex_1().min_w_0().map(|d| if self.hand_home() { d.child(self.hand_title(window, cx)) } else { d.children(self.render_path(cx)) }).into_any_element()
         } else if items.is_empty() {
-            div().flex_1().min_w_0().into_any_element()
+            div().flex_1().min_w_0().when(self.hand_home() && self.vault.is_some(), |d| d.child(self.hand_title(window, cx))).into_any_element()
         } else {
             let naming = self.rename.clone().filter(|_| self.rename_at == NameAt::Tab).map(|p| (p, self.place_field("name-tab", crate::tabs::tab_text(), cx)));
             self.tabs_row.render(&items, self.shown.as_deref(), root.as_deref(), naming, cx)
@@ -6873,7 +6888,9 @@ impl Render for Shell {
         // is its two grounds and paints none of its own, each rounding its
         // two corners: `overflow_hidden` clips to a square, so nothing in
         // the card rounds a corner for it.
-        let foot_ground = if compact && self.shown_tab().is_none_or(|t| t.note.reads_as_words()) { theme.background } else { page_ground(&theme) };
+        // The vault's page has no sheet on it and is one ground with the tabs'
+        // row, its garden standing under the same sky.
+        let foot_ground = if self.hand_home() || compact && self.shown_tab().is_none_or(|t| t.note.reads_as_words()) { theme.background } else { page_ground(&theme) };
         let card = v_flex()
             .flex_1()
             .min_w_0()
@@ -6987,6 +7004,7 @@ impl Render for Shell {
             .relative()
             .bg(frame)
             .on_modifiers_changed(cx.listener(|this, e: &ModifiersChangedEvent, _, cx| this.tabs_row.modifiers_changed(&e.modifiers, cx)))
+            .on_key_down(cx.listener(Self::home_key))
             .on_action(cx.listener(|this, _: &ToggleSidebar, window, cx| this.toggle_sidebar(window, cx)))
             .on_action(cx.listener(|this, _: &GoHome, window, cx| this.home_toggle(window, cx)))
             .on_action(cx.listener(Self::new_note))
@@ -7032,7 +7050,7 @@ impl Render for Shell {
             .on_action(cx.listener(|this, _: &FindNext, _, cx| this.find_step(1, cx)))
             .on_action(cx.listener(|this, _: &FindPrev, _, cx| this.find_step(-1, cx)))
             .on_action(cx.listener(|this, _: &Escape, window, cx| {
-                if note::escape(window, cx) {
+                if note::escape(window, cx) || this.home_escape(cx) {
                     return cx.notify();
                 }
                 if this.rename.is_some() {

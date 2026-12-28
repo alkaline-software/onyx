@@ -237,9 +237,11 @@ pub(crate) struct MenuNote {
     /// Where the vault's block at the tree's foot stood when last drawn,
     /// which its list rises from.
     vault_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
-    /// The landing page's scroll, and the page as it stands.
-    landing_scroll: ScrollHandle,
+    /// The vault's page as it stands, what was read of its notes, and where
+    /// its title was last drawn, for the list that drops from it.
     landing: Rc<contents::Page>,
+    reads: contents::Reads,
+    title_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// The tabs' folders watched, one watcher a folder (`rewatch`).
     watched: HashMap<PathBuf, (vault::Watcher, Task<()>)>,
     /// The window's alpha as last set on the system's window.
@@ -297,8 +299,9 @@ impl MenuNote {
             tree_open: UiState::load().menu_tree.unwrap_or(true),
             tree_anim: None,
             vault_at: Rc::default(),
-            landing_scroll: ScrollHandle::default(),
             landing: Default::default(),
+            reads: Default::default(),
+            title_at: Rc::default(),
             watched: HashMap::new(),
             alpha_set: std::cell::Cell::new(None),
             browse: Browse::default(),
@@ -641,6 +644,7 @@ impl MenuNote {
         self.shown = Some(i);
         self.left = None;
         self.remember();
+        self.read_notes(cx);
         self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
         cx.notify();
     }
@@ -1073,7 +1077,6 @@ impl MenuNote {
         if self.browse.vault != vault {
             self.browse.tree = None;
             self.browse.scroll.set_offset(point(px(0.), px(0.)));
-            self.landing_scroll.set_offset(point(px(0.), px(0.)));
             self.landing = Default::default();
         }
         self.browse.vault = vault.clone();
@@ -1096,6 +1099,8 @@ impl MenuNote {
             let _ = this.update(cx, |this, cx| {
                 if this.browse.vault.as_deref() == Some(tree.path.as_path()) {
                     this.browse.tree = Some(Rc::new(tree));
+                    this.landing.tree_changed();
+                    this.read_notes(cx);
                     cx.notify();
                 }
             });
@@ -1523,6 +1528,12 @@ impl MenuNote {
     fn vault_menu(&mut self, cx: &mut Context<Self>) {
         let b = self.vault_at.get();
         let at = point(b.origin.x, b.origin.y - px(6.));
+        let entries = self.vault_entries(cx);
+        self.menus.show_above("vaults", at, Some(b.size.width), entries);
+        cx.notify();
+    }
+
+    fn vault_entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
         let shown = self.browse.vault.clone();
         let theme = cx.theme().clone();
         let mut entries: Vec<Entry> = known_vaults()
@@ -1536,8 +1547,7 @@ impl MenuNote {
         if crate::shell::library::container_now().is_some() {
             entries.push(Entry::choice("new", "icons/plus.svg", t("New Vault…")));
         }
-        self.menus.show_above("vaults", at, Some(b.size.width), entries);
-        cx.notify();
+        entries
     }
 
     /// A folder's icon and color, chosen on a sheet over the card.
@@ -1723,72 +1733,88 @@ impl MenuNote {
         self.tabs_row.render(&items, shown.as_deref(), root.as_deref(), None, cx)
     }
 
-    /// No tab open: the landing page, the vault's page of the main window
-    /// made small: the garden, the greeting, what the vault holds in its
-    /// frame (`shell/contents.rs`), and New Folder and New Note at its
-    /// lower right. The vaults are the tree's foot's here, so it has no
-    /// tabs of them. It is as wide as it is beside the tree whether the
-    /// tree shows or not, so nothing on it changes as the tree slides.
-    fn render_landing(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::shell::{garden, landing};
+    /// When the vault's notes were written, for its page: read while that shows.
+    fn read_notes(&mut self, cx: &mut Context<Self>) {
+        if let Some(tree) = self.browse.tree.clone().filter(|_| self.tabs.is_empty()) {
+            self.reads.read(&tree, None, |s| &mut s.reads, cx);
+        }
+    }
+
+    /// No tab open: the vault's page, the main window's own in the measures of
+    /// this card (`shell/contents.rs`), with its notes alone and New Note over
+    /// its foot. Its title lists the vaults, as the tree's foot does. Its
+    /// column is as wide as it is beside the tree whether the tree shows or
+    /// not, so nothing on it changes as the tree slides.
+    fn render_landing(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        use crate::shell::contents::{Ask, Col, Front, SMALL};
         let theme = cx.theme().clone();
-        const TOP: f32 = 16.;
-        const FOOT: f32 = 16.;
-        const GAPS: [f32; 3] = [8., 12., 10.];
-        // The drawing's share of the width: the card is low, and the room is
-        // the notes'.
-        const ART: f32 = 0.7;
-        let width = NOTE_W - 2. - TREE_W - 2. * 24.;
-        let (title, pill) = (21_f32, 28_f32);
-        let art = (width * ART).round();
-        let title_h = (title * 1.25).round();
-        let words = h_flex().w(px(width)).h(px(title_h)).flex_shrink_0().justify_center().child(div().min_w_0().truncate().text_size(px(title)).line_height(relative(1.25)).child(self.look.styled(crate::shell::greeting(&self.user_name), theme.foreground)));
-        let height = NOTE_H - 2. - HEAD_H - TOP - garden::tall(art) - GAPS[0] - title_h - GAPS[1] - GAPS[2] - pill - FOOT;
-        let held = self.browse.tree.clone().filter(|_| self.browse.vault.is_some()).map(|tree| {
-            let (this, menu_of) = (cx.entity().downgrade(), cx.entity().downgrade());
-            contents::render(
-                contents::Contents {
-                    tree: &tree,
-                    assets: None,
-                    square: None,
-                    turned: None,
-                    width,
-                    height,
-                    ground: theme.background,
-                    page: &self.landing,
-                    open: Rc::new(move |path, _, cx| {
-                        let _ = this.update(cx, |s, cx| s.pick_note(path, cx));
-                    }),
-                    // As in the tree, only a folder has a menu here.
-                    menu: Rc::new(move |path, at, _, cx| {
-                        let _ = menu_of.update(cx, |s, cx| {
-                            if path.is_dir() {
-                                s.show_folder_menu(path, at, cx);
+        const PILL: f32 = 28.;
+        const FOOT: f32 = 12.;
+        let page = NOTE_W - 2. - TREE_W * self.tree_t();
+        let col = Col::of(NOTE_W - 2. - TREE_W, false, &SMALL).on(page);
+        let this = cx.entity().downgrade();
+        let tree = self.browse.tree.clone().filter(|_| self.browse.vault.is_some());
+        let container = crate::shell::library::container_now();
+        let named = std::cell::Cell::new(None);
+        let front = Front {
+            key: "note-front",
+            tree: tree.as_deref(),
+            kept: container.as_deref().map(|c| (crate::shell::home::container_icon(c), crate::sys::container_name(c).into())),
+            read: self.browse.vault.as_deref().and_then(|r| self.reads.of(r)),
+            assets: None,
+            square: None,
+            greeting: Some(crate::shell::greeting(&self.user_name)),
+            page: &self.landing,
+            look: &self.look,
+            fig: &self.home_fig,
+            s: SMALL,
+            col,
+            ground: theme.background,
+            round: Corners { bottom_right: px(RADIUS - 1.), bottom_left: px(if TREE_W * self.tree_t() > RADIUS { 0. } else { RADIUS - 1. }), ..Default::default() },
+            foot: FOOT + PILL,
+            fade: FOOT + PILL + 20.,
+            pressed: self.pressed.clone().filter(|_| self.menus.open.is_some()),
+            stands: None,
+            coming: None,
+            naming: Default::default(),
+            drags: None,
+            title_at: self.title_at.clone(),
+            named: &named,
+            scrollers: &self.scrollers,
+            view: cx.entity_id(),
+            on: Rc::new(move |ask, _, cx| {
+                let _ = this.update(cx, |s, cx| {
+                    match ask {
+                        Ask::Open(path) => s.pick_note(path, cx),
+                        Ask::Go(to) => s.landing.go(to),
+                        Ask::Back => s.landing.go(s.landing.up()),
+                        Ask::Vaults => s.title_menu(cx),
+                        Ask::VaultMenu(at) => {
+                            if let Some(root) = s.browse.vault.clone() {
+                                s.show_vault_menu(root, NamedAt::Foot, at, cx);
                             }
-                        });
-                    }),
-                    pressed: self.pressed.as_deref().filter(|_| self.menus.open.is_some()),
-                    waiting: None,
-                    naming: None,
-                    empty: &|| landing::nothing_yet(&self.look, t("Folders and notes go here…"), &theme).into_any_element(),
-                    no_assets: &|| div().into_any_element(),
-                },
-                &self.scrollers,
-                cx,
-            )
-        });
+                        }
+                        // As in the tree, only a folder has a menu here.
+                        Ask::Menu(path, at) if path.is_dir() => s.show_folder_menu(path, at, cx),
+                        Ask::NewFolder => {
+                            if let Some(dir) = s.new_dir() {
+                                if !s.tree_open {
+                                    s.toggle_tree(cx);
+                                }
+                                s.start_folder(dir, cx);
+                            }
+                        }
+                        Ask::Menu(..) | Ask::Fold(_) | Ask::Moved(..) | Ask::Brought(..) => {}
+                    }
+                    cx.notify();
+                });
+            }),
+        };
         // Before a vault, what to do first: the container is the main
         // window's to choose, and a vault is made here.
-        let ready = self.browse.vault.is_some();
-        let held = held.or_else(|| {
-            let contained = crate::shell::library::container_now().is_some();
-            let (title, icon, label) = if ready {
-                return None;
-            } else if contained {
-                (t("Create a vault to start."), "icons/plus.svg", t("New Vault…"))
-            } else {
-                (t("Choose a container to start."), "icons/app-window.svg", t("Open Onyx"))
-            };
+        if self.browse.vault.is_none() {
+            let contained = container.is_some();
+            let (words, icon, label) = if contained { (t("Create a vault to start."), "icons/plus.svg", t("New Vault…")) } else { (t("Choose a container to start."), "icons/app-window.svg", t("Open Onyx")) };
             let go = choice_pill("menu-home-first", icon, label.to_string(), Press::Primary, false, &theme).h(px(hand(32.))).px(px(14.)).gap(px(8.)).text_size(px(hand(13.))).on_click(cx.listener(move |this, _, window, cx| {
                 swallow_click(window, cx);
                 if !contained {
@@ -1799,42 +1825,29 @@ impl MenuNote {
                 }
                 this.start_vault(cx);
             }));
-            let words = landing::said(&self.look, title, None, &theme).child(div().h(px(4.))).child(go);
-            Some(contents::blank(width, height, theme.background, Some(words.into_any_element()), &theme))
-        });
-        let buttons = ready.then(|| {
-            h_flex()
-                .w(px(width))
-                .flex_shrink_0()
-                .justify_end()
-                .gap(px(8.))
-                .child(disc_pill("menu-home-folder", "icons/folder-plus.svg", t("New Folder"), None, pill, true, &theme).on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    let Some(dir) = this.new_dir() else { return };
-                    if !this.tree_open {
-                        this.toggle_tree(cx);
-                    }
-                    this.start_folder(dir, cx);
-                })))
-                .child(disc_pill("menu-home-new", "icons/file-plus.svg", t("New Note"), Some("⌘N"), pill, true, &theme).on_click(cx.listener(|this, _, window, cx| {
-                    swallow_click(window, cx);
-                    this.new_note(cx);
-                })))
-        });
-        v_flex()
-            .flex_1()
-            .min_w_0()
-            .h_full()
-            .items_center()
-            .justify_center()
-            .pt(px(TOP))
-            .pb(px(FOOT))
-            .child(garden::garden(&self.home_fig, art, theme.background, &theme, cx.entity_id()))
-            .child(div().h(px(GAPS[0])).flex_shrink_0())
-            .child(words)
-            .children(held.map(|h| div().mt(px(GAPS[1])).mb(px(GAPS[2])).flex_shrink_0().child(h)))
-            .children(buttons)
-            .into_any_element()
+            return front.before(words, go, window, cx);
+        }
+        let page = front.render(window, cx);
+        let ground = contents::card_ground(&theme);
+        let by = crate::widgets::lit("disc-menu-home-new");
+        let new = disc_pill("menu-home-new", "icons/file-plus.svg", t("New Note"), Some("⌘N"), PILL, true, &theme).occlude().bg(crate::widgets::mix(ground, ground.blend(theme.foreground.opacity(0.05)), by)).on_click(cx.listener(|this, _, window, cx| {
+            swallow_click(window, cx);
+            this.new_note(cx);
+        }));
+        div().flex_1().min_w_0().h_full().relative().child(page).child(div().absolute().bottom(px(FOOT)).right(px(col.page - col.left - col.wide)).child(new)).into_any_element()
+    }
+
+    /// The vaults' list, from the page's title: under it, and put away by a
+    /// second press.
+    fn title_menu(&mut self, cx: &mut Context<Self>) {
+        if self.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
+            self.menus.close(cx);
+            return cx.notify();
+        }
+        let b = self.title_at.get();
+        let entries = self.vault_entries(cx);
+        self.menus.show("vaults", point(b.left(), b.bottom() + px(4.)), entries);
+        cx.notify();
     }
 
     /// The vault's switch (`library::vault_switch`) at the tree's foot, as
@@ -2402,7 +2415,7 @@ impl Render for MenuNote {
                     .children(self.render_notice(&theme, cx))
                     .into_any_element()
             }
-            None => self.render_landing(cx),
+            None => self.render_landing(window, cx),
         };
         // The tree drawn at its full width in a box that grows, so its
         // rows keep their place as it comes. Its foot rounded as the

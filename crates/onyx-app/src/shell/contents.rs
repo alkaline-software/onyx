@@ -1,76 +1,417 @@
-//! What a vault holds, in one frame on its own page while no note is open,
-//! split as the sidebar splits it: the notes at the left, the assets at the
-//! right, each under its name, the assets in groups by their type that a
-//! press opens and shuts, all shut to begin with. What holds others weighs
-//! more than what is held: a folder is a card, its name semibold, and a note
-//! a bare row in a softer ink, with the day it was written. One light line
-//! stands between the two. The assets are listed as the sidebar lists them.
-//! Every icon stands in one column and every name in another, the heads'
-//! too, whatever the page. Under a finger the rows are ruled apart. A press
-//! on a folder slides its page in over the notes, with a row at its head to
-//! go back by, and a folder in it slides in over that; the assets stay where
-//! they are. In a frame too narrow for the two (an iPhone's, a narrow
-//! window's) they are two tabs at its head, the notes' and the assets'. The
-//! menu bar note shows the notes alone. Each window has its own state
-//! (`Page`).
+//! A vault's page, while no note is open: one design, in the main window at
+//! every width, under a pointer and under a finger, and in the menu bar note
+//! (`docs/window.md`, The vault's page). One page that scrolls: the garden
+//! from edge to edge at its top, the vault's name as its title, with where it
+//! is kept over it, the notes written last as cards, the folders with the
+//! assets last of them, and the notes in no folder. A press on a folder brings
+//! its page over this one from the right.
 //!
-//! The frame is one size whatever is in it, so nothing on the page moves as
-//! a folder opens: what does not fit scrolls, fades at an edge with more
-//! beyond it, and shows its bar for as long as there is more.
-//!
-//! Only the rows near the view are drawn, so a vault of thousands costs
-//! what a frame of it does: every height here is known.
+//! The window says what is in it, what it is drawn by (`Sizes`, `Col`) and
+//! hears what is asked of it (`Ask`); nothing here knows which window it is.
+//! Where everything stands is worked out first, by sums (`lay`), so only what
+//! is near the view is made, however large the vault is, and the keys walk the
+//! same places (`stops`). When each note was written, and the first words of
+//! the last few, are read off the window's thread and kept for each vault
+//! (`Reads`): nothing is asked of the disk as a frame is built.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
-use gpui_component::scroll::{Scrollbar, ScrollbarMode, ScrollbarThumbStyle};
-use gpui_component::{h_flex, ActiveTheme as _, Icon, Sizable as _};
+use gpui_component::scroll::ScrollableElement as _;
+use gpui_component::tooltip::ManagedTooltipExt as _;
+use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, StyledExt as _, Theme};
 
 use onyx_core::preview::FileType;
 use onyx_core::shelves::Shelf;
 use onyx_core::vault::{self, Entry};
 
-use super::library::{shelf_icon, shelf_title, vault_name, Folds, Listed, PICTURE_ROW_H};
-use super::{ROW_BREATH, TREE_ROW_H};
+use super::library::{shelf_icon, shelf_title, vault_badge, vault_name, Folds, Listed};
+use super::{edge_fade, garden, TreeDrag};
 use crate::i18n::t;
+use crate::note::Look;
 use crate::scroll::Scrollers;
-use crate::widgets::{hand, hover_layer, in_hand, mix, swallow_click, FOLD_ANIM, Glide, Lights as _};
+use crate::widgets::{hover_layer, lit, mix, press_light, swallow_click, tip, Fig, Lights as _};
 
-/// The frame's corners.
-const ROUND: f32 = 18.;
-/// A card has these corners.
-const CARD_ROUND: f32 = 10.;
-/// And a row these, under the pointer.
-const ROW_ROUND: f32 = 7.;
-/// A level of the assets, the sidebar's.
-const LEVEL: f32 = 16.;
-/// A card is at least this wide, and a row has at most so many.
-const CARD_LEAST: f32 = 132.;
-const CARDS_MOST: usize = 3;
-/// Under this width the frame has no room for the notes and the assets side
-/// by side.
-const SPLIT_LEAST: f32 = 560.;
-/// The assets' part of a frame that has both.
-const ASSETS_SHARE: f32 = 0.4;
+/// The most notes there are on cards.
+const LAST: usize = 6;
 /// Drawn past the view at either end.
-const OVER: f32 = 240.;
-/// The scrollbar's ends stand this far in from the frame's, clear of its
-/// corners' curve.
-const BAR_END: f32 = 12.;
-const BAR_W: f32 = 4.;
-const BAR_IN: f32 = 2.;
+const OVER: f32 = 300.;
+
+/// A line of words: its size and the height it stands in.
+#[derive(Clone, Copy)]
+pub(crate) struct Line(pub f32, pub f32);
+
+/// What the page is drawn by.
+#[derive(Clone, Copy)]
+pub(crate) struct Sizes {
+    /// The words' room from the page's sides, how far a lit shape goes past
+    /// the words it is round, and how round it is.
+    side: f32,
+    out: f32,
+    round: f32,
+    /// The widest the words' column is, and the least it holds two rows
+    /// side by side at.
+    widest: f32,
+    two: f32,
+    /// Whether the page is a low one, whose garden stands less tall; the room
+    /// under it, and the greeting where that has a line.
+    low: bool,
+    under: f32,
+    greet: Line,
+    /// The title: the room over its two lines, between them and under them,
+    /// the line that says where it is kept and its icon, and the name with
+    /// its mark and its arrow.
+    title: [f32; 3],
+    kept: Line,
+    kept_icon: f32,
+    name: Line,
+    mark: f32,
+    arrow: f32,
+    title_round: f32,
+    /// A card: its width on an iPhone, or the least where cards fill the
+    /// column, and its height; the room round the row and between two, its corners, its own room at the sides, over and under,
+    /// and its name, its words and its day.
+    card: (f32, f32),
+    cards: [f32; 2],
+    card_gap: f32,
+    card_round: f32,
+    card_pad: [f32; 3],
+    card_name: Line,
+    card_words: Line,
+    card_day: Line,
+    /// A row and its words, what stands at its end, its icon and the room
+    /// after it; a heading's line and its words; a line between two lists.
+    row: f32,
+    text: f32,
+    small: f32,
+    icon: f32,
+    gap: f32,
+    heading: Line,
+    line: f32,
+    /// A button that is an icon alone, and its icon.
+    pub tool: (f32, f32),
+    /// A folder's own heading: its icon, its name, and the room over it and
+    /// under it.
+    head_icon: f32,
+    head: Line,
+    head_room: [f32; 2],
+    /// What an empty page says.
+    say: f32,
+}
+
+/// A finger's: an iPhone's, and an iPad's at every width.
+pub(crate) const FINGER: Sizes = Sizes {
+    side: 20.,
+    out: 12.,
+    round: 12.,
+    widest: 1000.,
+    two: 560.,
+    low: false,
+    under: 8.,
+    greet: Line(24., 42.),
+    title: [9., 7., 11.],
+    kept: Line(15., 20.),
+    kept_icon: 17.,
+    name: Line(33., 42.),
+    mark: 38.,
+    arrow: 19.,
+    title_round: 18.,
+    card: (158., 164.),
+    cards: [12., 10.],
+    card_gap: 10.,
+    card_round: 16.,
+    card_pad: [14., 13., 7.],
+    card_name: Line(16.5, 22.),
+    card_words: Line(13.5, 21.),
+    card_day: Line(13., 20.),
+    row: 52.,
+    text: 17.,
+    small: 15.,
+    icon: 23.,
+    gap: 14.,
+    heading: Line(14., 44.),
+    line: 17.,
+    tool: (44., 20.),
+    head_icon: 30.,
+    head: Line(29., 42.),
+    head_room: [14., 12.],
+    say: 17.,
+};
+
+/// A pointer's, in the main window.
+pub(crate) const POINTER: Sizes = Sizes {
+    side: 20.,
+    out: 10.,
+    round: 8.,
+    widest: 920.,
+    two: 520.,
+    low: false,
+    under: 6.,
+    greet: Line(20., 34.),
+    title: [7., 5., 8.],
+    kept: Line(12.5, 17.),
+    kept_icon: 14.,
+    name: Line(26., 34.),
+    mark: 30.,
+    arrow: 15.,
+    title_round: 12.,
+    card: (150., 138.),
+    cards: [10., 8.],
+    card_gap: 12.,
+    card_round: 12.,
+    card_pad: [13., 11., 7.],
+    card_name: Line(14., 19.),
+    card_words: Line(12., 18.),
+    card_day: Line(11.5, 17.),
+    row: 34.,
+    text: 13.,
+    small: 12.,
+    icon: 17.,
+    gap: 10.,
+    heading: Line(12., 34.),
+    line: 13.,
+    tool: (26., 16.),
+    head_icon: 24.,
+    head: Line(22., 34.),
+    head_room: [18., 10.],
+    say: 16.,
+};
+
+/// The menu bar note's, whose card is small.
+pub(crate) const SMALL: Sizes = Sizes {
+    side: 12.,
+    out: 8.,
+    round: 7.,
+    low: true,
+    under: 4.,
+    greet: Line(17., 28.),
+    title: [5., 3., 6.],
+    kept: Line(11., 15.),
+    kept_icon: 12.,
+    name: Line(20., 28.),
+    mark: 24.,
+    arrow: 13.,
+    title_round: 10.,
+    card: (112., 104.),
+    cards: [6., 6.],
+    card_gap: 8.,
+    card_round: 10.,
+    card_pad: [10., 9., 5.],
+    card_name: Line(12.5, 16.),
+    card_words: Line(11., 16.),
+    card_day: Line(10.5, 15.),
+    row: 28.,
+    text: 12.,
+    small: 10.5,
+    icon: 15.,
+    gap: 8.,
+    heading: Line(11., 28.),
+    line: 11.,
+    tool: (22., 14.),
+    head_icon: 19.,
+    head: Line(17., 26.),
+    head_room: [10., 6.],
+    say: 14.,
+    ..POINTER
+};
+
+impl Sizes {
+    /// The sizes a name is written in: the vault's, a folder's over its own
+    /// page, and a row's.
+    pub fn name_px(&self) -> f32 {
+        self.name.0
+    }
+
+    pub fn head_px(&self) -> f32 {
+        self.head.0
+    }
+
+    pub fn text_px(&self) -> f32 {
+        self.text
+    }
+
+    fn title_h(&self) -> f32 {
+        self.title.iter().sum::<f32>() + self.kept.1 + self.name.1
+    }
+}
+
+/// Where the page's words stand: the page's width, the words' left edge and
+/// room, how far a lit shape goes past them and how round it is, and whether
+/// the page is an iPhone's, whose rows are the screen's whole width and whose
+/// title row has the greeting and the way back.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Col {
+    pub page: f32,
+    pub left: f32,
+    pub wide: f32,
+    out: f32,
+    round: f32,
+    compact: bool,
+}
+
+/// The widest an iPhone's column is.
+const COMPACT: f32 = 640.;
+
+impl Col {
+    pub fn of(page: f32, compact: bool, s: &Sizes) -> Self {
+        let (room, most) = if compact { (page - 2. * s.side, COMPACT - 2. * s.side) } else { (page - 2. * (s.side + s.out), s.widest) };
+        let wide = room.min(most).max(80.);
+        let left = ((page - wide) / 2.).round();
+        if compact { Self { page, left, wide, out: left, round: 0., compact } } else { Self { page, left, wide, out: s.out, round: s.round, compact } }
+    }
+
+    /// The same column in the middle of a page of another width.
+    pub fn on(self, page: f32) -> Self {
+        Self { page, left: ((page - self.wide) / 2.).round(), ..self }
+    }
+
+    /// How many rows stand side by side, the room between two, and how wide
+    /// each is.
+    fn rows(&self, s: &Sizes) -> (usize, f32, f32) {
+        let gap = 2. * s.out + 8.;
+        if self.compact || self.wide < s.two { (1, 0., self.wide) } else { (2, gap, ((self.wide - gap) / 2.).floor()) }
+    }
+
+    /// How many cards there is room for, how wide each is and how far apart: a row that
+    /// goes sideways on an iPhone, elsewhere as many as fill the column.
+    fn cards(&self, s: &Sizes) -> (usize, f32, f32) {
+        if self.compact {
+            return (LAST, s.card.0, s.card_gap);
+        }
+        // A little wider than an iPhone's, which are cut by the screen's edge.
+        let least = s.card.0 * 1.045;
+        let n = (((self.wide + s.card_gap) / (least + s.card_gap)) as usize).clamp(2, LAST);
+        let each = ((self.wide - (n - 1) as f32 * s.card_gap) / n as f32).floor();
+        // What whole points leave over is in the gaps, so the last ends where
+        // the column does.
+        (n, each, (self.wide - n as f32 * each) / (n - 1) as f32)
+    }
+
+    /// How tall the garden stands.
+    pub fn garden(&self, s: &Sizes) -> f32 {
+        garden::tall(garden::across(self.page), s.low)
+    }
+}
+
+// -- what the disk says of the notes ------------------------------------------
+
+/// A note on a card: when it was written, and its first words, once they are
+/// on the device.
+#[derive(Clone, PartialEq, Debug)]
+struct Last {
+    path: PathBuf,
+    at: SystemTime,
+    words: Option<SharedString>,
+}
+
+/// What the disk says of a vault's notes: when each was last written, and the
+/// last few with their words.
+#[derive(Clone, Default, PartialEq)]
+pub(crate) struct Read {
+    times: HashMap<PathBuf, SystemTime>,
+    last: Vec<Last>,
+}
+
+impl Read {
+    /// Read anew: all of `notes`, or those of `only` on what was read before.
+    fn of(notes: &[PathBuf], was: Option<&Read>, only: Option<&[PathBuf]>) -> Self {
+        let written = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        let times: HashMap<PathBuf, SystemTime> = match (was, only) {
+            (Some(was), Some(only)) => {
+                let mut times = was.times.clone();
+                for path in only {
+                    match written(path) {
+                        Some(at) => times.insert(path.clone(), at),
+                        None => times.remove(path),
+                    };
+                }
+                times
+            }
+            _ => notes.iter().filter_map(|p| Some((p.clone(), written(p)?))).collect(),
+        };
+        let mut newest: Vec<(&PathBuf, SystemTime)> = times.iter().map(|(p, at)| (p, *at)).collect();
+        // The newest first; of one time, by name, so none change places.
+        let order = |a: &(&PathBuf, SystemTime), b: &(&PathBuf, SystemTime)| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0));
+        if newest.len() > LAST {
+            newest.select_nth_unstable_by(LAST - 1, order);
+            newest.truncate(LAST);
+        }
+        newest.sort_by(order);
+        let last = newest
+            .into_iter()
+            .map(|(path, at)| {
+                let kept = was.and_then(|w| w.last.iter().find(|l| l.path == *path && l.at == at)).and_then(|l| l.words.clone());
+                let words = kept.or_else(|| vault::at_hand(path).then(|| vault::read(path).ok()).flatten().map(|text| onyx_core::first::words(&text, &vault::title(path)).into()));
+                Last { path: path.clone(), at, words }
+            })
+            .collect();
+        Self { times, last }
+    }
+}
+
+/// Every note of a tree.
+fn notes_of(entry: &Entry, out: &mut Vec<PathBuf>) {
+    for c in &entry.children {
+        if c.dir { notes_of(c, out) } else { out.push(c.path.clone()) }
+    }
+}
+
+/// What was read of each vault shown, so going back to one shows it at once,
+/// and the reading under way.
+#[derive(Default)]
+pub(crate) struct Reads {
+    kept: HashMap<PathBuf, Arc<Read>>,
+    /// Whether the reading under way is of the whole vault: a part asked for
+    /// meanwhile is read with it.
+    under_way: Option<Task<()>>,
+    whole: bool,
+}
+
+impl Reads {
+    pub fn of(&self, root: &Path) -> Option<Arc<Read>> {
+        self.kept.get(root).cloned()
+    }
+
+    /// When a vault's notes were written and the last few's words, read off
+    /// the window's thread: all of them, or only those just written. `mine`
+    /// is where the view keeps this.
+    pub fn read<V: 'static>(&mut self, tree: &Entry, only: Option<Vec<PathBuf>>, mine: fn(&mut V) -> &mut Reads, cx: &mut Context<V>) {
+        let root = tree.path.clone();
+        let was = self.kept.get(&root).cloned();
+        let only = only.filter(|_| was.is_some() && !(self.whole && self.under_way.is_some()));
+        let mut notes = Vec::new();
+        if only.is_none() {
+            notes_of(tree, &mut notes);
+        }
+        self.whole = only.is_none();
+        let from = was.clone();
+        let work = cx.background_spawn(async move { Read::of(&notes, from.as_deref(), only.as_deref()) });
+        self.under_way = Some(cx.spawn(async move |this, cx| {
+            let read = work.await;
+            let _ = this.update(cx, |v, cx| {
+                let reads = mine(v);
+                reads.whole = false;
+                if was.as_deref() != Some(&read) {
+                    reads.kept.insert(root, Arc::new(read));
+                    cx.notify();
+                }
+            });
+        }));
+    }
+}
+
 /// How long one page takes to slide over another.
 pub(super) const TURN: Duration = Duration::from_millis(340);
-/// How long a file's day is taken to stand before it is read again.
-const DAY_STANDS: Duration = Duration::from_secs(5);
 
-/// The frame's state between draws.
+/// Which page of a vault shows in a window, and where each was left, between
+/// draws.
 #[derive(Default)]
 pub(crate) struct Page {
     /// The folder shown, none the vault's own page; the one it was turned
@@ -83,16 +424,17 @@ pub(crate) struct Page {
     /// it now on the way back (`home.rs`).
     from: Cell<f32>,
     pull: Cell<Option<f32>>,
-    /// Whether the assets' tab is the one open, where the two are tabs, and
-    /// when it was changed.
-    assets: Cell<bool>,
-    sided: Cell<Option<Glide>>,
     /// The categories of the assets open.
     folds: Folds,
     /// Where each page stands, so the way back is to where it was left.
     scrolls: RefCell<HashMap<Option<PathBuf>, ScrollHandle>>,
-    /// The day each file drawn was last written, and when that was read.
-    days: RefCell<HashMap<PathBuf, (Instant, SharedString)>>,
+    /// Whether what is dragged is over a folder's row in the frame being drawn.
+    on_row: Rc<Cell<bool>>,
+    /// The cards' row, where it goes sideways.
+    cards: ScrollHandle,
+    /// How many notes each folder drawn holds at any depth, counted once a
+    /// tree (`tree_changed`).
+    counts: RefCell<HashMap<PathBuf, usize>>,
 }
 
 impl Page {
@@ -124,7 +466,7 @@ impl Page {
     }
 
     /// The page the folder shown is in; none for the vault's own.
-    pub(super) fn up(&self) -> Option<PathBuf> {
+    pub(crate) fn up(&self) -> Option<PathBuf> {
         self.over.borrow().clone()
     }
 
@@ -168,18 +510,8 @@ impl Page {
 
     /// Back to the vault's own page, where it is not the one shown.
     pub fn go_top(&self) {
-        self.side(false);
         if self.at.borrow().is_some() {
             self.go(None);
-        }
-    }
-
-    /// The notes' tab or the assets'.
-    fn side(&self, assets: bool) {
-        if self.assets.replace(assets) != assets {
-            let mut at = self.sided.get().unwrap_or(Glide::rest(if assets { 0. } else { 1. }, FOLD_ANIM));
-            at.head(if assets { 1. } else { 0. });
-            self.sided.set(Some(at));
         }
     }
 
@@ -199,103 +531,22 @@ impl Page {
         self.at.replace(to);
         self.was.replace(None);
         self.turned.set(None);
-        self.days.borrow_mut().clear();
+        self.tree_changed();
     }
 
     pub(super) fn scroll(&self, of: &Option<PathBuf>) -> ScrollHandle {
         self.scrolls.borrow_mut().entry(of.clone()).or_default().clone()
     }
 
-    fn day(&self, path: &Path) -> SharedString {
-        let mut days = self.days.borrow_mut();
-        if let Some((_, day)) = days.get(path).filter(|d| d.0.elapsed() < DAY_STANDS) {
-            return day.clone();
-        }
-        let day: SharedString = std::fs::metadata(path).and_then(|m| m.modified()).map(crate::i18n::day).unwrap_or_default().into();
-        days.insert(path.to_path_buf(), (Instant::now(), day.clone()));
-        day
+    /// The tree read anew: what was counted of it is counted again.
+    pub(crate) fn tree_changed(&self) {
+        self.counts.borrow_mut().clear();
     }
-}
 
-/// A note or a file pressed, and the menu of one or of a folder asked for.
-pub(crate) type Open = Rc<dyn Fn(PathBuf, &mut Window, &mut App)>;
-pub(crate) type Menu = Rc<dyn Fn(PathBuf, Point<Pixels>, &mut Window, &mut App)>;
-
-/// Words for an empty part of the frame, made where they are drawn.
-pub(crate) type Said<'a> = &'a dyn Fn() -> AnyElement;
-
-pub(crate) struct Contents<'a> {
-    pub tree: &'a Entry,
-    /// The vault's assets in their categories, and how many there are; none
-    /// where the notes are shown alone.
-    pub assets: Option<(Listed<'a>, usize)>,
-    /// A picture's small square, as the sidebar draws it, and what is done
-    /// once a type is opened or shut.
-    pub square: Option<&'a dyn Fn(&Path) -> AnyElement>,
-    pub turned: Option<Rc<dyn Fn(&mut Window, &mut App)>>,
-    /// The frame's size, and the ground it stands on.
-    pub width: f32,
-    pub height: f32,
-    pub ground: Hsla,
-    pub page: &'a Rc<Page>,
-    pub open: Open,
-    pub menu: Menu,
-    /// The file or folder whose menu is open, and the note on its way
-    /// from iCloud.
-    pub pressed: Option<&'a Path>,
-    pub waiting: Option<&'a Path>,
-    /// A name being written where it stands.
-    pub naming: Option<(PathBuf, AnyElement)>,
-    /// What is said where the notes go while there are none, and where
-    /// the assets do.
-    pub empty: Said<'a>,
-    pub no_assets: Said<'a>,
-}
-
-/// A folder's card.
-struct Fold<'a> {
-    path: &'a Path,
-    name: String,
-    holds: usize,
-}
-
-/// The sizes of what is in the frame: a pointer's, a finger's, and the
-/// menu bar note's (`hand`).
-struct Sizes {
-    card: f32,
-    row: f32,
-    head: f32,
-    gap: f32,
-    text: f32,
-    small: f32,
-    icon: f32,
-    /// Between the frame's edge and what is in it.
-    pad: f32,
-    /// From a card's edge, a row's and a head's to the icons' column, and
-    /// from that column to the names'.
-    lead: f32,
-    name: f32,
-    /// Over the line between the folders and the notes, and under it: a row
-    /// has air of its own over its words, so the two look alike.
-    rule: (f32, f32),
-}
-
-impl Sizes {
-    fn now() -> Self {
-        if in_hand() {
-            let phone = crate::widgets::compact();
-            return Self { card: if phone { 50. } else { 60. }, row: 44., head: 48., gap: if phone { 8. } else { 10. }, text: 15., small: 13., icon: 18., pad: 8., lead: hand(14.), name: hand(11.), rule: (if phone { 12. } else { 14. }, 5.) };
-        }
-        if crate::widgets::in_small() {
-            return Self { card: 34., row: 26., head: 32., gap: 6., text: 12., small: 10.5, icon: 14., pad: 7., lead: 14., name: 8., rule: (9., 4.) };
-        }
-        Self { card: 48., row: 32., head: 40., gap: 8., text: 13., small: 11.5, icon: 17., pad: 8., lead: 16., name: 11., rule: (12., 5.) }
+    /// How many notes a folder holds, at any depth.
+    fn holds(&self, of: &Entry) -> usize {
+        *self.counts.borrow_mut().entry(of.path.clone()).or_insert_with(|| notes_in(of))
     }
-}
-
-/// How many cards a row has in so much room.
-fn across(width: f32, gap: f32) -> usize {
-    (((width + gap) / (hand(CARD_LEAST).min(CARD_LEAST) + gap)) as usize).clamp(1, CARDS_MOST)
 }
 
 /// The entry at `path`, found down the folders that lead to it.
@@ -326,530 +577,1011 @@ pub(super) fn notes_in(entry: &Entry) -> usize {
     entry.children.iter().map(|c| if c.dir { notes_in(c) } else { 1 }).sum()
 }
 
-fn frame_ground(under: Hsla, theme: &gpui_component::Theme) -> Hsla {
-    under.blend(theme.foreground.opacity(if theme.mode.is_dark() { 0.03 } else { 0.035 }))
+// -- where everything stands --------------------------------------------------
+
+/// A piece of the page that is one line of it.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Piece {
+    Garden,
+    Greeting,
+    Title,
+    /// The cards' row, the room round it with it.
+    Cards,
+    /// A folder's own heading.
+    Head,
+    Folders,
+    Notes,
+    /// Between the folders and the notes, where the notes have no heading.
+    Rule,
+    /// What an empty vault says.
+    Nothing,
 }
 
-fn frame(width: f32, height: f32, ground: Hsla, theme: &gpui_component::Theme) -> Div {
-    div().relative().w(px(width)).h(px(height)).flex_shrink_0().rounded(px(ROUND)).border_1().border_color(theme.border).bg(ground).overflow_hidden()
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Kind {
+    Card,
+    Folder,
+    Note,
 }
 
-/// The frame with nothing to list: the same size, what is said in it in
-/// its middle. For an empty vault, and before there is one.
-pub(crate) fn blank(width: f32, height: f32, ground: Hsla, said: Option<AnyElement>, theme: &gpui_component::Theme) -> AnyElement {
-    frame(width, height, frame_ground(ground, theme), theme).flex().items_center().justify_center().children(said).into_any_element()
+/// Rows of one height, or cards: where the first stands, how wide each is, how
+/// many are side by side and how far apart.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Run {
+    of: Kind,
+    x: f32,
+    y: f32,
+    each: f32,
+    tall: f32,
+    across: usize,
+    apart: f32,
+    count: usize,
 }
 
-/// The frame with what is in it. The scrollers showing name themselves to
-/// `scrollers`.
-pub(crate) fn render<V: 'static>(mut c: Contents, scrollers: &Scrollers, cx: &mut Context<V>) -> AnyElement {
-    let theme = cx.theme().clone();
-    let ground = frame_ground(c.ground, &theme);
-    let alone = c.assets.is_none();
-    if alone && c.tree.children.is_empty() {
-        return blank(c.width, c.height, c.ground, Some((c.empty)()), &theme);
+impl Run {
+    fn place(&self, ix: usize) -> (f32, f32) {
+        (self.x + ((ix % self.across) as f32 * (self.each + self.apart)).round(), self.y + (ix / self.across) as f32 * self.tall)
     }
-    let at = standing(c.tree, c.page.folder());
-    let turn = c.page.turned.get().map(|at| crate::widgets::run(at, TURN)).and_then(|(t, moving)| moving.then_some(t));
-    if turn.is_none() {
-        c.page.turned.set(None);
+
+    fn end(&self) -> f32 {
+        self.y + self.count.div_ceil(self.across) as f32 * self.tall
     }
-    let was = turn.and_then(|t| {
-        let was = standing(c.tree, c.page.was.borrow().clone());
-        (was != at).then_some((was, t))
-    });
-    let naming = c.naming.take();
-    let assets_folder = vault::assets(&c.tree.path);
-    let (mut asset_named, naming): (Naming, Naming) = match naming {
-        Some(n) if n.0.starts_with(&assets_folder) => (Some(n), None),
-        n => (None, n),
+
+    /// Those that reach between two heights of the page.
+    fn seen(&self, from: f32, to: f32) -> Range<usize> {
+        let line = |y: f32| ((y - self.y) / self.tall).max(0.);
+        let first = (line(from).floor() as usize * self.across).min(self.count);
+        first..(line(to).ceil() as usize * self.across).clamp(first, self.count)
+    }
+}
+
+/// A page as it stands: its pieces, each with its top and its height, its
+/// rows, and how tall it is.
+#[derive(Default)]
+struct Laid {
+    pieces: Vec<(Piece, f32, f32)>,
+    runs: Vec<Run>,
+    tall: f32,
+}
+
+/// What a page holds, for `lay`.
+#[derive(Clone, Copy)]
+struct Holds {
+    /// The vault's own page, whose folders end with the assets.
+    top: bool,
+    assets: bool,
+    folders: usize,
+    notes: usize,
+    /// How many notes are on cards: none before they have been read, when
+    /// their room is kept.
+    cards: Option<usize>,
+    /// Whether the greeting has a line of its own.
+    greets: bool,
+}
+
+/// Whether the folders stand beside the notes. Two lists of about one length
+/// do, or two short ones; where one is far longer, the other's side of the
+/// page would be bare for as long as the page scrolls, and each has the whole
+/// width, one under the other.
+fn beside(folders: usize, notes: usize) -> bool {
+    let (less, more) = (folders.min(notes), folders.max(notes));
+    less > 0 && (more <= 12 || more <= 2 * less)
+}
+
+fn lay(h: Holds, col: &Col, s: &Sizes) -> Laid {
+    let mut out = Laid::default();
+    let mut y = 0.;
+    let put = |out: &mut Laid, piece: Piece, y: &mut f32, tall: f32| {
+        out.pieces.push((piece, *y, tall));
+        *y += tall;
     };
-    let inner = c.width - 2.;
-    let split = !alone && c.width >= SPLIT_LEAST;
-    // A folder or a note named as it is made is named among the notes.
-    if naming.is_some() && !split {
-        c.page.side(false);
-    }
-    let head = match (alone, split) {
-        (true, _) => Head::Bare,
-        (_, true) => Head::Name,
-        _ => Head::Tabs,
-    };
-    let right = if split { (inner * ASSETS_SHARE).round() } else { 0. };
-    let left = inner - right - if split { 1. } else { 0. };
-    let dark = theme.mode.is_dark();
-    let card = if dark { ground.blend(theme.foreground.opacity(0.05)) } else { theme.popover };
-    let draw = Draw { c: &c, s: Sizes::now(), theme: &theme, ground, card, head, scrollers };
-    let mut notes = div().relative().w(px(left)).h_full().flex_shrink_0().overflow_hidden();
-    match was {
-        None if at.is_none() && head == Head::Tabs && c.page.assets.get() => notes = notes.child(draw.assets(left, asset_named.take(), cx)),
-        None => notes = notes.child(draw.page(&at, left, true, naming, cx)),
-        // The deeper of the two is over the other: it comes in from the
-        // right as a folder is gone into, and goes out there on the way
-        // back, the one under it moving a little as it is covered.
-        Some((was, t)) => {
-            let into = at.as_ref().is_some_and(|a| was.as_ref().is_none_or(|w| a.starts_with(w)));
-            let (over, under, out) = if into { (&at, &was, 1. - t) } else { (&was, &at, t) };
-            let under = draw.page(under, left, !into, None, cx);
-            let over = draw.page(over, left, into, None, cx);
-            notes = notes
-                .child(div().absolute().top_0().left(px(-0.3 * left * (1. - out))).w(px(left)).h_full().opacity(out.max(0.001)).child(under))
-                .child(div().absolute().top_0().left(px(left * out)).w(px(left)).h_full().bg(ground).border_l_1().border_color(theme.border).child(over))
-                .child(crate::widgets::next_frame());
+    if h.top {
+        put(&mut out, Piece::Garden, &mut y, col.garden(s));
+        y += s.under;
+        if h.greets {
+            put(&mut out, Piece::Greeting, &mut y, s.greet.1);
         }
+        put(&mut out, Piece::Title, &mut y, s.title_h());
+        if h.cards == Some(0) {
+            y += 6.;
+        } else {
+            let (n, each, apart) = col.cards(s);
+            out.runs.push(Run { of: Kind::Card, x: col.left, y: y + s.cards[0], each, tall: s.card.1, across: LAST, apart, count: h.cards.unwrap_or(0).min(n) });
+            put(&mut out, Piece::Cards, &mut y, s.cards[0] + s.card.1 + s.cards[1]);
+        }
+    } else {
+        y += s.head_room[0];
+        put(&mut out, Piece::Head, &mut y, s.head.1);
+        y += s.head_room[1];
     }
-    let mut body = h_flex().size_full().child(notes);
-    if split {
-        let assets = draw.assets(right, asset_named, cx);
-        body = body.child(div().w(px(1.)).h_full().flex_shrink_0().bg(theme.border)).child(div().relative().w(px(right)).h_full().flex_shrink_0().child(assets));
+    let folders = h.folders + (h.top && h.assets) as usize;
+    let (across, apart, each) = col.rows(s);
+    let run = |of: Kind, x: f32, y: f32, across: usize, count: usize| Run { of, x, y, each, tall: s.row, across, apart, count };
+    // One alone has the whole line, what stands at its end with the rest's.
+    let spread = |of: Kind, y: f32, count: usize| if count == 1 { Run { each: col.wide, ..run(of, col.left, y, 1, 1) } } else { run(of, col.left, y, across, count) };
+    if across == 2 && beside(h.folders, h.notes) {
+        if h.top {
+            out.pieces.push((Piece::Notes, y, s.heading.1));
+            put(&mut out, Piece::Folders, &mut y, s.heading.1);
+        }
+        let (left, right) = (run(Kind::Folder, col.left, y, 1, folders), run(Kind::Note, col.left + each + apart, y, 1, h.notes));
+        y = left.end().max(right.end());
+        out.runs.extend([left, right]);
+    } else {
+        if h.top {
+            put(&mut out, Piece::Folders, &mut y, s.heading.1);
+        }
+        let first = spread(Kind::Folder, y, folders);
+        y = first.end();
+        if folders > 0 && h.notes > 0 {
+            put(&mut out, Piece::Rule, &mut y, s.line);
+        }
+        let rest = spread(Kind::Note, y, h.notes);
+        y = rest.end();
+        out.runs.extend([first, rest]);
     }
-    frame(c.width, c.height, ground, &theme).child(body).child(div().absolute().inset_0().child(crate::widgets::round_corners(c.ground, ROUND - 1.).into_any_element())).into_any_element()
+    if h.top && h.folders + h.notes == 0 {
+        y += s.row * 0.77;
+        put(&mut out, Piece::Nothing, &mut y, s.row * 0.77);
+    }
+    out.tall = y;
+    out
 }
 
-/// A name being written, and whose it is.
-type Naming = Option<(PathBuf, AnyElement)>;
+// -- drawing it ---------------------------------------------------------------
 
-/// What stands at the head of the vault's own page.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Head {
-    /// Nothing: the notes alone.
-    Bare,
-    /// Its name, the assets beside it under theirs.
-    Name,
-    /// The notes' tab and the assets'.
-    Tabs,
+/// What the page asks of the window it is in.
+#[derive(Clone)]
+pub(crate) enum Ask {
+    /// A note or a file opened.
+    Open(PathBuf),
+    /// A folder's page, or the vault's own.
+    Go(Option<PathBuf>),
+    /// The page over the one showing.
+    Back,
+    /// A category of the assets opened or shut.
+    Fold(Shelf),
+    /// The list of the vaults, or it put away.
+    Vaults,
+    VaultMenu(Point<Pixels>),
+    /// The menu of a note, a folder or a file.
+    Menu(PathBuf, Point<Pixels>),
+    NewFolder,
+    /// Rows let go on a folder, and files from another app.
+    Moved(TreeDrag, PathBuf),
+    Brought(Vec<PathBuf>, PathBuf),
 }
 
-/// What every part of the frame is drawn with.
-struct Draw<'a, 'b> {
-    c: &'b Contents<'a>,
-    s: Sizes,
-    theme: &'b gpui_component::Theme,
-    ground: Hsla,
-    card: Hsla,
-    head: Head,
-    scrollers: &'b Scrollers,
+pub(crate) type Asked = Rc<dyn Fn(Ask, &mut Window, &mut App)>;
+
+/// What a vault's page is drawn from.
+pub(crate) struct Front<'a> {
+    /// Which window it is in: a light under the pointer is one window's.
+    pub key: &'static str,
+    /// The vault, none before there is one.
+    pub tree: Option<&'a Entry>,
+    /// Where the vault is kept, its icon and its name.
+    pub kept: Option<(SharedString, SharedString)>,
+    pub read: Option<Arc<Read>>,
+    /// The vault's assets in their categories, how many there are and whether
+    /// they have been listed yet; none where the notes are shown alone.
+    pub assets: Option<(Listed<'a>, usize, bool)>,
+    /// A picture's small square.
+    pub square: Option<&'a dyn Fn(&Path) -> AnyElement>,
+    /// Whom the page greets, where no title row does.
+    pub greeting: Option<String>,
+    pub page: &'a Rc<Page>,
+    pub look: &'a Look,
+    pub fig: &'a Rc<RefCell<Fig>>,
+    pub s: Sizes,
+    pub col: Col,
+    pub ground: Hsla,
+    /// The page's own corners.
+    pub round: Corners<Pixels>,
+    /// What floats over the page's foot takes this much of it, and how tall
+    /// the page's fade behind that is.
+    pub foot: f32,
+    pub fade: f32,
+    /// What a menu is open on, where the keys stand (a card, or a row), and
+    /// the note on its way from iCloud.
+    pub pressed: Option<PathBuf>,
+    pub stands: Option<(bool, PathBuf)>,
+    pub coming: Option<PathBuf>,
+    /// A name being written where it stands.
+    pub naming: RefCell<Option<(PathBuf, AnyElement)>>,
+    /// What a row dragged carries, where rows are dragged.
+    pub drags: Option<&'a dyn Fn(&Path) -> TreeDrag>,
+    /// Where the title was last drawn, for the list that drops from it, and
+    /// where the row being named begins in its page and how tall it is.
+    pub title_at: Rc<Cell<Bounds<Pixels>>>,
+    pub named: &'a Cell<Option<(f32, f32)>>,
+    pub scrollers: &'a Scrollers,
+    pub view: EntityId,
+    pub on: Asked,
 }
 
-impl Draw<'_, '_> {
-    /// One page of the notes: the vault's own, or a folder's.
-    fn page<V: 'static>(&self, at: &Option<PathBuf>, width: f32, shows: bool, mut naming: Naming, cx: &mut Context<V>) -> AnyElement {
-        let (c, s) = (self.c, &self.s);
-        let inner = width - 2. * s.pad;
-        let entry = match at {
-            Some(p) => entry_at(c.tree, p),
-            None => Some(c.tree),
+impl Front<'_> {
+    fn root(&self) -> Option<&Path> {
+        self.tree.map(|t| t.path.as_path())
+    }
+
+    fn assets_dir(&self) -> Option<PathBuf> {
+        self.assets.as_ref().and(self.root()).map(vault::assets)
+    }
+
+    /// The page the window has turned to, and the one it is leaving while it
+    /// turns.
+    pub fn render(&self, window: &mut Window, cx: &mut App) -> AnyElement {
+        let theme = cx.theme().clone();
+        let held = div().size_full().relative().overflow_hidden().corner_radii(self.round).bg(self.ground);
+        let Some(tree) = self.tree else { return held.into_any_element() };
+        let assets = self.assets_dir();
+        let stands = |of: Option<PathBuf>| if of.is_some() && of == assets { of } else { standing(tree, of) };
+        let at = stands(self.page.folder());
+        self.page.set_up(at.as_ref().filter(|a| Some(*a) != assets.as_ref()).and_then(|a| a.parent()).filter(|p| *p != tree.path).map(Path::to_path_buf));
+        self.named.set(None);
+        let turn = self.page.turn().map(|(was, t)| (stands(was), t)).filter(|(was, _)| *was != at);
+        let Some((was, t)) = turn else {
+            let into = at.as_ref().filter(|a| Some(*a) != assets.as_ref()).unwrap_or(&tree.path).clone();
+            return self.takes(held, into).child(self.page(&at, true, window, cx)).children(self.edge(&theme)).into_any_element();
         };
-        let children = entry.map(|e| e.children.as_slice()).unwrap_or_default();
-        let folds: Vec<Fold> = children.iter().filter(|e| e.dir).map(|e| Fold { path: &e.path, name: e.name.clone(), holds: e.children.len() }).collect();
-        let files: Vec<&Path> = children.iter().filter(|e| !e.dir).map(|e| e.path.as_path()).collect();
-        let mut field_of = |path: &Path| naming.take_if(|(p, _)| p == path).map(|(_, field)| field);
-
-        let head = match at {
-            Some(p) => Some(self.back(p, children.len(), field_of(p), cx)),
-            None => self.top(false, cx),
-        };
-        let head_h = if head.is_some() { self.head_h() } else { 0. };
-        let view = c.height - 2. - head_h;
-        let scroll = c.page.scroll(at);
-        if shows {
-            self.scrollers.name(&scroll);
-        }
-        let from = -f32::from(scroll.offset().y) - OVER;
-        let to = from + view + 2. * OVER;
-
-        let mut body = div().relative().w(px(inner)).ml(px(s.pad)).flex_shrink_0();
-        let mut y = if head.is_some() { 0. } else { s.pad };
-        if !folds.is_empty() {
-            let per = across(inner, s.gap);
-            let wide = (inner - (per - 1) as f32 * s.gap) / per as f32;
-            for (i, f) in folds.iter().enumerate() {
-                let (left, top) = ((i % per) as f32 * (wide + s.gap), y + (i / per) as f32 * (s.card + s.gap));
-                if top + s.card < from || top > to {
-                    continue;
-                }
-                body = body.child(div().absolute().left(px(left)).top(px(top)).w(px(wide)).h(px(s.card)).child(self.fold(f, field_of(f.path), cx)));
-            }
-            y += folds.len().div_ceil(per) as f32 * (s.card + s.gap) - s.gap;
-        }
-        if !files.is_empty() {
-            if !folds.is_empty() {
-                let (over, under) = s.rule;
-                // The dark border is a shade off the frame and cannot be
-                // seen on it: a line of the ink, as a menu's is.
-                let line = if self.theme.mode.is_dark() { self.theme.foreground.opacity(0.11) } else { self.theme.border };
-                body = body.child(div().absolute().left_0().w_full().top(px(y + over)).h(px(1.)).bg(line));
-                y += over + 1. + under;
-            }
-            for (i, path) in files.iter().enumerate() {
-                let top = y + i as f32 * s.row;
-                if top + s.row < from || top > to {
-                    continue;
-                }
-                body = body.child(div().absolute().left_0().w_full().top(px(top)).h(px(s.row)).child(self.row(path, None, field_of(path))));
-            }
-            y += files.len() as f32 * s.row;
-        }
-        let nothing = at.is_none() && children.is_empty();
-        self.stand(at.as_deref().unwrap_or(&c.tree.path), head, &scroll, body, y, view, nothing.then(|| (c.empty)()))
-    }
-
-    /// The assets, a row a type and a row a file, under their name or
-    /// their tab.
-    fn assets<V: 'static>(&self, width: f32, mut naming: Naming, cx: &mut Context<V>) -> AnyElement {
-        let (c, s) = (self.c, &self.s);
-        let shelves = c.assets.as_ref().map(|a| a.0).unwrap_or_default();
-        let folder = vault::assets(&c.tree.path);
-        let head_h = self.head_h();
-        let view = c.height - 2. - head_h;
-        let scroll = c.page.scroll(&Some(folder.clone()));
-        self.scrollers.name(&scroll);
-        let from = -f32::from(scroll.offset().y) - OVER;
-        let to = from + view + 2. * OVER;
-        let mut body = div().relative().w(px(width - 2. * s.pad)).ml(px(s.pad)).flex_shrink_0();
-        let lined = in_hand();
-        let type_h = if lined { s.row } else { TREE_ROW_H };
-        let mut y = 0.;
-        for (shelf, files) in shelves {
-            let shelf = *shelf;
-            let (open, t) = c.page.folds.at(&c.tree.path, shelf);
-            let place = div().absolute().left_0().w_full().top(px(y)).h(px(type_h)).py(px(ROW_BREATH));
-            body = body.child(place.child(self.type_row(shelf, open, files.len(), cx)));
-            y += type_h;
-            if t > 0. {
-                // A picture's row is taller, for its square.
-                let square = |of: FileType| of == FileType::Picture && c.square.is_some();
-                let file_h = |of: FileType| if square(of) { PICTURE_ROW_H.max(type_h) } else { type_h };
-                // The files, as much of them as the fold has let out.
-                let tall = (files.iter().map(|(_, of)| file_h(*of)).sum::<f32>() * t).round();
-                let mut out = div().absolute().left_0().w_full().top(px(y)).h(px(tall)).overflow_hidden();
-                let mut next = 0.;
-                for (path, of) in files {
-                    let (top, h) = (next, file_h(*of));
-                    next += h;
-                    if y + top + h < from || y + top > to || top > tall {
-                        continue;
-                    }
-                    let field = naming.take_if(|(p, _)| p == path).map(|(_, field)| field);
-                    out = out.child(div().absolute().left_0().w_full().top(px(top)).h(px(h)).py(px(ROW_BREATH)).child(self.row(path, Some(square(*of)), field)));
-                }
-                body = body.child(out);
-                y += tall;
-            }
-            if t > 0. && t < 1. {
-                body = body.child(crate::widgets::next_frame());
-            }
-        }
-        self.stand(&folder, self.top(true, cx), &scroll, body, y, view, shelves.is_empty().then(|| (c.no_assets)()))
-    }
-
-    /// A type's row, as the sidebar's: a chevron in the column of the head's
-    /// icon, the type's icon in color where the names begin, its name and how
-    /// many files are under it, which a press shows and puts away.
-    fn type_row<V: 'static>(&self, of: Shelf, open: bool, holds: usize, cx: &mut Context<V>) -> AnyElement {
-        let (c, s, theme) = (self.c, &self.s, self.theme);
-        let (page, vault, turned) = (c.page.clone(), c.tree.path.clone(), c.turned.clone());
-        let lined = in_hand();
-        let wash = self.wash();
-        let (dir, menu) = (of.dir(&c.tree.path), c.menu.clone());
-        let held = c.pressed == Some(dir.as_path());
-        let (col, side) = if lined { (s.icon - 2., s.icon) } else { (s.icon, 16.) };
-        let chevron = Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px(if lined { hand(13.) } else { 12. })).flex_shrink_0().text_color(theme.muted_foreground);
-        let name = div().flex_1().min_w_0().truncate().text_size(px(s.text)).text_color(theme.foreground.opacity(0.88)).child(shelf_title(of));
-        h_flex()
-            .id(ElementId::Name(format!("home-type-{of:?}").into()))
-            .size_full()
-            .px(px(s.lead))
-            .gap(px(if lined { hand(8.) } else { 6. }))
-            .rounded(px(ROW_ROUND))
-            .cursor_pointer()
-            .lights(format!("home-type-{of:?}"), wash)
-            .children(crate::widgets::press_light(ROW_ROUND))
-            .on_click(cx.listener(move |_, _, window, cx| {
-                swallow_click(window, cx);
-                page.folds.turn(&vault, of);
-                if let Some(turned) = turned.clone() {
-                    window.defer(cx, move |window, cx| turned(window, cx));
-                }
-                cx.notify();
-            }))
-            .when(held, |d| d.bg(wash))
-            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
-                swallow_click(window, cx);
-                menu(dir.clone(), ev.position, window, cx);
-            })
-            .child(div().w(px(col)).when(!lined, |d| d.mr(px(s.name - 6.))).flex_shrink_0().flex().justify_center().child(chevron))
-            .child(shelf_icon(of, theme.mode.is_dark(), side, theme))
-            .child(name)
-            .child(self.end(holds.to_string()))
+        // The deeper of the two is over the other, and the one under it goes
+        // a little of the way: both whole, since what moves does not fade.
+        let into = at.as_ref().is_some_and(|a| was.as_ref().is_none_or(|w| a.starts_with(w)));
+        let (over, under, out) = if into { (&at, &was, 1. - t) } else { (&was, &at, t) };
+        let under = self.page(under, !into, window, cx);
+        let over = self.page(over, into, window, cx);
+        let w = self.col.page;
+        held.child(div().absolute().top_0().left(px((-0.3 * w * (1. - out)).round())).w(px(w)).h_full().child(under))
+            .child(div().absolute().top_0().left(px((w * out).round())).w(px(w)).h_full().corner_radii(self.round).bg(self.ground).child(over).child(div().absolute().top_0().bottom(self.round.bottom_left).left(px(-1.)).w(px(1.)).bg(theme.border)))
+            .when(!self.page.pulled(), |d| d.child(crate::widgets::next_frame()))
             .into_any_element()
     }
 
-    /// What a row takes under the pointer.
-    fn wash(&self) -> Hsla {
-        self.theme.foreground.opacity(0.05)
+    /// Files from another app let go on the page, and rows from the sidebar, go
+    /// in the folder showing. A folder's row under them has them first.
+    fn takes(&self, page: Div, into: PathBuf) -> Div {
+        if self.drags.is_none() {
+            return page;
+        }
+        self.page.on_row.set(false);
+        let (brought, moved, to) = (self.on.clone(), self.on.clone(), into.clone());
+        page.on_drop(move |paths: &ExternalPaths, window, cx| brought(Ask::Brought(paths.paths().to_vec(), to.clone()), window, cx)).on_drop(move |drag: &TreeDrag, window, cx| moved(Ask::Moved(drag.clone(), into.clone()), window, cx))
     }
 
-    /// What a card takes: its ground and its edge, in the accent.
-    fn lit(&self) -> (Hsla, Hsla) {
-        let (theme, dark) = (self.theme, self.theme.mode.is_dark());
-        (self.card.blend(theme.primary.opacity(if dark { 0.14 } else { 0.07 })), theme.primary.opacity(if dark { 0.7 } else { 0.55 }))
+    /// The page's edge in the accent while files from another app are over it,
+    /// and on no folder's row, which is lit itself.
+    fn edge(&self, theme: &Theme) -> Option<AnyElement> {
+        self.drags?;
+        let (edge, on_row) = (theme.primary, self.page.on_row.clone());
+        Some(div().absolute().inset(px(6.)).rounded(px(8.)).border_2().border_color(gpui::transparent_black()).drag_over::<ExternalPaths>(move |d, _, _, _| if on_row.get() { d } else { d.border_color(edge) }).into_any_element())
     }
 
-    /// What a head takes of the frame, the air around it with it.
-    fn head_h(&self) -> f32 {
-        let (over, under) = self.head_air();
-        self.s.head + over + under
+    fn page(&self, at: &Option<PathBuf>, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+        if at.is_some() && *at == self.assets_dir() { self.assets_page(shows, cx) } else { self.notes_page(at, shows, window, cx) }
     }
 
-    /// The air over a head and under it: under a pointer as much as between
-    /// two cards, for the plate a folder's head has under it.
-    fn head_air(&self) -> (f32, f32) {
-        if in_hand() { (6., 4.) } else { (6., self.s.gap) }
+    /// The vault's own page, or a folder's.
+    fn notes_page(&self, at: &Option<PathBuf>, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+        let Some(tree) = self.tree else { return div().into_any_element() };
+        let theme = cx.theme().clone();
+        let (s, col) = (&self.s, &self.col);
+        let scroll = self.page.scroll(at);
+        if shows {
+            self.scrollers.name(&scroll);
+        }
+        let entry = at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree);
+        let (folds, files) = parted(entry);
+        let laid = lay(self.holds(at.is_none(), folds.len(), files.len()), col, s);
+        if shows {
+            self.keep_named(&laid, folds, files);
+        }
+        let sight = Sight::of(&scroll);
+        let mut out: Vec<AnyElement> = Vec::new();
+        for (piece, y, tall) in laid.pieces.iter().copied().filter(|(_, y, tall)| sight.sees(*y, *tall)) {
+            let drawn = match piece {
+                Piece::Garden => self.garden(&theme),
+                Piece::Greeting => self.greeting_line(&theme),
+                Piece::Title => self.title(shows, window, cx),
+                Piece::Cards => self.cards(&laid, shows, cx),
+                Piece::Head => {
+                    let p = at.as_deref().unwrap_or(&tree.path);
+                    self.head(p, folder_icon(p, s.head_icon, &theme, cx), vault_name(p), true, shows, &theme)
+                }
+                Piece::Folders => self.heading(col.left, if laid.pieces.iter().any(|p| p.0 == Piece::Notes) { col.rows(s).2 } else { col.wide }, t("Folders"), true, &theme),
+                Piece::Notes => laid.runs.iter().find(|r| r.of == Kind::Note).map_or_else(|| div().into_any_element(), |r| self.heading(r.x, r.each, t("Notes"), false, &theme)),
+                Piece::Rule => div().absolute().left(px(col.left)).w(px(col.wide)).top(px(((tall - 1.) / 2.).floor())).h(px(1.)).bg(rule(&theme)).into_any_element(),
+                Piece::Nothing => div().absolute().left_0().w_full().flex().justify_center().child(self.says(t("Folders and notes go here…"), &theme)).into_any_element(),
+            };
+            out.push(div().absolute().left_0().w_full().top(px(y)).h(px(tall)).child(drawn).into_any_element());
+        }
+        for run in laid.runs.iter().filter(|r| r.of != Kind::Card) {
+            for ix in run.seen(sight.from, sight.to) {
+                let (x, y) = run.place(ix);
+                let end = |words: String| (!words.is_empty()).then(|| words.into());
+                let row = match (run.of, folds.get(ix)) {
+                    (Kind::Folder, Some(f)) => Row { path: &f.path, icon: Some(folder_icon(&f.path, s.icon, &theme, cx)), name: f.name.clone().into(), end: end(self.page.holds(f).to_string()), press: Ask::Go(Some(f.path.clone())), into: Some(&f.path), carried: true },
+                    (Kind::Folder, None) => {
+                        let Some(dir) = self.assets_dir() else { continue };
+                        let icon = Icon::default().path("icons/image.svg").with_size(px(s.icon)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element();
+                        let holds = self.assets.as_ref().map_or(0, |a| a.1);
+                        out.push(self.row(Row { path: &dir, icon: Some(icon), name: t("Assets").into(), end: end(holds.to_string()), press: Ask::Go(Some(dir.clone())), into: None, carried: false }, (x, y, run.each), run.tall, false, shows, &theme));
+                        continue;
+                    }
+                    _ => {
+                        let f = &files[ix];
+                        let day = self.read.as_ref().and_then(|r| r.times.get(&f.path)).map(|at| crate::i18n::day(*at)).unwrap_or_default();
+                        Row { path: &f.path, icon: None, name: vault::title(&f.path).into(), end: end(day), press: Ask::Open(f.path.clone()), into: None, carried: true }
+                    }
+                };
+                out.push(self.row(row, (x, y, run.each), run.tall, true, shows, &theme));
+            }
+        }
+        self.stand(at.as_deref().unwrap_or(&tree.path), out, laid.tall, &scroll, at.is_some())
     }
 
-    /// A page as it stands: its head, its scroller with `y` of it filled,
-    /// and what is said in it while it is empty.
-    fn stand(&self, of: &Path, head: Option<AnyElement>, scroll: &ScrollHandle, body: Div, y: f32, view: f32, said: Option<AnyElement>) -> AnyElement {
-        let bare = head.is_none();
-        let name: SharedString = format!("home-page-{}", of.display()).into();
-        let bar = Scrollbar::vertical(scroll).id(ElementId::Name(format!("{name}-bar").into())).mode(ScrollbarMode::Always).viewport_from_layout().styles(|s| {
-            // Thin enough to stand between the cards and the frame's edge.
-            let thin = |t: ScrollbarThumbStyle| t.width(px(BAR_W)).inset(px(BAR_IN)).radius(px(BAR_W / 2.));
-            s.thumb(thin).thumb_hover(thin).thumb_active(thin)
-        });
+    fn holds(&self, top: bool, folders: usize, notes: usize) -> Holds {
+        let cards = match &self.read {
+            Some(read) => Some(read.last.len()),
+            None => (!self.tree.is_some_and(any_note)).then_some(0),
+        };
+        Holds { top, assets: self.assets.is_some(), folders, notes, cards, greets: self.greeting.is_some() && self.col.rows(&self.s).0 == 1 }
+    }
+
+    /// Where the row being named stands in its page, for the page to keep it
+    /// in sight, in the page's own height.
+    fn keep_named(&self, laid: &Laid, folds: &[Entry], files: &[Entry]) {
+        let naming = self.naming.borrow();
+        let Some((path, _)) = naming.as_ref() else { return };
+        for (of, all) in [(Kind::Folder, folds), (Kind::Note, files)] {
+            if let (Some(ix), Some(run)) = (all.iter().position(|e| e.path == *path), laid.runs.iter().find(|r| r.of == of)) {
+                self.named.set(Some((run.place(ix).1, run.tall)));
+            }
+        }
+    }
+
+    /// The assets' page: a row for each category, its files under it once it
+    /// is pressed.
+    fn assets_page(&self, shows: bool, cx: &mut App) -> AnyElement {
+        let (Some(tree), Some((shelves, _, listed)), Some(dir)) = (self.tree, self.assets, self.assets_dir()) else { return div().into_any_element() };
+        let theme = cx.theme().clone();
+        let (s, col) = (&self.s, &self.col);
+        let scroll = self.page.scroll(&Some(dir.clone()));
+        if shows {
+            self.scrollers.name(&scroll);
+        }
+        let sight = Sight::of(&scroll);
+        let mut out: Vec<AnyElement> = Vec::new();
+        let icon = Icon::default().path("icons/image.svg").with_size(px(s.head_icon)).flex_shrink_0().text_color(theme.muted_foreground).into_any_element();
+        out.push(div().absolute().left_0().w_full().top(px(s.head_room[0])).h(px(s.head.1)).child(self.head(&dir, icon, t("Assets").into(), false, shows, &theme)).into_any_element());
+        let mut moving = false;
+        let shelf_runs = shelf_runs(&tree.path, shelves, self.page, col, s);
+        for ((shelf, files), (y, run, open, t)) in shelves.iter().zip(&shelf_runs) {
+            if sight.sees(*y, s.row) {
+                out.push(div().absolute().left_0().w_full().top(px(*y)).h(px(s.row)).child(self.shelf(&tree.path, *shelf, *open, files.len(), &theme)).into_any_element());
+            }
+            if *t == 0. {
+                continue;
+            }
+            moving |= *t < 1.;
+            // As much of its files as the fold has let out.
+            let tall = ((run.end() - run.y) * t).round();
+            let mut inside = div().absolute().left_0().w_full().top(px(run.y)).h(px(tall)).overflow_hidden();
+            for ix in run.seen(sight.from, sight.to.min(run.y + tall)) {
+                let (path, of) = &files[ix];
+                let (x, y) = run.place(ix);
+                let icon = match self.square.filter(|_| *of == FileType::Picture) {
+                    Some(square) => square(path),
+                    None => crate::file_icons::of_file(&vault_name(path), theme.mode.is_dark(), s.icon).flex_shrink_0().into_any_element(),
+                };
+                let icon = div().w(px(super::library::THUMB)).flex_shrink_0().flex().justify_center().child(icon).into_any_element();
+                if self.naming.borrow().as_ref().is_some_and(|(p, _)| p == path) {
+                    self.named.set(Some((y, s.row)));
+                }
+                inside = inside.child(self.row(Row { path, icon: Some(icon), name: vault_name(path).into(), end: None, press: Ask::Open(path.clone()), into: None, carried: false }, (x, y - run.y, run.each), s.row, true, shows, &theme));
+            }
+            out.push(inside.into_any_element());
+        }
+        let mut tall = shelf_runs.last().map_or(s.head_room[0] + s.head.1 + s.head_room[1], |(_, run, _, t)| run.y + (run.end() - run.y) * t);
+        if listed && shelves.is_empty() {
+            tall += s.row * 0.77;
+            out.push(div().absolute().left_0().w_full().top(px(tall)).h(px(s.row * 0.77)).flex().justify_center().child(self.says(t("Pictures and files go here…"), &theme)).into_any_element());
+            tall += s.row * 0.77;
+        }
+        let page = self.stand(&dir, out, tall, &scroll, true);
+        if moving { div().size_full().child(page).child(crate::widgets::next_frame()).into_any_element() } else { page }
+    }
+
+    /// A page as it stands: its scroller, the fades at its top and its foot,
+    /// and its bar, but on an iPhone's own page of a vault, whose cards run to
+    /// the screen's edge, where the bar would lie on them.
+    fn stand(&self, of: &Path, out: Vec<AnyElement>, tall: f32, scroll: &ScrollHandle, folder: bool) -> AnyElement {
+        let name: SharedString = format!("{}-page-{}", self.key, of.display()).into();
         div()
-            .absolute()
-            .inset_0()
-            .flex()
-            .flex_col()
-            .children(head)
+            .size_full()
+            .relative()
+            .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).child(div().relative().w_full().h(px(tall + self.foot + self.s.row / 2.)).children(out)))
+            .child(edge_fade(scroll, self.ground, true, px(0.)))
+            .child(self.fades())
+            // With nothing over the foot (the keyboard out) what is cut there fades
+            // as at any edge; an iPhone's page goes on under its keyboard.
+            .when(self.fade == 0. && !self.col.compact, |d| d.child(edge_fade(scroll, self.ground, false, px(0.))))
+            .when(folder || !self.col.compact, |d| d.child(div().absolute().left_0().right_0().top(px(8.)).bottom(px(self.foot + 8.)).vertical_scrollbar(scroll)))
+            .into_any_element()
+    }
+
+    /// The page gone under what floats over its foot, so no row is read
+    /// through or beside it, and none answers the pointer there.
+    fn fades(&self) -> impl IntoElement {
+        let ground = self.ground;
+        let corners = Corners { top_left: px(0.), top_right: px(0.), ..self.round };
+        div().absolute().left_0().right_0().bottom_0().h(px(self.fade)).child(div().absolute().left_0().right_0().bottom_0().h(relative(0.58)).corner_radii(corners).bg(ground).block_mouse_except_scroll()).child(div().absolute().left_0().right_0().top_0().h(relative(0.42)).bg(linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 1.))))
+    }
+
+    fn garden(&self, theme: &Theme) -> AnyElement {
+        garden::garden(self.fig, self.col.page, self.s.low, self.ground, theme, self.view).into_any_element()
+    }
+
+    fn greeting_line(&self, theme: &Theme) -> AnyElement {
+        let Line(size, line) = self.s.greet;
+        let words = self.greeting.clone().unwrap_or_default();
+        div().absolute().left(px(self.col.left)).w(px(self.col.wide)).text_size(px(size)).line_height(px(line)).truncate().child(self.look.styled(words, theme.foreground)).into_any_element()
+    }
+
+    /// Where the vault is kept over its name, one button: the list of the
+    /// vaults. A right click, or a finger held, is the vault's menu, whose
+    /// Rename writes the name where it stands. Whom the page greets stands at
+    /// the other end of a wide page's line.
+    fn title(&self, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+        let theme = cx.theme().clone();
+        let (s, col, muted) = (&self.s, &self.col, theme.muted_foreground);
+        let root = self.root();
+        let name: SharedString = root.map_or_else(|| "Onyx".into(), |r| vault_name(r).into());
+        let mark = root.map(|r| vault_badge(r, &name, s.mark, &theme, cx));
+        let field = root.filter(|_| shows).and_then(|r| self.field(r));
+        let writing = field.is_some();
+        let place = self.title_at.clone();
+        let light = format!("{}-title", self.key);
+        let full = col.compact || writing;
+        let greets = self.greeting.clone().filter(|_| col.rows(s).0 == 2).map(|words| {
+            let room = col.wide * 0.45;
+            let long = words_w(self.look, &words, s.greet.0, window);
+            let size = (s.greet.0 * (room / long).min(1.)).max(13.);
+            (long.min(room), div().absolute().right(px(col.page - col.left - col.wide)).bottom(px(s.title[2])).h(px(s.name.1)).max_w(px(room)).text_size(px(size)).line_height(px(s.name.1)).truncate().child(self.look.styled(words, theme.foreground)))
+        });
+        let most = col.wide + 2. * s.out - greets.as_ref().map_or(0., |(w, _)| w + 24.);
+        let (press, menu) = (self.on.clone(), self.on.clone());
+        let button = v_flex()
+            .id(ElementId::Name(light.clone().into()))
+            .relative()
+            .map(|d| if full { d.w_full() } else { d.min_w_0().max_w_full() })
+            .h_full()
+            .px(px(s.out))
+            .pt(px(s.title[0]))
+            .rounded(px(s.title_round))
+            .cursor_pointer()
+            .when(!writing, |d| {
+                d.lights(light, theme.foreground.opacity(0.05)).children(press_light(s.title_round)).on_click(move |_, window, cx| {
+                    swallow_click(window, cx);
+                    press(Ask::Vaults, window, cx);
+                })
+            })
+            .when(root.is_some(), |d| {
+                d.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                    swallow_click(window, cx);
+                    menu(Ask::VaultMenu(ev.position), window, cx);
+                })
+            })
+            .child(canvas(move |b, _, _| place.set(b), |_, _, _, _| ()).absolute().inset_0())
+            .child(h_flex().h(px(s.kept.1)).gap(px(6.)).text_size(px(s.kept.0)).font_weight(FontWeight::MEDIUM).text_color(muted).children(self.kept.clone().map(|(icon, _)| Icon::default().path(icon).with_size(px(s.kept_icon)).flex_shrink_0())).child(div().min_w_0().truncate().child(self.kept.clone().map(|k| k.1).unwrap_or_default())))
+            .child(
+                h_flex()
+                    .mt(px(s.title[1]))
+                    .h(px(s.name.1))
+                    .gap(px((s.mark * 0.32).round()))
+                    .children(mark)
+                    .child(self.words(self.look.styled_at(name, theme.foreground, FontWeight::BOLD), field, s.name))
+                    .when(!writing, |d| d.child(Icon::default().path("icons/chevron-down.svg").with_size(px(s.arrow)).flex_shrink_0().text_color(muted))),
+            );
+        div().size_full().relative().child(div().absolute().left(px(col.left - s.out)).w(px(most)).h_full().flex().child(button)).children(greets.map(|(_, el)| el)).into_any_element()
+    }
+
+    /// A name in the words' face, or the field it is written in, on the same
+    /// pixels.
+    fn words(&self, words: StyledText, field: Option<AnyElement>, Line(size, line): Line) -> Div {
+        // A hair up, on the middle of the mark beside them.
+        let place = div().relative().top(px(-(size / 22.).round())).min_w_0().text_size(px(size)).line_height(px(line)).font(Font { weight: FontWeight::BOLD, ..self.look.words() });
+        match field {
+            Some(field) => place.flex_1().flex().child(field),
+            None => place.truncate().child(words),
+        }
+    }
+
+    fn field(&self, path: &Path) -> Option<AnyElement> {
+        self.naming.borrow_mut().take_if(|(p, _)| p == path).map(|(_, field)| field)
+    }
+
+    /// The notes written last, a card each: a row that goes sideways on an
+    /// iPhone, and elsewhere as many as fill the column.
+    fn cards(&self, laid: &Laid, shows: bool, cx: &mut App) -> AnyElement {
+        let (Some(read), Some(tree), Some(run)) = (self.read.as_ref(), self.tree, laid.runs.iter().find(|r| r.of == Kind::Card)) else { return div().into_any_element() };
+        let theme = cx.theme().clone();
+        let (s, col) = (&self.s, &self.col);
+        let cards = read.last.iter().take(run.count).map(|l| self.card(l, run.each, shows, &theme)).collect::<Vec<_>>();
+        let row = div().absolute().top(px(s.cards[0])).h(px(run.tall));
+        let row = if col.compact {
+            let scroll = self.page.cards.clone();
+            let side = scroll.clone();
+            row.left_0()
+                .w(px(col.page))
+                .child(h_flex().id("front-cards").size_full().overflow_x_scroll().track_scroll(&scroll).child(h_flex().flex_shrink_0().px(px(col.left)).gap(px(s.card_gap)).children(cards)))
+                // It goes sideways inside the page, and says so (`scroll.rs`).
+                .child(canvas(|b, window, _| window.insert_hitbox(b, HitboxBehavior::Normal), move |_, hitbox, window, cx| gpui_component::scroll::name_side_handle(&hitbox, &side, window, cx)).absolute().inset_0())
+        } else {
+            row.left_0().w(px(col.page)).children(cards.into_iter().enumerate().map(|(ix, card)| div().absolute().left(px(run.place(ix).0)).top_0().child(card)))
+        };
+        // They fade in where they stand the first time a vault's are read.
+        crate::widgets::page_in(format!("{}-cards-{}", self.key, tree.path.display()), row)
+    }
+
+    fn card(&self, l: &Last, w: f32, shows: bool, theme: &Theme) -> AnyElement {
+        let s = &self.s;
+        let light = format!("{}-card-{}", self.key, l.path.display());
+        let held = self.pressed.as_ref() == Some(&l.path) || self.stands_on(true, &l.path) && shows;
+        // A finger that pulls the page over this one passes over it.
+        let under = if self.page.pulled() { 0. } else { lit(&light) };
+        let by = under.max(crate::widgets::chosen(&light, held));
+        let ground = card_ground(theme);
+        let ground = mix(ground, ground.blend(theme.primary.opacity(if theme.mode.is_dark() { 0.1 } else { 0.05 })), by);
+        let fade = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.88));
+        let (open, menu, to, asked) = (self.on.clone(), self.on.clone(), l.path.clone(), l.path.clone());
+        let coming = self.coming.as_ref() == Some(&l.path);
+        let small = |d: Div| d.text_size(px(s.card_day.0)).text_color(theme.muted_foreground);
+        v_flex()
+            .id(ElementId::Name(light.clone().into()))
+            .relative()
+            .flex_shrink_0()
+            .w(px(w))
+            .h(px(s.card.1))
+            .px(px(s.card_pad[0]))
+            .pt(px(s.card_pad[1]))
+            .pb(px(s.card_pad[2]))
+            .rounded(px(s.card_round))
+            .border_1()
+            .border_color(mix(theme.border, theme.primary.opacity(if theme.mode.is_dark() { 0.7 } else { 0.55 }), by))
+            .bg(ground)
+            .cursor_pointer()
+            .child(hover_layer(light))
+            .on_click(move |_, window, cx| {
+                swallow_click(window, cx);
+                open(Ask::Open(to.clone()), window, cx);
+            })
+            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                menu(Ask::Menu(asked.clone(), ev.position), window, cx);
+            })
+            .when_some(self.drags, |d, drag| d.on_drag(drag(&l.path), |drag: &TreeDrag, _, _, cx| cx.new(|_| drag.clone())))
+            .child(div().flex_shrink_0().text_size(px(s.card_name.0)).line_height(px(s.card_name.1)).font(Font { weight: FontWeight::BOLD, ..self.look.words() }).overflow_hidden().text_ellipsis().line_clamp(2).child(self.look.styled_at(vault::title(&l.path), theme.foreground, FontWeight::BOLD)))
             .child(
                 div()
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).child(body.h(px(y + self.s.pad))))
-                    .child(super::edge_fade(scroll, self.ground, true, px(0.)))
-                    // Square: the frame's own corners are drawn over it.
-                    .child(super::edge_fade(scroll, self.ground, false, px(0.)))
-                    .when(y + self.s.pad > view + 0.5, |d| d.child(div().absolute().left_0().right_0().top(px(if bare { BAR_END } else { 2. })).bottom(px(BAR_END)).child(bar)))
-                    // In the middle of the part, its head's room over it evened
-                    // out under it.
-                    .children(said.map(|said| div().absolute().inset_0().pb(px(self.head_h() * 0.6)).flex().items_center().justify_center().child(said))),
+                    .mt(px((s.card_name.1 * 0.32).round()))
+                    .overflow_hidden()
+                    .text_size(px(s.card_words.0))
+                    .line_height(px(s.card_words.1))
+                    .children(l.words.clone().map(|words| self.look.styled(words, theme.muted_foreground)))
+                    .child(div().absolute().left_0().right_0().bottom_0().h(relative(0.45)).bg(fade)),
+            )
+            .child(small(h_flex()).flex_shrink_0().h(px(s.card_day.1)).mt(px(4.)).child(div().min_w_0().truncate().child(day_and_time(l.at))).when(coming, |d| d.child(div().flex_1()).child(super::library::coming(s.card_day.0 + 2., theme.foreground))))
+            .children(press_light(s.card_round - 1.))
+            .into_any_element()
+    }
+
+    fn stands_on(&self, card: bool, path: &Path) -> bool {
+        self.stands.as_ref().is_some_and(|(c, p)| *c == card && p == path)
+    }
+
+    /// The name of a list, and New Folder at its end where folders are listed.
+    fn heading(&self, x: f32, wide: f32, words: &str, folders: bool, theme: &Theme) -> AnyElement {
+        h_flex()
+            .absolute()
+            .left(px(x))
+            .w(px(wide))
+            .h_full()
+            .child(div().flex_1().min_w_0().truncate().text_size(px(self.s.heading.0)).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).child(words.to_string()))
+            .when(folders, |d| d.child(self.new_folder(theme)))
+            .into_any_element()
+    }
+
+    /// New Folder, in the folder showing.
+    fn new_folder(&self, theme: &Theme) -> AnyElement {
+        let on = self.on.clone();
+        // Its icon ends where the counts do.
+        self.tool("new-folder", "icons/folder-plus.svg", theme.muted_foreground, theme).mr(px(-(self.s.tool.0 - self.s.tool.1) / 2. + 1.)).managed_tooltip(|window, cx| tip(t("New Folder (⌘⇧N)"), window, cx)).on_click(move |_, window, cx| {
+            swallow_click(window, cx);
+            on(Ask::NewFolder, window, cx);
+        }).into_any_element()
+    }
+
+    /// A button that is an icon alone.
+    fn tool(&self, id: &str, icon: &'static str, ink: Hsla, theme: &Theme) -> Stateful<Div> {
+        let (size, icon_px) = self.s.tool;
+        let light = format!("{}-{id}", self.key);
+        let round = if size > 40. { size / 2. } else { 7. };
+        div()
+            .id(ElementId::Name(light.clone().into()))
+            .relative()
+            .size(px(size))
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded(px(round))
+            .cursor_pointer()
+            .lights(light, theme.foreground.opacity(0.07))
+            .children(press_light(round))
+            .child(Icon::default().path(icon).with_size(px(icon_px)).text_color(ink))
+    }
+
+    /// The head of a folder's page: its icon, its name in the words' face,
+    /// and New Folder where one can be made in it. A page with no title row
+    /// of its own has the way back before it.
+    fn head(&self, path: &Path, icon: AnyElement, name: String, folder: bool, shows: bool, theme: &Theme) -> AnyElement {
+        let (s, col) = (&self.s, &self.col);
+        let field = if shows && folder { self.field(path) } else { None };
+        let back = (!col.compact).then(|| {
+            let on = self.on.clone();
+            // Its arrow stands where the page's words begin.
+            self.tool("back", "icons/chevron-left.svg", theme.foreground, theme).ml(px(-(s.tool.0 - s.tool.1) / 2. - 3.)).mr(px(-(s.tool.0 - s.tool.1) / 2. + 2.)).managed_tooltip(|window, cx| tip(t("Back"), window, cx)).on_click(move |_, window, cx| {
+                swallow_click(window, cx);
+                on(Ask::Back, window, cx);
+            })
+        });
+        let (menu, asked) = (self.on.clone(), path.to_path_buf());
+        h_flex()
+            .absolute()
+            .left(px(col.left))
+            .w(px(col.wide))
+            .h_full()
+            .gap(px((s.head_icon * 0.43).round()))
+            .when(folder, |d| {
+                d.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                    swallow_click(window, cx);
+                    menu(Ask::Menu(asked.clone(), ev.position), window, cx);
+                })
+            })
+            .children(back)
+            .child(icon)
+            .child(div().flex_1().min_w_0().flex().child(self.words(self.look.styled_at(name, theme.foreground, FontWeight::BOLD), field, s.head)))
+            .when(folder, |d| d.child(self.new_folder(theme)))
+            .into_any_element()
+    }
+
+    /// A row: what it wears, its name and what stands at its end. All of its
+    /// line is pressed, a right click or a finger held is its menu, and what
+    /// is let go on a folder's goes in it.
+    fn row(&self, r: Row, (x, y, wide): (f32, f32, f32), tall: f32, menus: bool, shows: bool, theme: &Theme) -> AnyElement {
+        let (s, col) = (&self.s, &self.col);
+        // A row set in from the column's edge is lit to the screen's all the same.
+        let out = if col.compact { x } else { col.out };
+        let light = format!("{}-row-{}", self.key, r.path.display());
+        let held = self.pressed.as_deref() == Some(r.path) || self.stands_on(false, r.path) && shows;
+        let field = if shows { self.field(r.path) } else { None };
+        let (open, menu, asked) = (self.on.clone(), self.on.clone(), r.path.to_path_buf());
+        let coming = self.coming.as_deref() == Some(r.path);
+        let press = r.press;
+        let ink = theme.foreground;
+        let into = r.into.map(Path::to_path_buf).filter(|_| self.drags.is_some());
+        let wash = theme.primary.opacity(0.16);
+        h_flex()
+            .id(ElementId::Name(light.clone().into()))
+            .absolute()
+            .left(px(x - out))
+            .top(px(y))
+            .w(px(wide + out + if col.compact { col.page - x - wide } else { out }))
+            .h(px(tall))
+            .pl(px(out))
+            .pr(px(if col.compact { col.page - x - wide } else { out }))
+            .gap(px(s.gap))
+            .rounded(px(col.round))
+            .cursor_pointer()
+            .lights_or(light, held, ink.opacity(if self.page.pulled() { 0. } else { 0.05 }), ink.opacity(0.07))
+            .children(press_light(col.round))
+            .on_click(move |_, window, cx| {
+                swallow_click(window, cx);
+                open(press.clone(), window, cx);
+            })
+            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                if menus {
+                    menu(Ask::Menu(asked.clone(), ev.position), window, cx);
+                }
+            })
+            .when_some(self.drags.filter(|_| r.carried), |d, drag| d.on_drag(drag(r.path), |drag: &TreeDrag, _, _, cx| cx.new(|_| drag.clone())))
+            .when_some(into, |d, into| {
+                let (moved, brought, to, on_row) = (self.on.clone(), self.on.clone(), into.clone(), self.page.on_row.clone());
+                d.drag_over::<TreeDrag>(move |d, _, _, _| d.bg(wash))
+                    .drag_over::<ExternalPaths>(move |d, _, _, _| {
+                        on_row.set(true);
+                        d.bg(wash)
+                    })
+                    .on_drop(move |drag: &TreeDrag, window, cx| {
+                        cx.stop_propagation();
+                        moved(Ask::Moved(drag.clone(), into.clone()), window, cx);
+                    })
+                    .on_drop(move |paths: &ExternalPaths, window, cx| {
+                        cx.stop_propagation();
+                        brought(Ask::Brought(paths.paths().to_vec(), to.clone()), window, cx);
+                    })
+            })
+            .children(r.icon)
+            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).text_color(ink), r.name, field))
+            .when(coming, |d| d.child(super::library::coming(s.text, ink)))
+            .children(r.end.filter(|_| !coming).map(|end| div().flex_shrink_0().text_size(px(s.small)).text_color(theme.muted_foreground).child(end)))
+            .into_any_element()
+    }
+
+    /// A category of the assets: pressed, its files come out under it.
+    fn shelf(&self, root: &Path, of: Shelf, open: bool, holds: usize, theme: &Theme) -> AnyElement {
+        let (s, col) = (&self.s, &self.col);
+        let light = format!("{}-shelf-{of:?}", self.key);
+        let dir = of.dir(root);
+        let held = self.pressed.as_ref() == Some(&dir) || self.stands_on(false, &dir);
+        let (press, menu) = (self.on.clone(), self.on.clone());
+        h_flex()
+            .id(ElementId::Name(light.clone().into()))
+            .absolute()
+            .left(px(col.left - col.out))
+            .w(px(col.wide + 2. * col.out))
+            .h_full()
+            .px(px(col.out))
+            .gap(px(s.gap))
+            .rounded(px(col.round))
+            .cursor_pointer()
+            .lights_or(light, held, theme.foreground.opacity(0.05), theme.foreground.opacity(0.07))
+            .children(press_light(col.round))
+            .on_click(move |_, window, cx| {
+                swallow_click(window, cx);
+                press(Ask::Fold(of), window, cx);
+            })
+            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                menu(Ask::Menu(dir.clone(), ev.position), window, cx);
+            })
+            .child(shelf_icon(of, theme.mode.is_dark(), s.icon, theme))
+            .child(div().flex_1().min_w_0().truncate().text_size(px(s.text)).text_color(theme.foreground).child(shelf_title(of)))
+            .child(div().flex_shrink_0().text_size(px(s.small)).text_color(theme.muted_foreground).child(holds.to_string()))
+            .child(Icon::default().path(if open { "icons/chevron-down.svg" } else { "icons/chevron-right.svg" }).with_size(px((s.icon * 0.65).round())).flex_shrink_0().text_color(theme.muted_foreground))
+            .into_any_element()
+    }
+
+    /// The page before there is a vault: what to do first and what does it,
+    /// under a title that is still the way to another container.
+    pub fn before(&self, words: &str, does: impl IntoElement, window: &mut Window, cx: &mut App) -> AnyElement {
+        let theme = cx.theme().clone();
+        let (s, col) = (&self.s, &self.col);
+        let greets = self.greeting.is_some() && (col.rows(s).0 == 1 || self.kept.is_none());
+        let line = |tall: f32, el: AnyElement| div().relative().w_full().h(px(tall)).flex_shrink_0().child(el);
+        v_flex()
+            .size_full()
+            .overflow_hidden()
+            .corner_radii(self.round)
+            .bg(self.ground)
+            .child(line(col.garden(s), self.garden(&theme)))
+            .child(div().h(px(s.under)).flex_shrink_0())
+            // With no title the greeting stands over what to do, in the middle.
+            .when(greets, |d| d.child(if self.kept.is_some() { line(s.greet.1, self.greeting_line(&theme)) } else { div().pt(px(s.row * 0.5)).flex_shrink_0().child(div().w_full().px(px(s.side)).text_center().text_size(px(s.name.0)).line_height(px(s.name.1)).truncate().child(self.look.styled(self.greeting.clone().unwrap_or_default(), theme.foreground))) }))
+            .when(self.kept.is_some(), |d| d.child(line(s.title_h(), self.title(true, window, cx))))
+            .child(
+                v_flex()
+                    .pt(px(s.row * 0.6))
+                    .w_full()
+                    .px(px(s.side))
+                    .items_center()
+                    .gap(px((s.row * 0.4).round()))
+                    .child(div().max_w_full().text_size(px((s.say * 1.24).round())).line_height(relative(1.35)).text_center().child(self.look.styled(words.to_string(), theme.foreground)))
+                    .child(does),
             )
             .into_any_element()
     }
 
-    /// A folder's card: its icon, its name and how many it holds. Under the
-    /// pointer it takes the accent, its edge and a tint of its ground. An
-    /// empty one is pale and takes no press.
-    fn fold<V: 'static>(&self, f: &Fold, field: Option<AnyElement>, cx: &mut Context<V>) -> AnyElement {
-        let (c, s, theme) = (self.c, &self.s, self.theme);
-        let empty = f.holds == 0;
-        let icon = self.icon(f.path, &f.name, cx);
-        let (lit, edge) = self.lit();
-        let (menu, asked, page, to) = (c.menu.clone(), f.path.to_path_buf(), c.page.clone(), f.path.to_path_buf());
-        let light = format!("home-card-{}", f.path.display());
-        let by = if empty { 0. } else { crate::widgets::lit(&light) }.max(crate::widgets::chosen(&light, c.pressed == Some(f.path)));
-        h_flex()
-            .id(ElementId::Name(format!("home-card-{}", f.path.display()).into()))
-            .size_full()
-            .px(px(s.lead - 1.))
-            .gap(px(s.name))
-            .rounded(px(CARD_ROUND))
-            .border_1()
-            .border_color(mix(theme.border, edge, by))
-            .bg(mix(self.card, lit, by))
-            .when(!empty, |d| {
-                d.cursor_pointer().child(hover_layer(light)).children(crate::widgets::press_light(CARD_ROUND - 1.)).on_click(cx.listener(move |_, _, window, cx| {
-                    swallow_click(window, cx);
-                    page.go(Some(to.clone()));
-                    cx.notify();
-                }))
-            })
-            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
-                swallow_click(window, cx);
-                menu(asked.clone(), ev.position, window, cx);
-            })
-            .child(div().flex_shrink_0().when(empty, |d| d.opacity(0.5)).child(icon))
-            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground.opacity(if empty { 0.5 } else { 1. })), f.name.clone(), field))
-            .when(!empty, |d| d.child(self.end(f.holds.to_string())))
-            .into_any_element()
+    /// What an empty part of the page says: what goes there.
+    fn says(&self, words: &str, theme: &Theme) -> Div {
+        div().max_w_full().px(px(20.)).text_center().line_height(relative(1.35)).text_size(px(self.s.say)).child(self.look.styled(words.to_string(), theme.muted_foreground))
+    }
+}
+
+/// What a row is made of. `into` is the folder it stands for, where what is
+/// let go on it goes, and `carried` whether it can be dragged.
+struct Row<'a> {
+    path: &'a Path,
+    icon: Option<AnyElement>,
+    name: SharedString,
+    end: Option<SharedString>,
+    press: Ask,
+    into: Option<&'a Path>,
+    carried: bool,
+}
+
+/// What of a page is near its scroller's view.
+struct Sight {
+    from: f32,
+    to: f32,
+}
+
+impl Sight {
+    fn of(scroll: &ScrollHandle) -> Self {
+        let y = -f32::from(scroll.offset().y);
+        let view = f32::from(scroll.bounds().size.height);
+        Self { from: y - OVER, to: y + if view > 0. { view } else { 1600. } + OVER }
     }
 
-    /// The head of the vault's own page: the part's name with how many it
-    /// holds, or the two parts as tabs with the accent's line under the one
-    /// open, as the sidebar has them.
-    fn top<V: 'static>(&self, assets: bool, cx: &mut Context<V>) -> Option<AnyElement> {
-        let (c, s, theme) = (self.c, &self.s, self.theme);
-        let part = |assets: bool, ink: Hsla| {
-            let (icon, name, holds) = if assets { ("icons/image.svg", t("Assets"), c.assets.as_ref().map_or(0, |a| a.1)) } else { ("icons/file-text.svg", t("Notes"), notes_in(c.tree)) };
-            let icon = Icon::default().path(icon).with_size(px(s.icon - 2.)).flex_shrink_0().text_color(theme.muted_foreground);
-            (icon, div().min_w_0().truncate().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(name), (holds > 0).then(|| self.end(holds.to_string())))
-        };
-        match self.head {
-            Head::Bare => None,
-            Head::Name => {
-                let (icon, name, holds) = part(assets, theme.foreground);
-                Some(h_flex().flex_shrink_0().mx(px(s.pad)).mt(px(self.head_air().0)).mb(px(self.head_air().1)).h(px(s.head)).px(px(s.lead)).gap(px(if in_hand() { hand(12.) } else { s.name })).child(div().when(!in_hand(), |d| d.w(px(s.icon))).flex_shrink_0().flex().justify_center().child(icon)).child(name.flex_1()).children(holds).into_any_element())
+    fn sees(&self, y: f32, tall: f32) -> bool {
+        y + tall > self.from && y < self.to
+    }
+}
+
+/// A folder's own folders and its notes: a tree has the folders first.
+fn parted(entry: &Entry) -> (&[Entry], &[Entry]) {
+    entry.children.split_at(entry.children.partition_point(|e| e.dir))
+}
+
+/// The assets' categories as they stand on their page: each one's top, its
+/// files' rows under it, whether it is open and how far its files are out.
+fn shelf_runs(root: &Path, shelves: Listed, page: &Page, col: &Col, s: &Sizes) -> Vec<(f32, Run, bool, f32)> {
+    let mut y = s.head_room[0] + s.head.1 + s.head_room[1];
+    let (across, apart, _) = col.rows(s);
+    // Under a category's name, past its icon.
+    let x = col.left + s.icon + s.gap;
+    let each = ((col.wide - s.icon - s.gap - apart * (across - 1) as f32) / across as f32).floor();
+    shelves
+        .iter()
+        .map(|(shelf, files)| {
+            let (open, out) = page.fold(root, *shelf);
+            let top = y;
+            let run = Run { of: Kind::Note, x, y: top + s.row + 3., each, tall: s.row.max(super::library::THUMB + 6.), across, apart, count: files.len() };
+            y = run.y + ((run.end() - run.y) * out).round();
+            (top, run, open, out)
+        })
+        .collect()
+}
+
+/// Somewhere the keys can stand: what it is, whether it is a card, and where
+/// it is in its page.
+#[derive(Clone, PartialEq, Debug)]
+pub(crate) struct Stop {
+    pub path: PathBuf,
+    pub card: bool,
+    at: [f32; 4],
+}
+
+impl Front<'_> {
+    /// Everywhere the keys can stand on the page showing.
+    pub fn stops(&self) -> Vec<Stop> {
+        let Some(tree) = self.tree else { return Vec::new() };
+        let asked = self.page.folder();
+        let (s, col) = (&self.s, &self.col);
+        let mut out = Vec::new();
+        let place = |run: &Run, ix: usize| { let (x, y) = run.place(ix); [x, y, run.each, run.tall] };
+        if let (Some((shelves, ..)), true) = (self.assets, asked.is_some() && asked == self.assets_dir()) {
+            for ((shelf, files), (y, run, open, _)) in shelves.iter().zip(shelf_runs(&tree.path, shelves, self.page, col, s)) {
+                out.push(Stop { path: shelf.dir(&tree.path), card: false, at: [col.left, y, col.wide, s.row] });
+                if open {
+                    out.extend(files.iter().enumerate().map(|(ix, (path, _))| Stop { path: path.clone(), card: false, at: place(&run, ix) }));
+                }
             }
-            Head::Tabs => {
-                let line = 0.5 * c.page.sided.get().map_or(if assets { 1. } else { 0. }, |at| at.now());
-                let tab = |of: bool, cx: &mut Context<V>| {
-                    let on = of == assets;
-                    let (icon, name, holds) = part(of, if on { theme.foreground } else { theme.muted_foreground });
-                    let page = c.page.clone();
-                    h_flex()
-                        .id(if of { "home-assets" } else { "home-notes" })
-                        .relative()
-                        .flex_1()
-                        .min_w_0()
-                        .h_full()
-                        .justify_center()
-                        .gap(px(hand(7.)))
-                        .cursor_pointer()
-                        .children(crate::widgets::press_light(CARD_ROUND))
-                        .on_click(cx.listener(move |_, _, window, cx| {
-                            swallow_click(window, cx);
-                            page.side(of);
-                            cx.notify();
-                        }))
-                        .child(icon)
-                        .child(name)
-                        .children(holds)
+            return out;
+        }
+        let at = standing(tree, asked);
+        let (folds, files) = parted(at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree));
+        for run in lay(self.holds(at.is_none(), folds.len(), files.len()), col, s).runs {
+            for ix in 0..run.count {
+                let path = match run.of {
+                    Kind::Card => self.read.as_ref().and_then(|r| r.last.get(ix)).map(|l| l.path.clone()),
+                    Kind::Folder => folds.get(ix).map(|f| f.path.clone()).or_else(|| self.assets_dir()),
+                    Kind::Note => files.get(ix).map(|f| f.path.clone()),
                 };
-                Some(
-                    h_flex()
-                        .relative()
-                        .flex_shrink_0()
-                        .mx(px(s.pad + 4.))
-                        .mb(px(self.head_h() - s.head - 3.))
-                        .h(px(s.head + 3.))
-                        .child(div().absolute().left_0().right_0().bottom_0().h(px(1.)).bg(theme.border))
-                        .child(tab(false, cx))
-                        .child(tab(true, cx))
-                        .child(div().absolute().bottom_0().left(relative(line)).w(relative(0.5)).h(px(2.)).rounded(px(1.)).bg(theme.primary))
-                        .when(c.page.sided.get().is_some_and(|at| !at.done()), |d| d.child(crate::widgets::next_frame()))
-                        .into_any_element(),
-                )
+                out.extend(path.map(|path| Stop { path, card: run.of == Kind::Card, at: place(&run, ix) }));
             }
         }
+        out
     }
 
-    /// The row at a folder's head, which goes back to the page it is in.
-    fn back<V: 'static>(&self, path: &Path, holds: usize, field: Option<AnyElement>, cx: &mut Context<V>) -> AnyElement {
-        let (c, s, theme) = (self.c, &self.s, self.theme);
-        let name = vault_name(path);
-        let (page, menu, asked) = (c.page.clone(), c.menu.clone(), path.to_path_buf());
-        let up = path.parent().filter(|p| *p != c.tree.path).map(Path::to_path_buf);
-        let wash = theme.foreground.opacity(0.06);
-        h_flex()
-            .id(ElementId::Name(format!("home-back-{}", path.display()).into()))
-            .flex_shrink_0()
-            .relative()
-            .mx(px(s.pad))
-            .mt(px(self.head_air().0))
-            .mb(px(self.head_air().1))
-            .h(px(s.head))
-            .px(px(s.lead))
-            .gap(px(s.name))
-            .rounded(px(CARD_ROUND))
-            .cursor_pointer()
-            .lights(format!("home-back-{}", path.display()), wash)
-            .children(crate::widgets::press_light(CARD_ROUND))
-            .on_click(cx.listener(move |_, _, window, cx| {
-                swallow_click(window, cx);
-                page.go(up.clone());
-                cx.notify();
-            }))
-            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
-                swallow_click(window, cx);
-                menu(asked.clone(), ev.position, window, cx);
-            })
-            .map(|d| {
-                if in_hand() {
-                    return d.child(Icon::default().path("icons/arrow-left.svg").with_size(px(s.icon)).flex_shrink_0().text_color(theme.link));
-                }
-                // In the margin before the icons' column, so the folder's
-                // icon and its name stand in the columns of what is in it.
-                d.child(div().absolute().left_0().w(px(s.lead - 3.)).h_full().flex().items_center().justify_center().child(Icon::default().path("icons/chevron-left.svg").with_size(px(s.icon - 2.)).flex_shrink_0().text_color(theme.link)))
-            })
-            .child(self.icon(path, &name, cx))
-            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground), name, field))
-            .child(self.end(holds.to_string()))
-            .into_any_element()
+    /// The page moved as little as has the keys' place in sight.
+    pub fn show(&self, stop: &Stop) {
+        let at = if self.page.folder().is_some() && self.page.folder() == self.assets_dir() { self.assets_dir() } else { self.tree.and_then(|t| standing(t, self.page.folder())) };
+        let scroll = self.page.scroll(&at);
+        keep(&scroll, stop.at[1], stop.at[3], self.foot);
     }
+}
 
-    /// A row: a note by its name and its day, a file of the assets by its
-    /// icon and its whole name, as the sidebar has it. It stands on the frame with no ground of
-    /// its own, so one note alone is not taken for a wide card.
-    fn row(&self, path: &Path, asset: Option<bool>, field: Option<AnyElement>) -> AnyElement {
-        let (c, s, theme) = (self.c, &self.s, self.theme);
-        let lined = in_hand();
-        let picture = asset == Some(true);
-        let asset = asset.is_some();
-        let (name, icon) = if let Some(square) = c.square.filter(|_| picture) {
-            (vault_name(path), div().flex_shrink_0().child(square(path)))
-        } else if asset {
-            let name = vault_name(path);
-            let size = if lined { s.icon } else { 16. };
-            let icon = crate::file_icons::of_file(&name, theme.mode.is_dark(), size).flex_shrink_0();
-            (name, div().flex_shrink_0().child(icon))
-        } else {
-            let icon = Icon::default().path("icons/file-text.svg").with_size(px(s.icon - 2.)).flex_shrink_0().text_color(theme.muted_foreground.opacity(0.8));
-            (vault::title(path), div().when(!lined, |d| d.w(px(s.icon))).flex_shrink_0().flex().justify_center().child(icon))
-        };
-        let lit = c.pressed == Some(path);
-        let wash = self.wash();
-        let (open, menu, pressed, asked) = (c.open.clone(), c.menu.clone(), path.to_path_buf(), path.to_path_buf());
-        h_flex()
-            .id(ElementId::Name(format!("home-row-{}", path.display()).into()))
-            .size_full()
-            .px(px(s.lead))
-            // A file a level under its type's row, as far in as the sidebar's.
-            .when(asset, |d| d.pl(px(if lined { hand(22. + 14.) + s.icon - 2. } else { s.lead + s.icon + s.name + LEVEL })))
-            .gap(px(if asset && !lined && !picture { 6. } else if asset { hand(8.) } else if lined { hand(12.) } else { s.name }))
-            .rounded(px(ROW_ROUND))
-            .cursor_pointer()
-            .lights_or(format!("home-row-{}", path.display()), lit, wash, wash)
-            .children(crate::widgets::press_light(ROW_ROUND))
-            .on_click(move |_, window, cx| {
-                swallow_click(window, cx);
-                // The page is drawn by the view the press belongs to.
-                let (open, path) = (open.clone(), pressed.clone());
-                window.defer(cx, move |window, cx| open(path, window, cx));
-            })
-            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
-                swallow_click(window, cx);
-                menu(asked.clone(), ev.position, window, cx);
-            })
-            .child(icon)
-            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(s.text)).text_color(theme.foreground.opacity(if asset { 0.88 } else { 0.82 })), name, field))
-            // On its way from iCloud, as the tree's row says it.
-            .when(c.waiting == Some(path), |d| {
-                d.child(super::library::coming(hand(14.), theme.foreground))
-            })
-            .when(!asset, |d| d.child(self.end(c.page.day(path))))
-            .into_any_element()
-    }
+/// A row brought clear of its page's top and of what floats over its foot.
+pub(crate) fn keep(scroll: &ScrollHandle, top: f32, tall: f32, foot: f32) {
+    let view = f32::from(scroll.bounds().size.height) - foot;
+    let y = -f32::from(scroll.offset().y);
+    let to = if top < y + 24. { top - 24. } else if top + tall + 12. > y + view { top + tall + 12. - view } else { return };
+    scroll.set_offset(point(px(0.), px(-to.max(0.))));
+}
 
-    /// A folder's own icon in its color.
-    fn icon<V: 'static>(&self, path: &Path, name: &str, cx: &mut Context<V>) -> AnyElement {
-        crate::folder_look::icon_at(path, name, self.s.icon, self.theme.mode.is_dark(), self.theme, cx)
-    }
+/// A way the keys go.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) enum Way {
+    Up,
+    Down,
+    Left,
+    Right,
+}
 
-    /// What stands at a row's or a card's end.
-    fn end(&self, words: impl Into<SharedString>) -> Div {
-        div().flex_shrink_0().text_size(px(self.s.small)).text_color(self.theme.muted_foreground).child(words.into())
-    }
+/// The place next to the one the keys stand on, as the eye finds it: of those
+/// that way, the nearest line of them, and in it the one most nearly in the
+/// same column. The first of all where they stand on none yet, and none past
+/// the last.
+pub(crate) fn step(stops: &[Stop], from: Option<usize>, way: Way) -> Option<usize> {
+    let Some(from) = from else { return (!stops.is_empty()).then_some(0) };
+    let [x, y, w, h] = stops[from].at;
+    let (mx, my) = (x + w / 2., y + h / 2.);
+    let far = |ix: &usize| {
+        let [a, b, c, d] = stops[*ix].at;
+        // Up and down count the way first; left and right stay in the line.
+        let across = (a - mx).max(mx - a - c).max(0.);
+        let along = (b + d / 2. - my).abs();
+        if matches!(way, Way::Up | Way::Down) { (along * 1000. + across * 4000. + (a + c / 2. - mx).abs()) as i64 } else { (a + c / 2. - mx).abs() as i64 }
+    };
+    (0..stops.len())
+        .filter(|ix| {
+            let [a, b, c, d] = stops[*ix].at;
+            match way {
+                Way::Up => b + d <= y + 0.5,
+                Way::Down => b >= y + h - 0.5,
+                Way::Left => a + c <= x + 0.5 && b < my && b + d > my,
+                Way::Right => a >= x + w - 0.5 && b < my && b + d > my,
+            }
+        })
+        .min_by_key(far)
+}
+
+/// Whether there is a note anywhere in a folder.
+fn any_note(entry: &Entry) -> bool {
+    entry.children.iter().any(|c| if c.dir { any_note(c) } else { true })
+}
+
+/// The day something was written, and for today the time after it.
+fn day_and_time(at: SystemTime) -> String {
+    let when: chrono::DateTime<chrono::Local> = at.into();
+    let day = crate::i18n::day(at);
+    if when.date_naive() == chrono::Local::now().date_naive() { format!("{day} {}", when.format("%-H:%M")) } else { day }
+}
+
+/// How wide words set in the note's faces are at a size.
+pub(crate) fn words_w(look: &Look, words: &str, size: f32, window: &mut Window) -> f32 {
+    let run = TextRun { len: words.len(), font: look.words(), color: gpui::black(), background_color: None, underline: None, strikethrough: None };
+    let runs = crate::fonts::split_cjk(words, vec![run], &look.cjk_family, &look.cjk_fallbacks);
+    f32::from(window.text_system().shape_line(SharedString::from(words.to_string()), px(size), &runs, None).width()) + 2.
+}
+
+/// A card's ground: a step off a dark page.
+pub(crate) fn card_ground(theme: &Theme) -> Hsla {
+    if theme.mode.is_dark() { theme.background.blend(theme.foreground.opacity(0.05)) } else { theme.popover }
+}
+
+/// A line between two lists. The dark border is a shade off the page and
+/// cannot be seen on it: a line of the ink, as a menu's is.
+pub(crate) fn rule(theme: &Theme) -> Hsla {
+    if theme.mode.is_dark() { theme.foreground.opacity(0.11) } else { theme.border }
+}
+
+fn folder_icon(path: &Path, size: f32, theme: &Theme, cx: &App) -> AnyElement {
+    crate::folder_look::icon_at(path, &vault_name(path), size, theme.mode.is_dark(), theme, cx)
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{across, entry_at, standing};
-    use onyx_core::vault::Entry;
+    use super::{entry_at, lay, notes_in, parted, standing, step, Col, Entry, Holds, Kind, Piece, Read, Run, Stop, Way, FINGER, POINTER, SMALL};
+    use onyx_core::vault;
     use std::path::{Path, PathBuf};
+    use std::time::{Duration, SystemTime};
 
     fn entry(path: &str, dir: bool, children: Vec<Entry>) -> Entry {
         let path = PathBuf::from(path);
@@ -866,12 +1598,112 @@ mod tests {
         assert_eq!(at("/v/gone"), None);
         assert_eq!(at("/v"), None);
         assert_eq!(at("/elsewhere"), None);
-        assert_eq!(super::notes_in(&tree), 2);
+        assert_eq!(notes_in(&tree), 2);
         assert!(entry_at(&tree, Path::new("/v/a/b")).is_some());
+        assert_eq!((parted(&tree).0.len(), parted(&tree).1.len()), (1, 1));
+    }
+
+    fn note(dir: &Path, name: &str, text: &str, ago: u64) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, text).unwrap();
+        let at = SystemTime::now() - Duration::from_secs(ago);
+        std::fs::File::options().write(true).open(&path).unwrap().set_modified(at).unwrap();
+        path
     }
 
     #[test]
-    fn the_cards_follow_the_room() {
-        assert_eq!([622., 498., 343., 374., 120.].map(|w| across(w, 10.)), [3, 3, 2, 2, 1]);
+    fn the_last_notes_are_the_newest_of_the_vault_with_their_words() {
+        let dir = std::env::temp_dir().join(format!("onyx-front-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let notes: Vec<PathBuf> = (0..9).map(|i| note(&dir, &format!("n{i}.md"), &format!("# n{i}\n\nwords {i}"), 1000 - i * 100)).collect();
+        let read = Read::of(&notes, None, None);
+        let names = |r: &Read| r.last.iter().map(|l| vault::title(&l.path)).collect::<Vec<_>>();
+        assert_eq!(names(&read), ["n8", "n7", "n6", "n5", "n4", "n3"]);
+        assert_eq!(read.last[0].words.as_deref(), Some("words 8"));
+        assert_eq!(read.times.len(), 9);
+        // One written since, by itself: it comes first, the rest as they were.
+        note(&dir, "n0.md", "new words", 0);
+        let gone = dir.join("n8.md");
+        std::fs::remove_file(&gone).unwrap();
+        let again = Read::of(&[], Some(&read), Some(&[notes[0].clone(), gone]));
+        assert_eq!(names(&again), ["n0", "n7", "n6", "n5", "n4", "n3"]);
+        assert_eq!(again.last[0].words.as_deref(), Some("new words"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    const TOP: Holds = Holds { top: true, assets: true, folders: 5, notes: 4, cards: Some(6), greets: false };
+
+    #[test]
+    fn an_iphones_page_is_one_column_as_wide_as_the_screen() {
+        let col = Col::of(402., true, &FINGER);
+        assert_eq!((col.left, col.wide, col.left - col.out), (20., 362., 0.));
+        let laid = lay(TOP, &col, &FINGER);
+        assert_eq!(laid.pieces.iter().map(|p| p.0).collect::<Vec<_>>(), [Piece::Garden, Piece::Title, Piece::Cards, Piece::Folders, Piece::Rule]);
+        let (folders, notes) = (laid.runs[1], laid.runs[2]);
+        assert_eq!((folders.count, folders.across, notes.across), (6, 1, 1));
+        assert_eq!(notes.y, folders.y + 6. * 52. + 17.);
+        assert_eq!(laid.tall, notes.y + 4. * 52.);
+    }
+
+    #[test]
+    fn a_wide_page_has_its_notes_beside_its_folders() {
+        let col = Col::of(804., false, &POINTER);
+        let laid = lay(TOP, &col, &POINTER);
+        let (cards, folders, notes) = (laid.runs[0], laid.runs[1], laid.runs[2]);
+        assert_eq!(folders.y, notes.y);
+        assert!(notes.x > folders.x + folders.each);
+        // The cards and the two lists end on the column's edge.
+        assert!((notes.x + notes.each - col.left - col.wide).abs() < 1.5);
+        let (x, _) = cards.place(cards.count - 1);
+        assert!((x + cards.each - col.left - col.wide).abs() < 1.);
+        assert_eq!(laid.tall, folders.end());
+        // One list far longer than the other has the whole width, two to a line.
+        let laid = lay(Holds { notes: 300, ..TOP }, &col, &POINTER);
+        assert_eq!((laid.runs[2].across, laid.runs[2].y > laid.runs[1].y), (2, true));
+        assert!(laid.pieces.iter().all(|p| p.0 != Piece::Notes));
+    }
+
+    #[test]
+    fn a_page_narrowed_loses_nothing() {
+        for s in [&FINGER, &POINTER, &SMALL] {
+            for page in (300..2400).step_by(37) {
+                let col = Col::of(page as f32, false, s);
+                let laid = lay(TOP, &col, s);
+                assert_eq!((laid.runs[1].count, laid.runs[2].count), (6, 4));
+                for run in &laid.runs {
+                    for ix in 0..run.count {
+                        let (x, y) = run.place(ix);
+                        assert!(x >= col.left && x + run.each <= col.left + col.wide + 0.5, "{page}: {run:?}");
+                        assert!(y + run.tall <= laid.tall);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn only_what_is_near_the_view_is_made() {
+        let run = Run { of: Kind::Note, x: 0., y: 100., each: 10., tall: 50., across: 2, apart: 0., count: 4001 };
+        assert_eq!(run.seen(0., 90.), 0..0);
+        assert_eq!(run.seen(0., 210.), 0..6);
+        assert_eq!(run.seen(1100., 1200.), 40..44);
+        assert_eq!(run.seen(1e6, 2e6), 4001..4001);
+    }
+
+    #[test]
+    fn the_keys_go_where_the_eye_does() {
+        let col = Col::of(804., false, &POINTER);
+        let stops: Vec<Stop> = lay(TOP, &col, &POINTER).runs.iter().flat_map(|r| (0..r.count).map(|ix| { let (x, y) = r.place(ix); Stop { path: PathBuf::from(format!("{:?}{ix}", r.of)), card: r.of == Kind::Card, at: [x, y, r.each, r.tall] } })).collect();
+        let name = |ix: Option<usize>| ix.map(|ix| stops[ix].path.to_string_lossy().to_string()).unwrap_or_default();
+        let find = |n: &str| stops.iter().position(|s| s.path == Path::new(n));
+        assert_eq!(name(step(&stops, None, Way::Down)), "Card0");
+        assert_eq!(name(step(&stops, find("Card0"), Way::Right)), "Card1");
+        assert_eq!(name(step(&stops, find("Card0"), Way::Down)), "Folder0");
+        assert_eq!(name(step(&stops, find("Card3"), Way::Down)), "Note0");
+        assert_eq!(name(step(&stops, find("Folder1"), Way::Right)), "Note1");
+        assert_eq!(name(step(&stops, find("Note1"), Way::Left)), "Folder1");
+        assert_eq!(name(step(&stops, find("Folder0"), Way::Up)), "Card0");
+        assert_eq!(step(&stops, find("Folder5"), Way::Down), None);
+        assert_eq!(step(&stops, find("Card0"), Way::Left), None);
     }
 }

@@ -47,6 +47,22 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### One vault's page on every device, 2026-12-28
+
+Covers the vault's page of the iPhone brought to the iPad, the Mac and the menu bar note (`shell/contents.rs`), looked at as it was made. The development build (optimized, with its symbols), a window of 1080 by 720 on two made-up vaults: one of 165 notes, and one of 5,100 in 400 folders with 300 loose.
+
+| The Mac's page | Small | Big |
+|---|---|---|
+| A draw at rest, the middle and the longest of 60 | 0.5, 1.1 ms | 0.9, 1.5 ms |
+| Idle from 12 s for 20 | | 0.0%, 146 MB, 0 wakeups |
+
+- Everything's place is a sum (`lay`), so a frame makes the rows in sight alone; it walked every folder and note of the page to know which those were.
+- How many notes a folder holds was counted at every frame, down all of it; it is counted once a tree (`Page::holds`), and whether the vault has a note at all stops at the first.
+- The days beside the notes come from the one reading of the vault (`Reads`), off the window's thread. A Mac's page read them on it, for the rows drawn, every five seconds.
+- The garden's wide layer is one picture of 1600 by 150 at every width past 622, moved and never scaled, so a window drawn wider makes none.
+
+Left for later: the same on a device.
+
 ### The shared editor on an iPhone and an iPad, 2026-12-28
 
 Covers from the entry below to the commit that adds this one: the old editor, PDF and web page code gone for the shared crates on iOS, a finger's part in them, the new front page, and the shared crates' own pass, which is timed in Sekai (`sekai/docs/optimize.md`). A note of 5,000 lines and 410 KB, a debug build in a simulator, so on the Mac's processor and no measure of a phone's.

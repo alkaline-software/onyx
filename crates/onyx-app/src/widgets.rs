@@ -525,9 +525,6 @@ pub fn named(place: Div, words: impl Into<SharedString>, field: Option<AnyElemen
 /// How far a name's outline stands out before its words, its edge and a
 /// little air.
 const NAME_OUT: f32 = 3.;
-/// What a place no wider than its words lets a field have over their end:
-/// the caret's room and as much air.
-pub const NAME_END: f32 = 4.;
 
 /// The field a name is written over in, in its place (`named`): the words
 /// are laid as the name was, in what they inherit, and the outline is drawn
@@ -899,11 +896,6 @@ pub struct Small(bool);
 
 pub fn small() -> Small {
     Small(SMALL.with(|s| s.replace(true)))
-}
-
-/// Whether the menu bar note's frame is the one being built.
-pub fn in_small() -> bool {
-    SMALL.with(std::cell::Cell::get)
 }
 
 impl Drop for Small {

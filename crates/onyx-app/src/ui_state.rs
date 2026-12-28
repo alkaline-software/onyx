@@ -54,6 +54,9 @@ pub struct UiState {
     pub vaults: BTreeMap<PathBuf, VaultTabs>,
     /// The vaults shown before, the latest first, for the vaults' lists.
     pub recent_vaults: Vec<PathBuf>,
+    /// The containers chosen on this computer, each until it is closed, for
+    /// the list of the vaults (`shell/home.rs`).
+    pub containers: Vec<PathBuf>,
     /// Vaults whose loose files go to their place unasked, those where they
     /// are left where they are, and those seen with none loose
     /// (`shell/intake.rs`, `may_tidy`).
@@ -205,6 +208,20 @@ impl UiState {
         self.each_vault(to);
     }
 
+    /// A container chosen, kept for the list of the vaults.
+    pub fn remember_container(&mut self, dir: PathBuf) {
+        if !self.containers.contains(&dir) {
+            self.containers.push(dir);
+        }
+    }
+
+    /// A container closed, and another that is there to go to, the last
+    /// chosen first.
+    pub fn forget_container(&mut self, dir: &Path) -> Option<PathBuf> {
+        self.containers.retain(|p| p != dir);
+        self.containers.iter().rev().find(|p| p.is_dir()).cloned()
+    }
+
     /// A vault gone for good: nothing is kept of it.
     pub fn forget(&mut self, root: &Path) {
         self.recent_vaults.retain(|p| !p.starts_with(root));
@@ -291,5 +308,20 @@ mod tests {
         let ui: UiState = serde_json::from_str(old).expect("the file reads");
         assert_eq!(ui.tabs.len(), 1);
         assert_eq!(ui.source_open, None);
+    }
+
+    #[test]
+    fn a_container_closed_gives_way_to_another_that_is_there() {
+        let here = std::env::temp_dir();
+        let gone = here.join("onyx-no-such-container");
+        let mut ui = UiState::default();
+        for dir in [&here, &gone, &here] {
+            ui.remember_container(dir.clone());
+        }
+        assert_eq!(ui.containers, [here.clone(), gone.clone()]);
+        ui.remember_container(here.join("..").join("onyx-other"));
+        assert_eq!(ui.forget_container(&here.join("..").join("onyx-other")), Some(here.clone()), "one that is not there is passed by");
+        assert_eq!(ui.forget_container(&here), None);
+        assert_eq!(ui.containers, [gone]);
     }
 }

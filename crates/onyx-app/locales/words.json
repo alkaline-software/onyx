@@ -1,22 +1,4 @@
 {
-  "A container is a folder that keeps all your vaults together.": {
-    "zh-Hans": "容器是一个文件夹，你的仓库都放在里面。",
-    "zh-Hant": "容器是一個檔案夾，你的儲存庫都放在裡面。",
-    "ja": "コンテナは、すべての保管庫をまとめて入れるフォルダです。",
-    "ko": "컨테이너는 모든 보관소를 함께 담는 폴더입니다.",
-    "fr": "Un conteneur est un dossier qui réunit tous vos coffres.",
-    "de": "Ein Container ist ein Ordner, der alle Ihre Tresore enthält.",
-    "es": "Un contenedor es una carpeta que reúne todas tus bóvedas."
-  },
-  "A vault is a folder of notes. Each one has its own tab.": {
-    "zh-Hans": "仓库是存放笔记的文件夹。每个仓库有自己的标签页。",
-    "zh-Hant": "儲存庫是存放筆記的檔案夾。每個儲存庫有自己的分頁。",
-    "ja": "保管庫はノートを入れるフォルダです。それぞれにタブがあります。",
-    "ko": "보관소는 노트를 담는 폴더입니다. 보관소마다 탭이 있습니다.",
-    "fr": "Un coffre est un dossier de notes. Chacun a son onglet.",
-    "de": "Ein Tresor ist ein Ordner mit Notizen. Jeder hat seinen eigenen Tab.",
-    "es": "Una bóveda es una carpeta de notas. Cada una tiene su pestaña."
-  },
   "About": {
     "zh-Hans": "关于",
     "zh-Hant": "關於",
@@ -718,6 +700,15 @@
     "fr": "Nouveau dossier",
     "de": "Neuer Ordner",
     "es": "Nueva carpeta"
+  },
+  "New Folder (⌘⇧N)": {
+    "zh-Hans": "新建文件夹 (⌘⇧N)",
+    "zh-Hant": "新增檔案夾 (⌘⇧N)",
+    "ja": "新規フォルダ (⌘⇧N)",
+    "ko": "새로운 폴더 (⌘⇧N)",
+    "fr": "Nouveau dossier (⌘⇧N)",
+    "de": "Neuer Ordner (⌘⇧N)",
+    "es": "Nueva carpeta (⌘⇧N)"
   },
   "New Note": {
     "zh-Hans": "新建笔记",
@@ -1628,15 +1619,6 @@
     "de": "Updates",
     "es": "Actualizaciones"
   },
-  "Vaults go here…": {
-    "zh-Hans": "仓库会显示在这里…",
-    "zh-Hant": "儲存庫會顯示在這裡…",
-    "ja": "保管庫はここに表示されます…",
-    "ko": "보관소가 여기에 표시됩니다…",
-    "fr": "Les coffres apparaîtront ici…",
-    "de": "Tresore erscheinen hier…",
-    "es": "Las bóvedas aparecerán aquí…"
-  },
   "Version {version}": {
     "zh-Hans": "版本 {version}",
     "zh-Hant": "版本 {version}",
@@ -2131,15 +2113,6 @@
     "fr": "Coffres",
     "de": "Tresore",
     "es": "Bóvedas"
-  },
-  "Container": {
-    "zh-Hans": "容器",
-    "zh-Hant": "容器",
-    "ja": "コンテナ",
-    "ko": "컨테이너",
-    "fr": "Conteneur",
-    "de": "Container",
-    "es": "Contenedor"
   },
   "Code": {
     "zh-Hans": "代码",

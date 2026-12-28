@@ -41,7 +41,7 @@ use crate::widgets::{chosen, hover_layer, lit, mix, swallow_click, FOLD_ANIM, Gl
 /// A picture's row: taller than a file's, so its small square is large
 /// enough to tell one picture from another.
 pub(crate) const PICTURE_ROW_H: f32 = 47.;
-const THUMB: f32 = 34.;
+pub(super) const THUMB: f32 = 34.;
 /// The pixels a square is drawn from: three times its size, for a Retina screen and a little more.
 const THUMB_PX: u32 = 102;
 
@@ -1236,13 +1236,6 @@ impl Badge {
         let look = crate::folder_look::vault_look(root, cx);
         let (fill, on) = Self::inks(vault_ink(root, theme, cx), theme);
         Self { glyph: look.icon.map(|g| crate::folder_look::glyph(&g)), letter: name.chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default(), fill, on }
-    }
-
-    /// The container's, the tile of a vault with no color: iCloud's cloud,
-    /// or a folder.
-    pub fn container(dir: &Path, theme: &gpui_component::Theme) -> Self {
-        let (fill, on) = Self::inks(theme.muted_foreground, theme);
-        Self { glyph: Some(if crate::sys::in_icloud(dir) { "icons/cloud.svg" } else { "icons/folder.svg" }.into()), letter: String::new(), fill, on }
     }
 
     fn inks(ink: Hsla, theme: &gpui_component::Theme) -> (Hsla, Hsla) {

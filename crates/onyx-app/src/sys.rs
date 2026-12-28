@@ -12,6 +12,8 @@ mod hotkeys;
 mod keys;
 #[cfg(target_os = "macos")]
 mod status_item;
+mod corner;
+pub use corner::window_corner;
 
 /// Open a file or a link with the app the system gives it. On an iPhone
 /// and an iPad an address opens in its app (a page in Safari), and a file

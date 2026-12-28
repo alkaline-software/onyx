@@ -2,7 +2,10 @@
 # The drawing over the vault's page (`Shell::garden`): three onyx stones in
 # raked sand before a wall, as line pictures a layer each, into
 # assets/icons/home. Two of it: wide, 640 by 150, and narrow, 420 by 150,
-# for a page with less room (an iPhone, the menu bar note).
+# for a page with less room (an iPhone, the menu bar note). The wide one's
+# hills, wall and sand are drawn once more running on at both sides, 1600
+# across, for a page wider than it (`broad`): a horizon from edge to edge,
+# the stones in the middle of it.
 #
 # The window paints a picture in one color, so each layer is what is one
 # color, its lines' strength in their opacity, and what is in front covers
@@ -63,6 +66,8 @@ shade <- function(s) {
 
 draw <- function(W, name) {
   narrow <- W < 500
+  # How far the drawing behind runs on past either side.
+  on <- if (narrow) 0 else 480
   k <- W / 640
   H <- 150
   top <- 58
@@ -79,10 +84,12 @@ draw <- function(W, name) {
 
   # Behind: the hills, the pine's trunk, the wall with its tiled cap, and
   # the sand raked straight where no ring is.
-  hills <- smooth(cbind(c(0, 60 * k, 130 * k, 210 * k, 290 * k, 380 * k, 470 * k, 560 * k, W), c(52, 38, 46, 28, 44, 34, 48, 36, 50)))
-  back <- pieces(hills[, 1], hills[, 2], hills[, 2] < top - 9.5, .2)
-  tx <- W - if (narrow) 50 else 80
-  back <- c(back, stroke(sprintf("M%s %sC%s 44 %s 36 %s 20M%s 42C%s 36 %s 34 %s 26M%s 34C%s 32 %s 30 %s 32", tx + 5, top - 9, tx + 2, tx - 12, tx - 6, tx + 2, tx + 12, tx + 20, tx + 26, tx - 6, tx - 18, tx - 26, tx - 34), .7))
+  hills <- cbind(c(0, 60 * k, 130 * k, 210 * k, 290 * k, 380 * k, 470 * k, 560 * k, W), c(52, 38, 46, 28, 44, 34, 48, 36, 50))
+  range <- function(p) { p <- smooth(p); pieces(p[, 1], p[, 2], p[, 2] < top - 9.5, .2) }
+  back <- range(hills)
+  tx <- W - if (narrow) 72 else 80
+  trunk <- c(stroke(sprintf("M%s %sC%s 44 %s 36 %s 20M%s 42C%s 36 %s 34 %s 26M%s 34C%s 32 %s 30 %s 32", tx + 5, top - 9, tx + 2, tx - 12, tx - 6, tx + 2, tx + 12, tx + 20, tx + 26, tx - 6, tx - 18, tx - 26, tx - 34), .7))
+  back <- c(back, trunk)
   back <- c(back, stroke(sprintf("M4 %sH%sL%s %sH1Z", top - 9, W - 4, W - 1, top - 3), .75), stroke(sprintf("M4 %sV%sH%sV%s", top - 3, top + 9, W - 4, top - 3), .6))
   for (u in seq(16, W - 9, 12)) back <- c(back, stroke(path(c(u, u + if (u < W / 2) -1 else 1), c(top - 8, top - 3)), .28))
   # Rings: their middle, the first one's reach, the step out, how many.
@@ -92,14 +99,25 @@ draw <- function(W, name) {
   )
   reach <- function(r, n) c(r$a + 5 + n * r$step, r$b + 3 + n * r$step * .56)
   inside <- function(x, y, r, n) { m <- reach(r, n); ((x - r$x) / m[1])^2 + ((y - r$y) / m[2])^2 < 1 }
-  x <- seq(0, W, 2)
-  rows <- seq(top + 17, H - 1, 6.2)
-  for (i in seq_along(rows)) {
-    y <- rows[i] + 1.1 * sin(x * .018 + (i - 1) * .4)
-    keep <- !(inside(x, rows[i], rings$big, 6) | inside(x, rows[i], rings$left, 5))
-    back <- c(back, pieces(x, y, keep, if ((i - 1) %% 3) .25 else .38))
+  rake <- function(from, to) {
+    x <- seq(from, to, 2)
+    rows <- seq(top + 17, H - 1, 6.2)
+    unlist(lapply(seq_along(rows), function(i) {
+      y <- rows[i] + 1.1 * sin(x * .018 + (i - 1) * .4)
+      keep <- !(inside(x, rows[i], rings$big, 6) | inside(x, rows[i], rings$left, 5))
+      pieces(x, y, keep, if ((i - 1) %% 3) .25 else .38)
+    }))
   }
-  write("back", back)
+  write("back", c(back, rake(0, W)))
+  if (on > 0) {
+    # The same land going on: the hills lower as they are farther, the wall
+    # and the sand past both edges of the picture.
+    far <- rbind(cbind(c(-520, -430, -330, -235, -150, -70), c(47, 39, 48, 35, 45, 40)), hills[-c(1, nrow(hills)), ], cbind(c(700, 785, 880, 975, 1070, 1160), c(42, 47, 33, 45, 38, 48)))
+    over <- 8
+    tiles <- vapply(seq(16 - on, W + on, 12), function(u) stroke(path(c(u, u + if (u < W / 2) -1 else 1), c(top - 8, top - 3)), .28), "")
+    wall <- c(stroke(sprintf("M%s %sH%s", -on - over, top - 9, W + on + over), .75), stroke(sprintf("M%s %sH%s", -on - over, top - 3, W + on + over), .75), stroke(sprintf("M%s %sH%s", -on - over, top + 9, W + on + over), .6))
+    write("broad", c(range(far), trunk, wall, tiles, rake(-on, W + on)), c(-on, 0, W + 2 * on, H))
+  }
 
   # The crown: each tuft over the one before it. Filled in the page's
   # ground, to cover the hills and the trunk, then its lines.
