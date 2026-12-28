@@ -24,7 +24,7 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 - **A list is put in order where it changes, not where it is drawn** (`Library::set`): the assets were sorted into their categories at every frame, 1.3 ms of it with 3,000 files.
 - **A watch on the disk asks first whether the change matters** (`shelves::stirred`), off the window's thread, from what it remembers of the last look; only then is a vault walked. Many links looked up are looked up in a map by name (`vault::ByName`), never each through the whole list.
 - **What the network could not give is not asked again at once.** A link card's page that could not be reached is kept as failed for an hour; one link is fetched once at a time; the cache's names are a hash that stays the same between builds, and files not written for two months go at launch (`link_card::prune`).
-- **What the disk takes down one at a time is not waited for by the window.** A file written whole is flushed before it takes the old one's place, 5 ms each, and no number of threads makes that less: links that follow a rename are written by a thread of their own (`links::finish`), one note at a time under a lock a second rename has to wait for one note to get, and whatever reads the notes for what they link to waits for all of them (`links::written`).
+- **What the disk takes down one at a time is not waited for by the window.** A file written whole is flushed before it takes the old one's place, 5 ms each, and no number of threads makes that less. Many written in a row are told in what order the disk is to keep them (`paths::write_in_order`, 0.5 ms each), which leaves each old or new and whole as the flush does, and the last is flushed for them all (`vault::settled`). Links that follow a rename are written by a thread of their own (`links::finish`), one note at a time under a lock a second rename has to wait for one note to get, and whatever reads the notes for what they link to waits for all of them (`links::written`).
 - **A vault's names are looked up in a map,** a file by its name and a note by its title (`vault::Named`), kept while nothing has come, gone or moved: a note of 400 links asked the list of every file 400 times and copied the list of every note as often.
 - **What Onyx never does is left out of the program.** The shared crates' features `office` (a Word document, a workbook and a deck written in) and `formatters` are off here; a file's kind that is only looked at (`Pane::look_at`) needs neither. The release is linked as one (`lto = "fat"`, one part), which leaves out what nothing reaches.
 - **A clock runs only while it has something to move, in a window someone can see.** The caret blinks only in the window in front (`Editor::active`), and stops when the menu bar note's window goes (`Editor::window_gone`). Emaki draws nothing for its panel while that is put away or the window is out of sight (`EmakiPanel::sync`). The vault's watcher sleeps until a change comes (`watch_changes`). The toolkit's notifications move on a clock only while one shows (`vendor/gpui-component/UPSTREAM.md`, 83): started with every window and never stopped, it woke an iPad 20 times a second at rest.
@@ -46,6 +46,32 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 ## Log
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
+
+### Three pages, links that follow, the garden on a Mac, 2026-12-29
+
+Covers from the entry below (`5f625dc`) to the commit that adds this one: the iPhone's three pages, links that follow a rename (their own work timed itself, in the rules above), the garden and the greeting on a Mac's page and in the menu bar note, one highlight at a time, and the engine. Dev builds of `5f625dc`, of the last commit before this pass and of this pass, turn about, on made-up vaults; the page's rolls and the memory one run each, in a window behind others, which is drawn once as it opens and then by the script.
+
+| | `5f625dc` | Before | This pass |
+|---|---|---|---|
+| A note that 2,000 link to renamed: the links all on the disk, in the app, two runs | | 13.4, 16.6 s | 3.3, 3.1 s |
+| The processor for all of that run, the launch in it | | 3.9, 6.0 s | 2.8, 2.6 s |
+| Memory, the vault's page as it opens, the picture of the Dock in it | 115 MB | 143 MB | 123 MB |
+| The menu bar note over it | 139 MB | 176 MB | 157 MB |
+| A page of 2,500 loose notes rolled 110 screens down | | 146 to 321 MB | to 180 MB |
+| The front page, a draw, 2,000 notes in 300 folders; a small vault | 1.1; 0.7 ms | 1.1; 0.7 ms | |
+| At rest, the page and the menu bar note | 0.0% | 0.0% | 0.0% |
+
+- **Links on their way to many notes** were each flushed whole, 5 ms of the disk's a note. Each is written in order now, and all are flushed once at the end: a cut of the power still leaves every note old or new, and whole, and there is a quarter of the time for one to come in.
+- **The garden held 18 MB after it was drawn.** The allocator of macOS keeps what is freed for as long as the app runs, and one layer is 6,400 by 600 pixels as it is drawn. The engine draws a large SVG in pages it gives back (`vendor/gpui/UPSTREAM.md`, 37).
+- **Every note met was laid out as a sheet, and kept,** some 200 KB each. A slip has its words alone, and Recent has every note of the vault on one: a sheet is laid out as one is first drawn, and past 96 those seen longest ago go (`Faces::sheet`). For 2,000 notes read this was 110 ms of the window's thread and 41 MB, and is 1 ms and 2 MB.
+- **The list of names** (`names.rs`) was written and flushed at every leaving of the window, whether it said anything new or not; it is compared first, 12.2 ms off the window's thread and 6.8 now, with 5,000 notes and nothing new. Two thousand notes heard at once are looked for in a set, 19.5 ms and 7.
+- A picture drawn larger than it is had a line of another picture's color at its edge, seen in the comparison of the pictures and mended in the engine (38).
+
+The iPhone's pages in a simulator, 5,000 notes and 640 files, a debug build on the Mac's processor, a draw at rest and one with the page rolled: Recent 0.31 and 0.45 ms, Folders 0.61 and 0.56, Assets 0.33 and 0.36; 60 MB, and nothing taken at rest. The new part of `bench=` that rolls the vault's page is in `docs/probing.md`.
+
+Looked at and left: the list of names on 5,000 notes is 7 ms at a launch, off the window's thread, and 0.03 ms for a note saved; the sizes of 600 pictures 43 ms the first time and 1.4 ms at each listing after; what was read of 5,000 notes compared on the window's thread, half a millisecond; the garden's layers at their own size in the graphics' memory, 9 MB a window, which a size of each page's own would make less and draw otherwise.
+
+Left for later: every measure on a device; the pointer over the garden, which draws the window at each move as it always has, was not timed.
 
 ### Previews by the note's own engine, assets in sight, 2026-12-28
 

@@ -341,3 +341,50 @@ fn a_name_given_while_onyx_did_not_run_is_known_at_the_next_launch() {
     // Nothing of it stands in the vault.
     assert_eq!(std::fs::read_dir(r).unwrap().count(), 2);
 }
+
+/// Many notes heard at once are looked for among each other's numbers: written
+/// anew each is itself, and one that took another's name is seen.
+#[test]
+fn many_written_at_once_are_themselves_and_one_renamed_among_them_is_seen() {
+    let notes: Vec<(String, String)> = (0..40).map(|i| (format!("Note {i}.md"), format!("words {i}"))).collect();
+    let dir = a_vault(&notes.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect::<Vec<_>>());
+    let r = dir.path();
+    let mut names = Names::read(r);
+    let all: Vec<PathBuf> = notes.iter().map(|(p, _)| r.join(p)).collect();
+    for note in &all {
+        vault::write(note, "written whole").unwrap();
+    }
+    names.heard(&all);
+    assert!(!names.fresh() && !names.waiting());
+    for note in &all[..20] {
+        vault::write(note, "and again").unwrap();
+    }
+    std::fs::rename(&all[30], r.join("Other.md")).unwrap();
+    let mut heard = all.clone();
+    heard.push(r.join("Other.md"));
+    names.heard(&heard);
+    assert!(names.fresh());
+    assert_eq!(names.renamed(), [(all[30].clone(), r.join("Other.md"))]);
+}
+
+/// The list left for the next launch is written where it says something new.
+#[test]
+fn a_list_that_says_the_same_is_not_written_again() {
+    use std::os::unix::fs::MetadataExt as _;
+    let dir = a_vault(&[("A.md", "a"), ("B.md", "b")]);
+    let r = dir.path();
+    let lists = || {
+        let mut all: Vec<(PathBuf, u64)> = std::fs::read_dir(onyx_core::paths::state_dir().join("names")).unwrap().flatten().filter(|e| std::fs::read_to_string(e.path()).is_ok_and(|t| t.starts_with(&*r.to_string_lossy()))).map(|e| (e.path(), e.metadata().unwrap().ino())).collect();
+        all.sort();
+        all
+    };
+    let mut names = Names::read(r);
+    names.keep();
+    let was = lists();
+    assert_eq!(was.len(), 1);
+    names.keep();
+    assert_eq!(lists(), was);
+    put(r, "C.md", "c");
+    names.keep();
+    assert_ne!(lists(), was);
+}

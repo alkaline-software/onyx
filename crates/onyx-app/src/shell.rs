@@ -7891,8 +7891,9 @@ impl Shell {
                     })
                     .detach();
                 }
-                // How long the window takes to be drawn, at rest and with the
-                // sidebar's list scrolled, then the note's own (`bench=40`).
+                // How long the window takes to be drawn, at rest, with the
+                // sidebar's list scrolled, and with the vault's page, then the
+                // note's own (`bench=40`).
                 s if s.starts_with("bench=") => {
                     let step = s.to_string();
                     let times: usize = s["bench=".len()..].parse().unwrap_or(40).max(1);
@@ -7902,11 +7903,13 @@ impl Shell {
                         cx.background_executor().timer(Duration::from_millis(wait)).await;
                         let _ = cx.update(|window, cx| {
                             let Some(shell) = this.upgrade() else { return };
-                            let list = {
+                            let (list, page) = {
                                 let s = shell.read(cx);
-                                if s.side_view == SideView::Assets { s.library.scroll.clone() } else { s.side_scroll.clone() }
+                                let list = if s.side_view == SideView::Assets { s.library.scroll.clone() } else { s.side_scroll.clone() };
+                                (list, s.shown.is_none().then(|| s.home.scroll(&s.home.folder())))
                             };
-                            for (what, by) in [("the window", 0.), ("the list", 400.)] {
+                            let turns = [("the window", 0., Some(list.clone())), ("the list", 400., Some(list.clone())), ("the page", 200., page)];
+                            for (what, by, list) in turns.into_iter().filter_map(|(what, by, list)| Some((what, by, list?))) {
                                 let mut took: Vec<f64> = (0..times)
                                     .map(|n| {
                                         list.set_offset(point(px(0.), px(-by * n as f32).max(-list.max_offset().y)));
@@ -7917,9 +7920,9 @@ impl Shell {
                                     })
                                     .collect();
                                 took.sort_by(f64::total_cmp);
-                                eprintln!("bench {what}: {:.1} ms, {:.1} at most", took[times / 2], took[times - 1]);
+                                eprintln!("bench {what}: {:.2} ms, {:.2} at most", took[times / 2], took[times - 1]);
+                                list.set_offset(point(px(0.), px(0.)));
                             }
-                            list.set_offset(point(px(0.), px(0.)));
                             if let Some(note) = shell.read(cx).shown_file() {
                                 note.probe(&step, window, cx);
                             }

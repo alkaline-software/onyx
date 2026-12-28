@@ -237,6 +237,31 @@ pub fn write_json(path: &Path, data: &Value) -> std::io::Result<()> {
 
 /// Write through a sibling temp file and a rename.
 pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace(path, bytes, |fh| {
+        fh.sync_all().ok();
+    })
+}
+
+/// The same for one of many files written in a row: the disk is told to keep
+/// the words before the name that leads to them, and is not waited for until it
+/// has. A cut of the power leaves the old file or the new one whole, as ever; it
+/// is `sync_all` of the last one, once, that has them all down for good.
+pub fn write_in_order(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    replace(path, bytes, |fh| {
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
+        {
+            use std::os::fd::AsRawFd as _;
+            // SAFETY: the file is open for as long as the call. A disk that
+            // knows no such order says so.
+            if unsafe { libc::fcntl(fh.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
+                return;
+            }
+        }
+        fh.sync_all().ok();
+    })
+}
+
+fn replace(path: &Path, bytes: &[u8], down: impl FnOnce(&fs::File)) -> std::io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
@@ -245,7 +270,7 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     let result = (|| {
         let mut fh = fs::File::create(&tmp)?;
         fh.write_all(bytes)?;
-        fh.sync_all().ok();
+        down(&fh);
         fs::rename(&tmp, path)
     })();
     if result.is_err() {

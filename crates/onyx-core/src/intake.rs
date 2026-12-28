@@ -235,6 +235,7 @@ pub fn write_relinked(notes: &[(PathBuf, String, String)]) {
             }
         });
     }
+    vault::settled();
 }
 
 /// All of it for a vault no window has open.

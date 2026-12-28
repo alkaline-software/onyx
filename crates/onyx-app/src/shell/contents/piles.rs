@@ -160,6 +160,9 @@ const TALL: f32 = 1.24;
 const KEPT: (usize, usize) = (90, 60);
 /// A phone has less room for them, and shows fewer.
 const KEPT_IN_HAND: (usize, usize) = (48, 32);
+/// The sheets kept laid out, some 200 KB each: past the most, those seen longest
+/// ago go, and are laid out again where the page comes back to them.
+const SHEETS: (usize, usize) = (96, 64);
 
 /// The shape a picture is cut to, for where it is drawn: as it is on a sheet,
 /// but of a tall one no more than a sheet's length; a square; or all of it.
@@ -230,13 +233,14 @@ impl Shown {
     }
 }
 
-/// A note's first words on one line, the top of it as the note is drawn, and
-/// its first picture, as it was when written `at`.
+/// A note's first words on one line, the top of it, and its first picture, as it
+/// was when written `at`.
 #[derive(Clone)]
 struct Face {
     at: SystemTime,
     words: SharedString,
-    sheet: Rc<Sheet>,
+    /// The top of it, and the line in that of the picture drawn there.
+    top: Rc<(Top, Option<usize>)>,
     /// The picture that stands on its sheet, and the one a slip has.
     picture: Option<Shown>,
     first: Option<PathBuf>,
@@ -285,6 +289,8 @@ struct Cover {
 #[derive(Default)]
 pub(crate) struct Faces {
     notes: HashMap<PathBuf, Face>,
+    /// The notes' tops as sheets show them, and when each was last seen.
+    sheets: HashMap<PathBuf, (u64, Rc<Sheet>)>,
     covers: HashMap<(PathBuf, Cut), Cover>,
     notes_asked: HashSet<(PathBuf, SystemTime)>,
     covers_asked: HashSet<(PathBuf, Cut)>,
@@ -350,8 +356,26 @@ impl Faces {
     }
 
     fn read(&mut self, leaf: Leaf) {
-        let sheet = Rc::new(Sheet::new(&leaf.top, leaf.picture.as_ref().map(|p| p.0)));
-        self.notes.insert(leaf.path, Face { at: leaf.at, words: leaf.words.into(), sheet, picture: leaf.picture.map(|p| p.1), first: leaf.first });
+        self.sheets.remove(&leaf.path);
+        let top = Rc::new((leaf.top, leaf.picture.as_ref().map(|p| p.0)));
+        self.notes.insert(leaf.path, Face { at: leaf.at, words: leaf.words.into(), top, picture: leaf.picture.map(|p| p.1), first: leaf.first });
+    }
+
+    /// The top of a note laid out as the note is drawn, as a sheet of it shows:
+    /// a slip has its words alone. Past the most, those seen longest ago go.
+    fn sheet(&mut self, note: &Path, top: &(Top, Option<usize>)) -> Rc<Sheet> {
+        if let Some((seen, sheet)) = self.sheets.get_mut(note) {
+            *seen = self.frame;
+            return sheet.clone();
+        }
+        let sheet = Rc::new(Sheet::new(&top.0, top.1));
+        self.sheets.insert(note.to_path_buf(), (self.frame, sheet.clone()));
+        if self.sheets.len() > SHEETS.0 {
+            let mut old: Vec<(u64, PathBuf)> = self.sheets.iter().filter(|(_, (seen, _))| seen + 2 < self.frame).map(|(p, (seen, _))| (*seen, p.clone())).collect();
+            old.sort_unstable();
+            old.iter().take(self.sheets.len() - SHEETS.1).for_each(|(_, p)| drop(self.sheets.remove(p)));
+        }
+        sheet
     }
 
     /// A cover drawn, and those let go of for it.
@@ -895,7 +919,8 @@ impl Front<'_> {
                 }),
             }
         });
-        Some(face.sheet.draw(size, ground, most, picture, cx).into_any_element())
+        let sheet = self.faces?.borrow_mut().sheet(note, &face.top);
+        Some(sheet.draw(size, ground, most, picture, cx).into_any_element())
     }
 
     /// What stands for contents that are hidden.
@@ -1217,7 +1242,7 @@ impl Front<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut_of, parts, still, Crown, Cut, Faces, Leaf, KEPT, LITTLE, WIDE};
+    use super::{cut_of, parts, still, Crown, Cut, Faces, Leaf, KEPT, LITTLE, SHEETS, WIDE};
     use crate::shell::contents::{Col, PILES, SMALL};
     use std::path::Path;
     use std::time::{Duration, SystemTime};
@@ -1285,6 +1310,32 @@ mod tests {
         faces.again();
         faces.note(note, later);
         assert_eq!(faces.wanted().len(), 1);
+    }
+
+    #[test]
+    fn sheets_seen_long_ago_are_let_go_of_and_come_again() {
+        let mut faces = Faces::default();
+        let at = SystemTime::UNIX_EPOCH;
+        let note = |i: usize| std::path::PathBuf::from(format!("/v/{i}.md"));
+        let read = |faces: &mut Faces, i: usize, words: &str| faces.read(Leaf { path: note(i), at, words: words.into(), top: still::top(words, "n"), picture: None, first: None });
+        let sheet = |faces: &mut Faces, i: usize| {
+            let top = faces.notes[&note(i)].top.clone();
+            faces.sheet(&note(i), &top)
+        };
+        for i in 0..SHEETS.0 + 1 {
+            read(&mut faces, i, "words");
+            faces.wanted();
+            sheet(&mut faces, i);
+        }
+        assert_eq!((faces.sheets.len(), faces.notes.len()), (SHEETS.1, SHEETS.0 + 1));
+        assert!(!faces.sheets.contains_key(&note(0)) && faces.sheets.contains_key(&note(SHEETS.0)));
+        let last = sheet(&mut faces, SHEETS.0);
+        assert!(std::rc::Rc::ptr_eq(&last, &sheet(&mut faces, SHEETS.0)));
+        sheet(&mut faces, 0);
+        assert!(faces.sheets.contains_key(&note(0)));
+        // Written since, it is laid out anew.
+        read(&mut faces, SHEETS.0, "other words");
+        assert!(!std::rc::Rc::ptr_eq(&last, &sheet(&mut faces, SHEETS.0)));
     }
 
     #[test]

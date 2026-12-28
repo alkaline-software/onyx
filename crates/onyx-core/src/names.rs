@@ -6,7 +6,7 @@
 //! own folder, never in the vault. Only whether the links followed is looked at
 //! then (`links::Links::broken`); nothing is written here but the list.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -34,6 +34,9 @@ fn number_of(_: &fs::DirEntry) -> Option<Number> {
 fn number(_: &Path) -> Option<Number> {
     None
 }
+
+/// Fewer changes than this are looked for one at a time among the numbers.
+const FEW: usize = 8;
 
 /// Paths are kept from the vault's top, so a vault renamed is the same one.
 pub struct Names {
@@ -107,6 +110,8 @@ impl Names {
     /// The watcher heard these change.
     pub fn heard(&mut self, paths: &[PathBuf]) {
         let mut look = false;
+        // Which numbers there are: for one path looked for, and for many gathered once.
+        let mut held: Option<HashSet<Number>> = None;
         for path in paths {
             let Ok(rel) = path.strip_prefix(&self.root) else { continue };
             if !listed(rel, path.is_dir()) && !self.at.contains_key(rel) {
@@ -115,7 +120,18 @@ impl Names {
             // A note written whole is another file by the same name.
             match (self.at.get(rel).copied(), number(path)) {
                 (Some(was), Some(now)) if was == now => {}
-                (Some(was), Some(now)) if !self.at.values().any(|n| *n == now) => self.renumber(rel, was, now),
+                (Some(was), Some(now)) => {
+                    let known = match &mut held {
+                        Some(held) => !held.insert(now),
+                        None if paths.len() < FEW => self.at.values().any(|n| *n == now),
+                        None => !held.insert(self.at.values().copied().collect()).insert(now),
+                    };
+                    if known {
+                        look = true;
+                    } else {
+                        self.renumber(rel, was, now);
+                    }
+                }
                 (None, None) => {}
                 _ => look = true,
             }
@@ -223,6 +239,10 @@ impl Names {
         lines.sort();
         let text = format!("{}\n{}\n", self.root.to_string_lossy(), lines.join("\n"));
         let kept = kept_at(&self.root);
+        // Mostly what it says already: the window is left many times a day.
+        if fs::read(&kept).is_ok_and(|was| was == text.as_bytes()) {
+            return;
+        }
         if let Some(folder) = kept.parent() {
             let _ = fs::create_dir_all(folder);
         }

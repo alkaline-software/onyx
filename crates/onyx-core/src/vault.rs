@@ -204,10 +204,15 @@ pub fn every_file(root: &Path) -> Vec<PathBuf> {
 /// vault itself among them, is never made again to hold a note that had
 /// changes as it went.
 pub fn write(path: &Path, text: &str) -> io::Result<()> {
-    if path.parent().is_some_and(|dir| !dir.is_dir()) {
-        return Err(io::Error::new(io::ErrorKind::NotFound, "its folder is no longer there"));
-    }
+    homed(path)?;
     paths::write_atomic(path, text.as_bytes())
+}
+
+fn homed(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(dir) if !dir.is_dir() => Err(io::Error::new(io::ErrorKind::NotFound, "its folder is no longer there")),
+        _ => Ok(()),
+    }
 }
 
 /// How the product has a file to itself and remembers what it wrote in it, for
@@ -235,14 +240,29 @@ pub fn alone(note: &Path, does: &mut dyn FnMut()) {
     }
 }
 
-/// `write` over what was read, within `alone`.
+/// `write` over what was read, within `alone`: one of many, which `settled`
+/// has on the disk for good.
 pub(crate) fn write_over(note: &Path, before: &str, after: &str) -> io::Result<()> {
     let when = fs::metadata(note).ok().and_then(|m| m.modified().ok());
-    write(note, after)?;
+    homed(note)?;
+    paths::write_in_order(note, after.as_bytes())?;
+    *LAST.lock().unwrap_or_else(|e| e.into_inner()) = Some(note.to_path_buf());
     if let Some(turns) = TURNS.get() {
         (turns.wrote)(note, before, when, after);
     }
     Ok(())
+}
+
+/// The last note `write_over` wrote since they were all down.
+static LAST: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+/// Every note `write_over` wrote is on the disk for good: asked once, after the
+/// last of them. The disk takes down all it was given by then.
+pub(crate) fn settled() {
+    let last = LAST.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if let Some(file) = last.and_then(|note| fs::File::open(note).ok()) {
+        file.sync_all().ok();
+    }
 }
 
 /// A vault's folders' looks (`folders.json`) as two devices wrote them at once,

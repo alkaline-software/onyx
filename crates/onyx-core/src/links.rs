@@ -427,6 +427,7 @@ pub fn written() {
         seen.insert(id);
         pass(&root, id);
     }
+    vault::settled();
 }
 
 /// `written`, and then the notes whose words are elsewhere, each waited for as
