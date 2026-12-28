@@ -1566,8 +1566,7 @@ fn vault_tint(root: &Path, cx: &mut App) -> Option<Hsla> {
 
 /// A small square button on a row of the tree: an icon in the muted ink
 /// that brightens to the foreground's under the pointer, its words with
-/// it, and no plate of its own. The row under it lights already, and a
-/// plate lit on a plate lit read as a hover inside a hover.
+/// it, and no plate of its own (`Lights::inks`).
 pub(crate) fn row_tool(id: impl Into<ElementId>, icon: &'static str, words: SharedString, theme: &gpui_component::Theme) -> Stateful<Div> {
     let id: ElementId = id.into();
     let light = id.to_string();
@@ -1579,8 +1578,7 @@ pub(crate) fn row_tool(id: impl Into<ElementId>, icon: &'static str, words: Shar
         .items_center()
         .justify_center()
         .cursor_pointer()
-        .text_color(mix(theme.muted_foreground, theme.foreground, lit(&light)))
-        .child(hover_layer(light))
+        .inks(light, theme.muted_foreground, theme.foreground)
         .active(|s| s.opacity(0.7))
         .managed_tooltip(move |window, cx| crate::widgets::tip(words.clone(), window, cx))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

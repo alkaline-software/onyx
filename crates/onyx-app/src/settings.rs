@@ -799,8 +799,6 @@ impl Shell {
         let clear_key = format!("font-clear-{slot:?}");
         let moving = self.motion.amount(&clear_key, !none, cx);
         let clear = (!none || moving.is_some()).then(|| {
-            let over = if theme.mode.is_dark() { theme.foreground.opacity(0.12) } else { theme.muted };
-            let by = lit(&clear_key);
             div()
                 .id(SharedString::from(format!("{clear_key}-x")))
                 .absolute()
@@ -812,9 +810,7 @@ impl Shell {
                 .justify_center()
                 .rounded_full()
                 .cursor_pointer()
-                .text_color(mix(quiet, theme.foreground, by))
-                .bg(over.opacity(over.a * by))
-                .child(hover_layer(clear_key.clone()))
+                .inks(clear_key.clone(), quiet, theme.foreground)
                 .children(crate::widgets::press_light(999.))
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1805,7 +1801,7 @@ impl Shell {
                 .items_center()
                 .justify_center()
                 .cursor_pointer()
-                .lights("bar-shortcut-clear", theme.foreground.opacity(0.08))
+                .inks("bar-shortcut-clear", theme.muted_foreground, theme.foreground)
                 .children(crate::widgets::press_light(999.))
                 .managed_tooltip(|window, cx| tip(t("Clear"), window, cx))
                 .on_click(cx.listener(|this, _, window, cx| {
@@ -1813,7 +1809,7 @@ impl Shell {
                     this.stop_recording(cx);
                     this.set_menu_shortcut(None, cx);
                 }))
-                .child(Icon::default().path("icons/close.svg").with_size(px(hand(12.))).text_color(theme.muted_foreground))
+                .child(Icon::default().path("icons/close.svg").with_size(px(hand(12.))))
         });
         // On a field's soft ground, the accent's ring round it while it records.
         let there = chosen("bar-shortcut", recording);

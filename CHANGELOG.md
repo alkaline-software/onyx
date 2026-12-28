@@ -37,6 +37,7 @@
 - Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
 - Onyx opens sooner.
 - On iPhone and iPad, a list with an item indented under a task opens, choosing an icon no longer brings the keyboard over the icons, and a name being written stays clear of the keyboard.
+- One highlight at a time: a button on a lit row or tab brightens, with no second highlight behind it.
 
 ## v1.1.0
 

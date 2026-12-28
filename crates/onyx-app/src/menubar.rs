@@ -1960,9 +1960,9 @@ impl MenuNote {
     /// A container with no vault in it yet, as the sidebar's card has it
     /// (`Shell::render_place_card`): the vaults' title with New Vault….
     fn render_vault_list(&self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::shell::library::row_tool;
+        use crate::shell::library::band_tool;
         let theme = cx.theme().clone();
-        let tool = row_tool("menu-note-new-vault", "icons/plus.svg", t("New Vault…").into(), &theme).on_click(cx.listener(|this, _, window, cx| {
+        let tool = band_tool("menu-note-new-vault", "icons/plus.svg", t("New Vault…").into(), true, &theme).on_click(cx.listener(|this, _, window, cx| {
             swallow_click(window, cx);
             this.start_vault(cx);
         }));

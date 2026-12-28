@@ -725,18 +725,18 @@ impl Tabs {
                             .id(ElementId::Name(format!("tab-close-{}", key.display()).into()))
                             .size(px(sz(18.)))
                             .flex_shrink_0()
-                            .rounded(px(sz(4.)))
                             .flex()
                             .items_center()
                             .justify_center()
                             .cursor_pointer()
-                            .lights(format!("tab-close-{}", key.display()), theme.border)
+                            // The tab lights already, or stands on its plate.
+                            .inks(format!("tab-close-{}", key.display()), theme.muted_foreground, theme.foreground)
                             .managed_tooltip(|window, cx| tip(t("Close Tab (⌘W)"), window, cx))
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 swallow_click(window, cx);
                                 this.tab_close(&close_key, window, cx);
                             }))
-                            .child(Icon::new(IconName::Close).xsmall().text_color(theme.muted_foreground)),
+                            .child(Icon::new(IconName::Close).xsmall()),
                     );
                 // The number ⌘ goes to this tab with (`go_tab`): the first
                 // nine, in the row's order. The tab clips what it holds,
