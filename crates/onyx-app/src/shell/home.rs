@@ -309,7 +309,6 @@ impl Shell {
             Ask::Fold(of) => {
                 if let Some(root) = self.vault_root().map(Path::to_path_buf) {
                     self.home.turn_fold(&root, of);
-                    self.draw_thumbs(cx);
                 }
             }
             Ask::Vaults => self.toggle_vaults(window, cx),

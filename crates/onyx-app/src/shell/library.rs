@@ -84,6 +84,9 @@ pub(crate) struct Library {
     pub want: Vec<PathBuf>,
     /// A picture's square: `None` while it is being drawn or could not be.
     pub thumbs: HashMap<PathBuf, Option<Arc<RenderImage>>>,
+    /// Those a row in sight has asked for and that were never drawn: a vault's
+    /// other pictures are read as they are scrolled to.
+    asked: RefCell<Vec<PathBuf>>,
     pub scroll: ScrollHandle,
     /// An SVG's square, drawn by the card and let go of with the vault's
     /// assets, not kept by gpui (`pictures.rs`).
@@ -290,12 +293,12 @@ impl Shell {
             let _ = this.update(cx, |s, cx| {
                 s.hand_covers_stale(&stale, cx);
                 let here: HashSet<&Path> = files.iter().map(|(f, _)| f.as_path()).collect();
-                s.library.thumbs.retain(|p, _| here.contains(p.as_path()));
+                let gone: Vec<_> = s.library.thumbs.extract_if(|p, _| !here.contains(p.as_path())).filter_map(|(_, square)| square).collect();
+                gone.into_iter().for_each(|square| cx.drop_image(square, None));
                 s.library.set(files);
                 s.library.listed = true;
                 s.taken_up(cx);
                 s.assets_wanted(cx);
-                s.draw_thumbs(cx);
                 cx.notify();
             });
         })
@@ -382,14 +385,13 @@ impl Shell {
         }
     }
 
-    /// Each picture's square not drawn yet, drawn off the main thread, two
-    /// at a time (`pictures::DECODING`), and only while the Assets card is open
-    /// with its pictures: a vault opened on its notes reads none.
-    pub(crate) fn draw_thumbs(&mut self, cx: &mut Context<Self>) {
-        let Some(root) = self.vault_root() else { return };
-        let out = |shelf: Shelf| self.side_view == SideView::Assets && self.library.folds.at(root, shelf).0;
-        let wanted: Vec<PathBuf> = self.library.files.iter().filter(|(p, k)| *k == FileType::Picture && !is_svg(p) && !self.library.thumbs.contains_key(p) && out(self.library.shelf(p))).map(|(p, _)| p.clone()).collect();
-        for path in wanted {
+    /// The squares the rows in sight asked for, each drawn off the window's
+    /// thread.
+    fn draw_thumbs(&mut self, cx: &mut Context<Self>) {
+        for path in std::mem::take(self.library.asked.get_mut()) {
+            if self.library.thumbs.contains_key(&path) {
+                continue;
+            }
             self.library.thumbs.insert(path.clone(), None);
             let task = cx.background_spawn({
                 let path = path.clone();
@@ -742,7 +744,6 @@ impl Shell {
         }
         if let Some(root) = self.vault_root().map(Path::to_path_buf) {
             self.library.folds.turn_all(&root, self.library.shelves().iter().map(|(of, _)| *of), open);
-            self.draw_thumbs(cx);
             cx.notify();
         }
     }
@@ -856,6 +857,10 @@ impl Shell {
             sections.push(out.when(t < 1., |d| d.child(crate::widgets::next_frame())).into_any_element());
             y += tall;
         }
+        if !self.library.asked.borrow().is_empty() {
+            let me = cx.entity();
+            cx.defer(move |cx| me.update(cx, |s, cx| s.draw_thumbs(cx)));
+        }
         let empty = self.library.listed && self.library.files.is_empty();
         div()
             .relative()
@@ -902,7 +907,6 @@ impl Shell {
                 swallow_click(window, cx);
                 if let Some(root) = this.vault_root().map(Path::to_path_buf) {
                     this.library.folds.turn(&root, of);
-                    this.draw_thumbs(cx);
                     cx.notify();
                 }
             }))
@@ -943,7 +947,11 @@ impl Shell {
         } else if is_svg(path) {
             div().into_any_element()
         } else {
-            match self.library.thumbs.get(path).cloned().flatten() {
+            let drawn = self.library.thumbs.get(path);
+            if drawn.is_none() {
+                self.library.asked.borrow_mut().push(path.to_path_buf());
+            }
+            match drawn.cloned().flatten() {
                 Some(drawn) => fade_keyed(format!("thumb-{}", path.display()), img(drawn).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
                 // A HEIC photo, which only a Mac's system reads here.
                 None if !cfg!(target_os = "macos") && preview::kind(path) != preview::Kind::Picture => div().size_full().flex().items_center().justify_center().child(crate::file_icons::of_type(FileType::Picture, true, 16.)).into_any_element(),
@@ -1468,13 +1476,13 @@ pub(crate) fn fold_tools(key: [&'static str; 2], folders: bool, (open, shut): (b
     h_flex().flex_shrink_0().gap(px(SIDE_GAP)).child(tool(0, "icons/unfold.svg", shut)).child(tool(1, "icons/fold.svg", open))
 }
 
-/// Whether any folder of a tree but its root is open, and any shut.
+/// Whether any folder of a tree but its root is open, and any shut. Asked at
+/// every draw of the sidebar: each walk stops at the first it finds.
 pub(crate) fn folds_of(tree: &vault::Entry, open: &dyn Fn(&Path) -> bool) -> (bool, bool) {
-    tree.children.iter().filter(|c| c.dir).fold((false, false), |(some, none), c| {
-        let is = open(&c.path);
-        let (a, b) = folds_of(c, open);
-        (some || is || a, none || !is || b)
-    })
+    fn any(tree: &vault::Entry, is: &dyn Fn(&Path) -> bool) -> bool {
+        tree.children.iter().any(|c| c.dir && (is(&c.path) || any(c, is)))
+    }
+    (any(tree, open), any(tree, &|p| !open(p)))
 }
 
 /// Every folder of a tree but its root.

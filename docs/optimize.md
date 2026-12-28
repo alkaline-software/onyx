@@ -47,6 +47,24 @@ About keeping Onyx fast and light: how an optimization pass is done, the rules p
 
 Newest first. Each entry: the version and date, the commits covered, what was looked at, what was found and done with numbers, what was looked at and left as it is, and what was left for later.
 
+### Previews by the note's own engine, assets in sight, 2026-12-28
+
+Covers from the entry below to the commit that adds this one: sheets, slips and the assets' shelf (`shell/contents/piles.rs`), a note's top drawn by the editor's engine (`file_view::pane::still`), round clips, Expand All, and the settings. Dev builds, a window of 1080 by 720, a made-up vault of 2,000 notes in 300 folders with 640 assets, the build of the entry below beside this one, turn about.
+
+| | Before | After |
+|---|---|---|
+| Assets opened, the processor over the first four seconds | 4.0 s | 0.5 to 0.75 s |
+| Memory with them open | 182 MB | 151 MB |
+| The front page, a draw | 1.0 to 1.1 ms | 1.1 to 1.2 ms |
+| The sidebar with every folder open, a draw | | 1.2 ms |
+| At rest, on any of them | 0.0% | 0.0% |
+
+- The sidebar made a small square of every picture in the vault as soon as its category was open, and the categories begin open now: 600 pictures read, two at a time, for the fourteen in sight. A row in sight asks for its own (`Library::asked`), and a square let go is let go by the window's graphics too.
+- Whether any folder is open and any shut, asked at each draw for Expand All and Collapse All, walked the whole tree; it stops at the first of each.
+- A sheet's text is laid out once and kept with its note (`Faces`); its grammar is made ready off the window's thread.
+
+Left for later: every measure on a device.
+
 ### One vault's page on every device, 2026-12-28
 
 Covers the vault's page of the iPhone brought to the iPad, the Mac and the menu bar note (`shell/contents.rs`), looked at as it was made. The development build (optimized, with its symbols), a window of 1080 by 720 on two made-up vaults: one of 165 notes, and one of 5,100 in 400 folders with 300 loose.
