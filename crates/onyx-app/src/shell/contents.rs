@@ -480,6 +480,8 @@ pub(crate) struct Page {
     tabbed: Cell<bool>,
     tabs: [ScrollHandle; 3],
     title_y: Cell<f32>,
+    /// Where the greeting's line stands on a Mac's page (`piles.rs`).
+    row_y: Cell<f32>,
     head_tall: Cell<f32>,
     gallery: RefCell<pages::Laid>,
     /// How many notes each folder drawn holds at any depth, counted once a
@@ -539,6 +541,11 @@ impl Page {
     /// A finger has the page shown so far on its way back, 0 to 1.
     pub(super) fn pull(&self, to: f32) {
         self.pull.set(Some(to));
+    }
+
+    /// Where the greeting's line stands on a Mac's page, as it was last drawn.
+    pub fn row_y(&self) -> f32 {
+        self.row_y.get()
     }
 
     pub(super) fn pulled(&self) -> bool {
@@ -1169,7 +1176,7 @@ impl Front<'_> {
             let size = (s.greet.0 * (room / long).min(1.)).max(13.);
             (long.min(room), div().absolute().right(px(col.page - col.left - col.wide)).bottom(px(s.title[2])).h(px(s.name.1)).max_w(px(room)).text_size(px(size)).line_height(px(s.name.1)).truncate().child(self.look.styled(words, theme.foreground)))
         });
-        let most = col.wide + 2. * s.out - greets.as_ref().map_or(0., |(w, _)| w + 24.) - self.tools;
+        let most = col.wide + 2. * s.out - greets.as_ref().map_or(0., |(w, _)| w + 24.);
         let (press, menu) = (self.on.clone(), self.on.clone());
         let button = v_flex()
             .id(ElementId::Name(light.clone().into()))
@@ -1606,7 +1613,7 @@ impl Front<'_> {
             return self.tab_stops(cx);
         }
         if s.piles.is_some() {
-            return self.pile_stops(&at);
+            return self.pile_stops(&at, cx);
         }
         let (folds, files) = parted(at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree));
         for run in lay(self.holds(at.is_none(), folds.len(), files.len()), col, s).runs {

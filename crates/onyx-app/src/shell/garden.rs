@@ -97,8 +97,22 @@ pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, page: f32, low: bool, ground: Hsla,
     let p = plate(w, low);
     // On a narrow page all of what is over goes at the left, which leaves the
     // pine whole at the right.
-    let broad = p.broad.filter(|_| page + 18. > WIDE.w);
-    let from = if broad.is_some() { ((page - w) / 2.).round() } else { (page - w) * 0.7 };
+    let broad = p.broad.is_some() && page + 18. > WIDE.w;
+    let from = if broad { ((page - w) / 2.).round() } else { (page - w) * 0.7 };
+    drawing(fig, p, page, (from, w), broad, ground, theme, view)
+}
+
+/// The drawing so tall across a page, its stones ending at `end`: its hills, its
+/// wall and its sand go on to both the page's sides, or fade out where they do.
+pub(crate) fn band(fig: &Rc<RefCell<Fig>>, page: f32, end: f32, tall: f32, ground: Hsla, theme: &gpui_component::Theme, view: EntityId) -> impl IntoElement {
+    let w = WIDE.w * tall / H;
+    drawing(fig, &WIDE, page, (end - w, w), true, ground, theme, view)
+}
+
+/// A plate so wide from so far on a page.
+#[allow(clippy::too_many_arguments)]
+fn drawing(fig: &Rc<RefCell<Fig>>, p: &'static Plate, page: f32, (from, w): (f32, f32), broad: bool, ground: Hsla, theme: &gpui_component::Theme, view: EntityId) -> Stateful<Div> {
+    let broad = p.broad.filter(|_| broad);
     let k = w / p.w;
     let (wind, lift, moving) = {
         let mut fig = fig.borrow_mut();
@@ -151,7 +165,8 @@ pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, page: f32, low: bool, ground: Hsla,
         .child(stone(p.stone_art[3], ink));
     // Past the ends of the hills and the wall the page has none of them: they
     // fade out before it.
-    let ends = broad.map(|(_, x, _)| from + x).filter(|end| *end > 0.);
+    let left_end = broad.map(|(_, x, _)| from + x * k).filter(|end| *end > 0.);
+    let right_end = broad.map(|(_, x, across)| page - from - (x + across) * k).filter(|end| *end > 0.);
     let end = move |left: bool, at: f32| {
         let (from, to) = if left { (ground, ground.opacity(0.)) } else { (ground.opacity(0.), ground) };
         let fade = div().absolute().top_0().h_full().w(px(at + 160.)).child(div().absolute().top_0().h_full().w(px(161.)).map(|d| if left { d.right_0() } else { d.left_0() }).bg(linear_gradient(90., linear_color_stop(from, 0.), linear_color_stop(to, 1.))));
@@ -161,7 +176,7 @@ pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, page: f32, low: bool, ground: Hsla,
         .id("garden")
         .relative()
         .w(px(page))
-        .h(px(tall(w, low)))
+        .h(px((H * k).round()))
         .flex_shrink_0()
         .overflow_hidden()
         .on_mouse_move(move |e: &MouseMoveEvent, _, cx| {
@@ -186,8 +201,8 @@ pub(crate) fn garden(fig: &Rc<RefCell<Fig>>, page: f32, low: bool, ground: Hsla,
             .inset_0(),
         )
         .child(drawn)
-        .children(ends.map(|at| end(true, at)))
-        .children(ends.map(|at| end(false, at)))
+        .children(left_end.map(|at| end(true, at)))
+        .children(right_end.map(|at| end(false, at)))
 }
 
 /// Its right side by itself, the big stone and the small one in their rings,

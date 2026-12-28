@@ -33,7 +33,7 @@ const FOOT: f32 = 52.;
 const FOOT_IN: [f32; 2] = [12., 20.];
 /// How wide the search is there on a wide page.
 const SEARCH_W: f32 = 290.;
-/// On a Mac Search, New Note and New Folder stand on the title's line: how
+/// On a Mac Search, New Note and New Folder stand on the greeting's line, or a folder's name's: how
 /// tall they are, how wide the search is, and the room between two.
 const TOOL: f32 = 34.;
 const TOOL_SEARCH: f32 = 210.;
@@ -530,7 +530,7 @@ impl Shell {
         let y = |of: &Option<PathBuf>| -f32::from(self.home.scroll(of).offset().y);
         let sizes = self.front_sizes();
         let piles = sizes.piles.filter(|_| !sizes.tabs);
-        let garden = if sizes.tabs { self.home.title_y() - 8. } else if piles.is_some() { 12. } else { self.front_col().garden(sizes) + if self.compact { 0. } else { 16. } };
+        let garden = if sizes.tabs { self.home.title_y() - 8. } else if piles.is_some() { self.home.title_y() + 2. } else { self.front_col().garden(sizes) + if self.compact { 0. } else { 16. } };
         let home = if self.vault.is_some() { passed_title(y(&None), garden) } else { 0. };
         // How far each page is in front, while one turns to the other.
         let at = self.home.folder().filter(|_| self.vault.is_some());
@@ -577,7 +577,7 @@ impl Shell {
         for (ix, folder) in folders.iter().enumerate() {
             let Some(path) = folder.as_ref().filter(|p| ix == 0 || Some(*p) != at.as_ref()) else { continue };
             let assets = self.vault_root().is_some_and(|r| vault::assets(r) == *path);
-            let show = part(folder) * if piles.is_some() { passed_title(y(folder), garden) } else { passed_head(y(folder)) };
+            let show = part(folder) * if piles.is_some() { passed_title(y(folder), 12.) } else { passed_head(y(folder)) };
             if show > 0.004 {
                 let name = if assets { t("Assets").to_string() } else { vault_name(path) };
                 row = row.child(line(show).child(div().min_w_0().truncate().text_size(px(text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name)));
@@ -732,13 +732,15 @@ impl Shell {
         self.vault.as_ref()?;
         let theme = cx.theme().clone();
         let col = self.front_col();
-        let gone = |of: &Option<PathBuf>| f32::from(self.home.scroll(of).offset().y);
+        // On the greeting's line on the vault's own page, and on its name's on a
+        // folder's, going from one to the other as the pages turn.
+        let gone = |of: &Option<PathBuf>| f32::from(self.home.scroll(of).offset().y) + if of.is_none() { self.home.row_y() + TOOL / 2. } else { MIDDLE };
         let at = self.home.folder();
         let up = match self.home.turn() {
             Some((was, t)) => gone(&at) * t + gone(&was) * (1. - t),
             None => gone(&at),
         };
-        let top = MIDDLE - TOOL / 2. + up;
+        let top = up - TOOL / 2.;
         if top + TOOL <= 0. {
             return None;
         }

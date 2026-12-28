@@ -22,9 +22,13 @@ use super::*;
 /// What a page of piles is measured by.
 #[derive(Clone, Copy)]
 pub(crate) struct Pile {
-    /// The title's top, and the room under it.
+    /// A folder's own heading's top, and the room under it.
     top: f32,
     under_title: f32,
+    /// The garden beside the vault's name, how tall; and the greeting's line under
+    /// them: the room over it, how tall it is and the room under it.
+    band: f32,
+    greets: [f32; 3],
     /// The least a pile is wide, the most, the room between two, and between
     /// two rows.
     least: f32,
@@ -70,6 +74,8 @@ impl Pile {
 pub(crate) const WIDE: Pile = Pile {
     top: 10.,
     under_title: 22.,
+    band: 108.,
+    greets: [12., 34., 26.],
     least: 164.,
     most: 244.,
     apart: 30.,
@@ -95,6 +101,8 @@ pub(crate) const WIDE: Pile = Pile {
 pub(crate) const LITTLE: Pile = Pile {
     top: 6.,
     under_title: 12.,
+    band: 74.,
+    greets: [6., 24., 12.],
     least: 112.,
     most: 170.,
     apart: 18.,
@@ -120,6 +128,8 @@ pub(crate) const LITTLE: Pile = Pile {
 pub(crate) const HAND: Pile = Pile {
     top: 4.,
     under_title: 16.,
+    band: 0.,
+    greets: [0.; 3],
     least: 128.,
     most: 236.,
     apart: 18.,
@@ -141,7 +151,7 @@ pub(crate) const HAND: Pile = Pile {
     slip_picture: 64.,
 };
 
-/// The middle of the title's name on the main window's page, on which what
+/// The middle of a folder's name on the main window's page, on which what
 /// stands at the other end of its line is set (`home.rs`).
 pub(in crate::shell) const MIDDLE: f32 = WIDE.top + 7. + 17. + 5. + 17.;
 /// How tall a sheet stands by its width.
@@ -561,6 +571,28 @@ pub(super) fn parts(m: &Pile, col: &Col, from: f32, piles: usize, notes: usize) 
     (heaps, slips, slips.end())
 }
 
+/// Where the head of a vault's own page stands on a Mac: the garden, the name
+/// beside it or under it, the greeting's line, and what is under them.
+#[derive(Clone, Copy, PartialEq, Debug)]
+struct Crown {
+    over: bool,
+    title: f32,
+    greets: f32,
+    body: f32,
+}
+
+/// The least room beside the name the garden is drawn in.
+const BESIDE: f32 = 150.;
+
+impl Crown {
+    fn of(m: &Pile, room: f32, title_h: f32) -> Self {
+        let over = room < BESIDE;
+        let title = if over { m.band + 2. } else { ((m.band - title_h) / 2.).round().max(0.) };
+        let greets = (title + title_h).max(m.band) + m.greets[0];
+        Self { over, title, greets, body: greets + m.greets[1] + m.greets[2] }
+    }
+}
+
 /// How the sheets under the top one lie: turned so far, in degrees, and moved.
 const LIE: [[(f32, f32, f32); 2]; 4] = [[(-3.4, -3., 4.), (2.2, 4., 2.)], [(2.9, 3., 4.), (-1.9, -3., 2.)], [(-2.6, -4., 3.), (1.3, 3., 5.)], [(3.3, 4., 3.), (-1.2, -4., 4.)]];
 
@@ -607,8 +639,55 @@ impl Front<'_> {
         (order.0.iter().map(|ix| Thing::Folder(&folds[*ix])).collect(), order.1.iter().map(|ix| Thing::Note(&files[*ix])).collect())
     }
 
+    /// Where the head of the vault's own page stands.
+    fn crown(&self, cx: &App) -> Crown {
+        let m = self.pile_of();
+        let crown = Crown::of(m, self.col.left + self.col.wide - self.name_end(cx), self.s.title_h());
+        self.page.title_y.set(crown.title);
+        self.page.row_y.set(crown.greets);
+        crown
+    }
+
+    /// The vault's name with the garden at its right, gone into the page before
+    /// the words, or over it where the name leaves it no room.
+    fn crowned(&self, crown: &Crown, shows: bool, theme: &Theme, window: &mut Window, cx: &mut App) -> AnyElement {
+        let (m, page) = (self.pile_of(), self.col.page);
+        let end = self.col.left + self.col.wide + self.s.out;
+        // While the vault's name is written the field has the whole line.
+        let writes = self.root().is_some_and(|r| self.naming.borrow().as_ref().is_some_and(|(p, _)| p == r));
+        let garden = (crown.over || !writes).then(|| garden::band(self.fig, page, end, m.band, self.ground, theme, self.view));
+        let from = self.name_end(cx) + 10.;
+        let fades = (m.band * 1.5).round();
+        let into = (!crown.over && !writes).then(|| {
+            [
+                div().absolute().top_0().left_0().h(px(m.band)).w(px(from)).bg(self.ground),
+                div().absolute().top_0().left(px(from)).h(px(m.band)).w(px(fades)).bg(linear_gradient(90., linear_color_stop(self.ground, 0.), linear_color_stop(self.ground.opacity(0.), 1.))),
+            ]
+        });
+        let greeting = self.greeting.clone().map(|words| {
+            let room = self.col.wide - self.tools;
+            let size = (self.s.greet.0 * room / words_w(self.look, &words, self.s.greet.0, window).max(1.)).clamp(self.s.greet.0 * 0.75, self.s.greet.0);
+            let tall = m.greets[1];
+            div().absolute().left(px(self.col.left)).top(px(crown.greets)).w(px(room)).h(px(tall)).text_size(px(size)).line_height(px(tall)).truncate().child(self.look.styled(words, theme.foreground))
+        });
+        div()
+            .absolute()
+            .left_0()
+            .top_0()
+            .w_full()
+            .h(px(crown.body))
+            .children(garden.map(|garden| div().absolute().left_0().top_0().w_full().child(garden)))
+            .children(into.into_iter().flatten())
+            .children(greeting)
+            .child(div().absolute().left_0().w_full().top(px(crown.title)).h(px(self.s.title_h())).child(self.title(shows, window, cx)))
+            .into_any_element()
+    }
+
     /// Where a page's piles and sheets begin.
-    fn below_title(&self) -> f32 {
+    fn below_title(&self, at: &Option<PathBuf>, cx: &App) -> f32 {
+        if at.is_none() {
+            return self.crown(cx).body;
+        }
         // An iPhone's page of a folder has its heading alone, under the title row.
         if self.s.tabs {
             return self.s.head_room[0] + self.s.head.1 + self.pile_of().under_title;
@@ -631,24 +710,25 @@ impl Front<'_> {
             self.scrollers.name(&scroll);
         }
         let (piles, notes) = self.things(at);
-        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, self.below_title(), piles.len(), notes.len());
+        let body = self.below_title(at, cx);
+        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, body, piles.len(), notes.len());
         if shows {
             self.keep_pile_named(&piles, &notes, &heaps, &sheets);
         }
         let sight = Sight::of(&scroll);
         let mut out: Vec<AnyElement> = Vec::new();
-        if sight.sees(0., self.below_title()) {
+        if sight.sees(0., body) {
             let head = match at {
-                None => div().absolute().left_0().w_full().top(px(self.pile_of().top)).h(px(self.s.title_h())).child(self.title(shows, window, cx)),
+                None => self.crowned(&self.crown(cx), shows, &theme, window, cx),
                 Some(path) => {
                     let (icon, name) = (folder_icon(path, self.s.head_icon, &theme, cx), vault_name(path));
                     let tall = self.s.head.1;
                     // On the line the title's name has.
                     let middle = if self.s.tabs { self.s.head_room[0] + tall / 2. } else { self.pile_of().top + self.s.title_h() - self.s.title[2] - self.s.name.1 / 2. };
-                    div().absolute().left_0().w_full().top(px(middle - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, true, shows, &theme))
+                    div().absolute().left_0().w_full().top(px(middle - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, true, shows, &theme)).into_any_element()
                 }
             };
-            out.push(head.into_any_element());
+            out.push(head);
         }
         // Until the disk has said when each was written there is no order to
         // stand them in.
@@ -666,7 +746,7 @@ impl Front<'_> {
         }
         let mut tall = end;
         if piles.is_empty() && notes.is_empty() {
-            let from = self.below_title() + 90.;
+            let from = body + 90.;
             tall = from + 60.;
             out.push(div().absolute().left_0().w_full().top(px(from)).flex().justify_center().child(self.says(t("Folders and notes go here…"), &theme)).into_any_element());
         }
@@ -1110,8 +1190,8 @@ impl Front<'_> {
     }
 
     /// Everywhere the keys can stand on a page of piles.
-    pub(super) fn pile_stops(&self, at: &Option<PathBuf>) -> Vec<Stop> {
-        let (mut out, end) = self.stops_of(at, self.below_title(), 0);
+    pub(super) fn pile_stops(&self, at: &Option<PathBuf>, cx: &App) -> Vec<Stop> {
+        let (mut out, end) = self.stops_of(at, self.below_title(at, cx), 0);
         // The shelf is under all of the page, and always in sight.
         out.extend(self.shelf_h(at).zip(self.assets_dir()).map(|((tall, _), path)| Stop { path, card: false, at: [self.col.left, end, self.col.wide, tall] }));
         out
@@ -1137,7 +1217,7 @@ impl Front<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut_of, parts, still, Cut, Faces, Leaf, KEPT, LITTLE, WIDE};
+    use super::{cut_of, parts, still, Crown, Cut, Faces, Leaf, KEPT, LITTLE, WIDE};
     use crate::shell::contents::{Col, PILES, SMALL};
     use std::path::Path;
     use std::time::{Duration, SystemTime};
@@ -1162,6 +1242,17 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn the_garden_stands_beside_a_name_or_over_a_long_one() {
+        for (m, title_h) in [(&WIDE, PILES.title_h()), (&LITTLE, SMALL.title_h())] {
+            let beside = Crown::of(m, 400., title_h);
+            assert!(!beside.over && beside.title >= 0. && beside.greets >= m.band.max(beside.title + title_h));
+            let over = Crown::of(m, 40., title_h);
+            assert!(over.over && over.title >= m.band && over.greets >= over.title + title_h);
+            assert!(over.body > beside.body && beside.body >= beside.greets + m.greets[1]);
         }
     }
 

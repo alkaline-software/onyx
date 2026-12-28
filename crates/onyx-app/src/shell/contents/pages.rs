@@ -179,7 +179,7 @@ impl Front<'_> {
     }
 
     /// Where the title's two lines end, with the mark and the arrow.
-    fn name_end(&self, cx: &App) -> f32 {
+    pub(super) fn name_end(&self, cx: &App) -> f32 {
         let s = &self.s;
         let name = self.root().map_or_else(|| "Onyx".to_string(), vault_name);
         let kept = self.kept.as_ref().map_or(0., |k| s.kept_icon + 6. + file_view::ribbon::measure(&k.1, s.kept.0, FontWeight::MEDIUM, cx));
