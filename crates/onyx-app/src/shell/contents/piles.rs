@@ -32,12 +32,12 @@ pub(crate) struct Pile {
     apart: f32,
     rows: f32,
     /// From a sheet to its folder's name, that name's line, and its icon.
-    down: f32,
-    name: Line,
+    pub(super) down: f32,
+    pub(super) name: Line,
     icon: f32,
     /// A sheet: its corners, its own room at the sides and over its title, the
     /// size its note's words are set at, and its day's line at its foot.
-    round: f32,
+    pub(super) round: f32,
     pad: f32,
     over: f32,
     text: f32,
@@ -47,6 +47,7 @@ pub(crate) struct Pile {
     /// picture.
     title: Line,
     words: Line,
+    lines: usize,
     slip: (f32, f32),
     slip_gap: f32,
     slip_in: (f32, f32),
@@ -83,6 +84,7 @@ pub(crate) const WIDE: Pile = Pile {
     day: (11., 31.),
     title: Line(14., 19.),
     words: Line(12., 19.),
+    lines: 2,
     slip: (104., 296.),
     slip_gap: 16.,
     slip_in: (16., 13.),
@@ -107,10 +109,36 @@ pub(crate) const LITTLE: Pile = Pile {
     day: (9.5, 23.),
     title: Line(12., 16.),
     words: Line(10., 15.),
+    lines: 2,
     slip: (78., 260.),
     slip_gap: 10.,
     slip_in: (12., 9.),
     slip_picture: 58.,
+};
+
+/// An iPhone's, two side by side.
+pub(crate) const HAND: Pile = Pile {
+    top: 4.,
+    under_title: 16.,
+    least: 128.,
+    most: 236.,
+    apart: 18.,
+    rows: 24.,
+    down: 12.,
+    name: Line(16., 22.),
+    icon: 19.,
+    round: 8.,
+    pad: 13.,
+    over: 11.,
+    text: 10.5,
+    day: (12.5, 32.),
+    title: Line(17., 23.),
+    words: Line(14., 21.),
+    lines: 1,
+    slip: (90., 280.),
+    slip_gap: 10.,
+    slip_in: (15., 11.),
+    slip_picture: 64.,
 };
 
 /// The middle of the title's name on the main window's page, on which what
@@ -120,14 +148,18 @@ pub(in crate::shell) const MIDDLE: f32 = WIDE.top + 7. + 17. + 5. + 17.;
 const TALL: f32 = 1.24;
 /// The covers kept: past the most, those seen longest ago go.
 const KEPT: (usize, usize) = (90, 60);
+/// A phone has less room for them, and shows fewer.
+const KEPT_IN_HAND: (usize, usize) = (48, 32);
 
 /// The shape a picture is cut to, for where it is drawn: as it is on a sheet,
 /// but of a tall one no more than a sheet's length; a square; or all of it.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-enum Cut {
+pub(super) enum Cut {
     Sheet,
     Square,
     Whole,
+    /// As wide as a column of the gallery (`pages.rs`), in its own shape.
+    Column,
 }
 
 /// How tall a picture is on a sheet by its width, at the most.
@@ -140,7 +172,26 @@ impl Cut {
             Cut::Sheet => (456, (456. * (h as f32 / w.max(1) as f32).min(TALLEST)).ceil().max(1.) as u32),
             Cut::Square => (168, 168),
             Cut::Whole => (420, 420),
+            Cut::Column => (480, (480. * upright(w, h)).round() as u32),
         }
+    }
+}
+
+/// How tall a picture stands in the gallery by its width: its own shape, but
+/// for one so wide or so tall that it would be a strip.
+pub(in crate::shell) fn upright(w: u32, h: u32) -> f32 {
+    (h as f32 / w.max(1) as f32).clamp(0.5, 1.5)
+}
+
+/// The same of any file: a page upright, a film and a slide on their sides, and
+/// what has nothing to be seen of it low. A picture whose size is not known
+/// has the usual one's.
+pub(super) fn shape(of: FileType, known: Option<f32>) -> f32 {
+    match of {
+        FileType::Picture => known.unwrap_or(0.75),
+        FileType::Video | FileType::PowerPoint => 0.5625,
+        _ if has_cover(of) => 1.3,
+        _ => 0.5,
     }
 }
 
@@ -296,12 +347,13 @@ impl Faces {
     /// A cover drawn, and those let go of for it.
     fn drew(&mut self, key: (PathBuf, Cut), at: Option<SystemTime>, drawn: Option<Arc<RenderImage>>) -> Vec<Arc<RenderImage>> {
         self.covers.insert(key, Cover { seen: self.frame, at, drawn });
-        if self.covers.len() <= KEPT.0 {
+        let kept = if crate::widgets::in_hand() { KEPT_IN_HAND } else { KEPT };
+        if self.covers.len() <= kept.0 {
             return Vec::new();
         }
         let mut old: Vec<(u64, (PathBuf, Cut))> = self.covers.iter().filter(|(_, c)| c.seen + 2 < self.frame).map(|(k, c)| (c.seen, k.clone())).collect();
         old.sort_by_key(|(seen, _)| *seen);
-        old.truncate(self.covers.len() - KEPT.1);
+        old.truncate(self.covers.len() - kept.1);
         old.into_iter()
             .filter_map(|(_, key)| {
                 self.covers_asked.remove(&key);
@@ -333,15 +385,29 @@ fn size_of(path: &Path) -> Option<(f32, f32)> {
 fn small(path: &Path, cut: Cut) -> Option<Arc<RenderImage>> {
     let picture = FileType::of(path) == FileType::Picture;
     let own = if picture { crate::sys::picture_size(path) } else { None };
-    let (bw, bh) = cut.px(own.unwrap_or((4, 3)));
+    // The shape the gallery keeps room for, of a file whose size is not known.
+    let usual = if cut == Cut::Column { (1000, (1000. * shape(FileType::of(path), None)) as u32) } else { (4, 3) };
+    let (bw, bh) = cut.px(own.unwrap_or(usual));
     let most = if cut == Cut::Whole { bw } else {
         // Large enough that the box is filled by what is cut out of it.
         let fills = |(w, h): (u32, u32)| (w.max(h) as f32 * (bw as f32 / w.max(1) as f32).max(bh as f32 / h.max(1) as f32)).ceil() as u32;
         if picture { own.map_or(4 * bw, fills).clamp(bw.min(bh), 4096) } else { 2 * bw }
     };
-    let (w, h, rgba) = if picture { crate::sys::picture_at_most(path, most) } else { crate::sys::file_cover(path, most) }?;
+    let (w, h, rgba) = if picture {
+        // One the image reader has no eyes for, a photo of an iPhone's, the system draws.
+        crate::sys::picture_at_most(path, most).or_else(|| crate::sys::file_cover(path, most))
+    } else { crate::sys::file_cover(path, most) }?;
     let whole = image::RgbaImage::from_raw(w, h, rgba)?;
-    let out = if cut == Cut::Whole { whole } else {
+    let out = if cut == Cut::Whole {
+        whole
+    } else if cut == Cut::Column && !picture && w as f32 / h as f32 > 1.15 * bw as f32 / bh as f32 {
+        // A page on its side stands whole in the middle of its room: cut to
+        // it, it lost the ends of its title.
+        let page = image::DynamicImage::ImageRgba8(whole).thumbnail(bw, bh).into_rgba8();
+        let mut room = image::RgbaImage::new(bw, bh);
+        image::imageops::overlay(&mut room, &page, ((bw - page.width().min(bw)) / 2) as i64, ((bh - page.height().min(bh)) / 2) as i64);
+        room
+    } else {
         let (x, y, cw, ch) = cut_of((w, h), (bw, bh), picture);
         let part = image::DynamicImage::ImageRgba8(whole).crop_imm(x, y, cw, ch);
         if cw > bw { part.thumbnail_exact(bw, bh) } else { part }.into_rgba8()
@@ -412,22 +478,29 @@ pub(crate) fn read_faces<V: 'static>(faces: &RefCell<Faces>, root: Option<&Path>
 
 /// What stands in a place of the page.
 #[derive(Clone, Copy)]
-enum Thing<'a> {
+pub(super) enum Thing<'a> {
     Folder(&'a Entry),
     Note(&'a Entry),
 }
 
+impl<'a> Thing<'a> {
+    pub(super) fn path(&self) -> &'a Path {
+        let (Thing::Folder(e) | Thing::Note(e)) = self;
+        &e.path
+    }
+}
+
 /// Piles, sheets or slips side by side, as many as the column holds.
 #[derive(Clone, Copy, PartialEq, Debug)]
-struct Grid {
-    y: f32,
+pub(super) struct Grid {
+    pub y: f32,
     x: f32,
-    each: f32,
+    pub each: f32,
     apart: f32,
     across: usize,
-    sheet: f32,
-    tall: f32,
-    count: usize,
+    pub sheet: f32,
+    pub tall: f32,
+    pub count: usize,
 }
 
 impl Grid {
@@ -445,22 +518,22 @@ impl Grid {
     }
 
     /// Notes beside folders, a slip each.
-    fn slips(m: &Pile, col: &Col, y: f32, count: usize) -> Self {
+    pub fn slips(m: &Pile, col: &Col, y: f32, count: usize) -> Self {
         let across = (((col.wide + m.slip_gap) / (m.slip.1 + m.slip_gap)) as usize).max(1);
         let each = ((col.wide - (across - 1) as f32 * m.slip_gap) / across as f32).floor();
         let apart = if across > 1 { (col.wide - across as f32 * each) / (across - 1) as f32 } else { 0. };
         Self { y, x: col.left, each, apart, across, sheet: m.slip.0, tall: m.slip.0 + m.slip_gap, count }
     }
 
-    fn place(&self, ix: usize) -> (f32, f32) {
+    pub fn place(&self, ix: usize) -> (f32, f32) {
         (self.x + ((ix % self.across) as f32 * (self.each + self.apart)).round(), self.y + (ix / self.across) as f32 * self.tall)
     }
 
-    fn end(&self) -> f32 {
+    pub fn end(&self) -> f32 {
         self.y + self.count.div_ceil(self.across) as f32 * self.tall
     }
 
-    fn seen(&self, sight: &Sight) -> Range<usize> {
+    pub fn seen(&self, sight: &Sight) -> Range<usize> {
         let line = |y: f32| ((y - self.y) / self.tall).max(0.);
         let first = (line(sight.from).floor() as usize * self.across).min(self.count);
         first..(line(sight.to).ceil() as usize * self.across).clamp(first, self.count)
@@ -478,7 +551,7 @@ const SHELF_NAME: f32 = 150.;
 /// Where a page's parts stand: its piles, and its notes after them, slips where
 /// there are folders to tell them from and sheets where there are none. And how
 /// far down it goes.
-fn parts(m: &Pile, col: &Col, from: f32, piles: usize, notes: usize) -> (Grid, Grid, f32) {
+pub(super) fn parts(m: &Pile, col: &Col, from: f32, piles: usize, notes: usize) -> (Grid, Grid, f32) {
     let heaps = Grid::of(m, col, from, true, piles);
     if piles == 0 {
         let sheets = Grid::of(m, col, from, false, notes);
@@ -520,13 +593,13 @@ fn has_cover(of: FileType) -> bool {
 
 impl Front<'_> {
     /// The measures of a page of piles.
-    fn pile_of(&self) -> &Pile {
+    pub(super) fn pile_of(&self) -> &Pile {
         self.s.piles.as_ref().unwrap_or(&WIDE)
     }
 
     /// What a page has: its piles, and its notes by themselves, those written
     /// last first. Set in order once for what was read of the vault.
-    fn things(&self, at: &Option<PathBuf>) -> (Vec<Thing<'_>>, Vec<Thing<'_>>) {
+    pub(super) fn things(&self, at: &Option<PathBuf>) -> (Vec<Thing<'_>>, Vec<Thing<'_>>) {
         let Some(tree) = self.tree else { return Default::default() };
         let entry = at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree);
         let (folds, files) = parted(entry);
@@ -536,13 +609,17 @@ impl Front<'_> {
 
     /// Where a page's piles and sheets begin.
     fn below_title(&self) -> f32 {
+        // An iPhone's page of a folder has its heading alone, under the title row.
+        if self.s.tabs {
+            return self.s.head_room[0] + self.s.head.1 + self.pile_of().under_title;
+        }
         self.pile_of().top + self.s.title_h() + self.pile_of().under_title
     }
 
     /// The assets' shelf on this page: the vault's own, where it has any. None is
     /// there before there is one: the sidebar has where they go.
     fn shelf_h(&self, at: &Option<PathBuf>) -> Option<(f32, f32)> {
-        let has = at.is_none() && self.assets.as_ref().is_some_and(|a| a.1 > 0);
+        let has = at.is_none() && !self.s.tabs && self.assets.as_ref().is_some_and(|a| a.1 > 0);
         has.then_some(if self.tall < LOW { SHELF_LOW } else { SHELF })
     }
 
@@ -567,7 +644,7 @@ impl Front<'_> {
                     let (icon, name) = (folder_icon(path, self.s.head_icon, &theme, cx), vault_name(path));
                     let tall = self.s.head.1;
                     // On the line the title's name has.
-                    let middle = self.pile_of().top + self.s.title_h() - self.s.title[2] - self.s.name.1 / 2.;
+                    let middle = if self.s.tabs { self.s.head_room[0] + tall / 2. } else { self.pile_of().top + self.s.title_h() - self.s.title[2] - self.s.name.1 / 2. };
                     div().absolute().left_0().w_full().top(px(middle - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, true, shows, &theme))
                 }
             };
@@ -580,7 +657,7 @@ impl Front<'_> {
             for (grid, all) in [(&heaps, &piles), (&sheets, &notes)] {
                 for ix in grid.seen(&sight) {
                     standing = standing.child(match all[ix] {
-                        Thing::Note(e) if !piles.is_empty() => self.slip(e, grid.place(ix), grid.each, read, shows, &theme),
+                        Thing::Note(e) if !piles.is_empty() => self.slip(&e.path, grid.place(ix), grid.each, read, None, shows, &theme),
                         thing => self.pile(thing, ix, grid, read, shows, &theme, cx),
                     });
                 }
@@ -600,7 +677,7 @@ impl Front<'_> {
     }
 
     /// Where the one being named stands, for the page to keep it in sight.
-    fn keep_pile_named(&self, piles: &[Thing], notes: &[Thing], heaps: &Grid, sheets: &Grid) {
+    pub(super) fn keep_pile_named(&self, piles: &[Thing], notes: &[Thing], heaps: &Grid, sheets: &Grid) {
         let naming = self.naming.borrow();
         let Some((path, _)) = naming.as_ref() else { return };
         for (all, grid) in [(piles, heaps), (notes, sheets)] {
@@ -612,7 +689,7 @@ impl Front<'_> {
 
     /// A pile with its folder's name under it, or a note's sheet by itself.
     #[allow(clippy::too_many_arguments)]
-    fn pile(&self, thing: Thing, ix: usize, g: &Grid, read: &Read, shows: bool, theme: &Theme, cx: &mut App) -> AnyElement {
+    pub(super) fn pile(&self, thing: Thing, ix: usize, g: &Grid, read: &Read, shows: bool, theme: &Theme, cx: &mut App) -> AnyElement {
         let m = *self.pile_of();
         let (x, y) = g.place(ix);
         let muted = theme.muted_foreground;
@@ -803,9 +880,10 @@ impl Front<'_> {
 
     /// A note in no folder: a slip lying on the page, its title, its first words
     /// on two lines, its day, and its first picture at its right.
-    fn slip(&self, e: &Entry, (x, y): (f32, f32), wide: f32, read: &Read, shows: bool, theme: &Theme) -> AnyElement {
+    /// `under` is what is said of it under its words, where that is not its day.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn slip(&self, path: &Path, (x, y): (f32, f32), wide: f32, read: &Read, under: Option<String>, shows: bool, theme: &Theme) -> AnyElement {
         let m = *self.pile_of();
-        let path = e.path.as_path();
         let (at, face) = self.face(path, read);
         let picture = face.as_ref().and_then(|f| f.first.as_deref()).and_then(|p| self.covered(p, Cut::Square));
         let coming = self.coming.as_deref() == Some(path);
@@ -817,6 +895,7 @@ impl Front<'_> {
         let ground = mix(ground, ground.blend(theme.primary.opacity(if dark { 0.08 } else { 0.05 })), by);
         let field = if shows { self.field(path) } else { None };
         let words = face.map(|f| f.words).filter(|w| !w.is_empty());
+        let under = under.or_else(|| at.map(day_and_time));
         let (open, menu, to, asked) = (self.on.clone(), self.on.clone(), path.to_path_buf(), path.to_path_buf());
         h_flex()
             .id(ElementId::Name(light.clone().into()))
@@ -850,8 +929,8 @@ impl Front<'_> {
                     .h_full()
                     .pt(px(m.slip_in.1 - 1.))
                     .child(self.written(vault::title(path), field, m.title, theme).flex_none().w_full())
-                    .child(div().mt(px(3.)).h(px(2. * m.words.1)).overflow_hidden().text_size(px(m.words.0)).line_height(px(m.words.1)).text_ellipsis().line_clamp(2).children(words.map(|words| self.look.styled(words, theme.muted_foreground))).when(self.covers.hides(path), |d| d.child(h_flex().h(px(m.words.1)).child(self.hidden(m.words.0 * 1.2, theme)))))
-                    .child(h_flex().mt(px((m.words.1 / 4.).round())).h(px(m.day.0 + 5.)).gap(px(6.)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground)))),
+                    .child(div().mt(px(3.)).h(px(m.lines as f32 * m.words.1)).overflow_hidden().text_size(px(m.words.0)).line_height(px(m.words.1)).map(|d| if m.lines == 1 { d.truncate() } else { d.text_ellipsis().line_clamp(m.lines) }).children(words.map(|words| self.look.styled(words, theme.muted_foreground))).when(self.covers.hides(path), |d| d.child(h_flex().h(px(m.words.1)).child(self.hidden(m.words.0 * 1.2, theme)))))
+                    .child(h_flex().mt(px((m.words.1 / 4.).round())).h(px(m.day.0 + 5.)).gap(px(6.)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().min_w_0().truncate().children(under)).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground)))),
             )
             .children(picture.map(|drawn| self.cut(format!("slip-{}", path.display()), drawn, (m.slip_picture, m.slip_picture), 7., theme)))
             .into_any_element()
@@ -952,7 +1031,7 @@ impl Front<'_> {
     /// A file's look in a box: its cover cut to it, or its icon where it has
     /// none, and until it is there.
     #[allow(clippy::too_many_arguments)]
-    fn cover(&self, path: &Path, of: FileType, (w, h): (f32, f32), cut: Cut, round: f32, dark: bool, theme: &Theme) -> Div {
+    pub(super) fn cover(&self, path: &Path, of: FileType, (w, h): (f32, f32), cut: Cut, round: f32, dark: bool, theme: &Theme) -> Div {
         let icon = || div().w(px(w)).h(px(h)).rounded(px(round)).bg(theme.foreground.opacity(0.05)).flex().items_center().justify_center().child(crate::file_icons::of_file(&vault_name(path), dark, (h * 0.4).clamp(16., 40.)));
         if let Some(drawing) = self.drawing.filter(|_| of == FileType::Picture && is_drawing(path) && !self.covers.hides(path)) {
             return div().w(px(w)).h(px(h)).overflow_hidden().rounded(px(round)).bg(theme.foreground.opacity(0.05)).p(px(6.)).child(drawing(path, w - 12., h - 12.));
@@ -1032,8 +1111,17 @@ impl Front<'_> {
 
     /// Everywhere the keys can stand on a page of piles.
     pub(super) fn pile_stops(&self, at: &Option<PathBuf>) -> Vec<Stop> {
+        let (mut out, end) = self.stops_of(at, self.below_title(), 0);
+        // The shelf is under all of the page, and always in sight.
+        out.extend(self.shelf_h(at).zip(self.assets_dir()).map(|((tall, _), path)| Stop { path, card: false, at: [self.col.left, end, self.col.wide, tall] }));
+        out
+    }
+
+    /// The piles and the notes of a page from so far down, with `more` places
+    /// after the piles that hold none, and where they end.
+    pub(super) fn stops_of(&self, at: &Option<PathBuf>, from: f32, more: usize) -> (Vec<Stop>, f32) {
         let (piles, notes) = self.things(at);
-        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, self.below_title(), piles.len(), notes.len());
+        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, from, piles.len() + more, notes.len());
         let mut out: Vec<Stop> = Vec::new();
         for (grid, all) in [(heaps, piles), (sheets, notes)] {
             out.extend(all.iter().enumerate().map(|(ix, thing)| {
@@ -1043,9 +1131,7 @@ impl Front<'_> {
             }));
         }
         out.sort_by(|a, b| a.at[1].total_cmp(&b.at[1]).then(a.at[0].total_cmp(&b.at[0])));
-        // The shelf is under all of the page, and always in sight.
-        out.extend(self.shelf_h(at).zip(self.assets_dir()).map(|((tall, _), path)| Stop { path, card: false, at: [self.col.left, end, self.col.wide, tall] }));
-        out
+        (out, end)
     }
 }
 

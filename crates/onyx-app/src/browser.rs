@@ -101,6 +101,8 @@ impl Host for Onyx {
     /// A note open in the main window follows a file moved here.
     fn moved(&self, from: &Path, to: Option<&Path>, cx: &mut App) {
         let Some(to) = to else { return };
+        // The links to it follow, in a vault.
+        crate::shell::links::went(from, to, cx);
         if let Some(shell) = cx.try_global::<crate::MainShell>().and_then(|m| m.0.upgrade()) {
             shell.update(cx, |s, cx| s.moved_elsewhere(&[(from.to_path_buf(), to.to_path_buf())], cx));
         }

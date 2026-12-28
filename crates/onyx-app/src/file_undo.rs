@@ -183,16 +183,9 @@ pub(crate) fn run_removal(moves: &[(PathBuf, PathBuf)], cx: &mut App) -> Result<
     Ok(())
 }
 
-/// A move's or a rename's step run on the disk alone, with no window's
-/// editors: every note that links to what moved is written whole
-/// (`vault::move_into`), and a rename is the file's alone. For the menu
-/// bar note while the main window is shut.
-pub(crate) fn run_on_disk(kind: Kind, moves: &[(PathBuf, PathBuf)], root: Option<&Path>) -> Result<(), String> {
-    for (from, to) in moves {
-        match (kind, to.parent(), root) {
-            (Kind::Moved, Some(into), Some(root)) => vault::move_into(root, std::slice::from_ref(from), into, &[]).map(|_| ()).map_err(|e| e.to_string())?,
-            _ => fsops::move_path(from, to)?,
-        }
-    }
-    Ok(())
+/// A move's or a rename's step run with no window's editors: every note that
+/// links to what moved is written whole (`shell::links`). For the menu bar note
+/// while the main window is shut.
+pub(crate) fn run_on_disk(moves: &[(PathBuf, PathBuf)], root: Option<&Path>, cx: &mut App) -> Result<(), String> {
+    crate::shell::links::carry(moves, root, true, cx).map_err(|e| e.to_string())
 }

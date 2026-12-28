@@ -75,6 +75,7 @@ pub(crate) mod garden;
 pub(crate) mod home;
 mod editing;
 mod intake;
+pub(crate) mod links;
 mod obsidian;
 pub(crate) mod together;
 mod tree;
@@ -245,11 +246,21 @@ struct Notice {
     icon: Option<&'static str>,
     /// Assets it is of: a press shows them in their card.
     seen: Vec<PathBuf>,
-    /// A vault whose loose files it asks about: it stays until answered.
-    ask: Option<PathBuf>,
+    /// What it asks, with its answers beside it.
+    ask: Option<Ask>,
     /// Said while the window was behind another: its time starts as the
     /// window comes in front.
     wait: bool,
+}
+
+/// What a notice asks.
+#[derive(Clone, PartialEq, Eq)]
+enum Ask {
+    /// Whether this vault's loose files go to its assets: it stays until
+    /// answered (`intake`).
+    Loose(PathBuf),
+    /// Whether the links to what was renamed elsewhere are updated (`links`).
+    Links,
 }
 
 /// A note that could not be written, and what was about to go with it.
@@ -268,6 +279,15 @@ enum Leaving {
 }
 
 impl Notice {
+    /// How long it stands: none for one that waits to be answered.
+    fn stands(&self) -> Option<Duration> {
+        match &self.ask {
+            Some(Ask::Loose(_)) => None,
+            Some(Ask::Links) => Some(links::ASKED_FOR),
+            None => Some(NOTICE_FOR),
+        }
+    }
+
     fn bad(words: String) -> Self {
         Notice { words: crate::sys::why(words), at: Instant::now(), done: None, icon: None, seen: Vec::new(), ask: None, wait: false }
     }
@@ -578,7 +598,7 @@ pub struct Shell {
     pending_open: Option<PathBuf>,
     /// One of `file_choices`, picked in a menu of the note's.
     pending_choice: Option<(&'static str, PathBuf)>,
-    /// Entries the menu bar note renamed, for everything here that knows
+    /// Entries renamed in the file browser, for everything here that knows
     /// them by their path to follow at the next frame (`moved_elsewhere`).
     pending_moves: Vec<(PathBuf, PathBuf)>,
     /// The tabs let go of as their files left the vault, whether each was
@@ -628,6 +648,7 @@ pub struct Shell {
     in_front: bool,
     /// Files on their way to where they belong (`intake.rs`).
     pub(crate) intake: intake::Intake,
+    elsewhere: links::Elsewhere,
     /// When the window's bounds were last written.
     bounds_saved: Option<Instant>,
     pub(crate) settings: Option<AnyWindowHandle>,
@@ -883,10 +904,11 @@ impl Shell {
                 }
             } else if !window.is_window_active() {
                 this.save_all(cx);
+                this.keep_names(cx);
                 file_core::together::keep_all();
                 // The system may stop an iPhone's app once it is away.
                 if cfg!(target_os = "ios") {
-                    vault::links_written();
+                    onyx_core::links::written();
                 }
             } else if let Some(vault) = this.vault.as_ref() {
                 // Back in front: what another app wrote in place meanwhile
@@ -998,7 +1020,8 @@ impl Shell {
         // what the window remembers to be on the disk.
         cx.on_app_quit(|this, cx| {
             this.save_all(cx);
-            vault::links_written();
+            onyx_core::links::written();
+            this.keep_names_now();
             file_core::together::keep_all();
             UiState::flush();
             async {}
@@ -1067,6 +1090,7 @@ impl Shell {
             library: Library::default(),
             together: Default::default(),
             intake: Default::default(),
+            elsewhere: Default::default(),
             asking: None,
             in_front: true,
             side_anim: None,
@@ -1093,7 +1117,7 @@ impl Shell {
             side_w_anim: None,
             side_drag: false,
             side_scroll: ScrollHandle::new(),
-            home: Default::default(),
+            home: Rc::new(contents::Page::left_at(contents::Tab::of(ui.front_tab.as_deref().unwrap_or_default()))),
             vault: None,
             tabs: Vec::new(),
             shown: None,
@@ -1236,6 +1260,7 @@ impl Shell {
         }
         ui.sidebar_open = Some(self.sidebar_open);
         ui.side_view = Some(self.side_view.key().to_string());
+        ui.front_tab = Some(self.home.tab().key().to_string());
         ui.sidebar_w = Some(f32::from(self.sidebar_w));
         ui.settings_section = Some(self.settings_section.to_string());
         ui.reading = self.reading;
@@ -1390,7 +1415,9 @@ impl Shell {
         crate::folder_look::ensure(&root, cx);
         // Its folders come shut; `switch_vault`, and `Shell::new` at
         // launch, open again the ones left open.
+        self.leave_names(cx);
         self.vault = Some(Vault { root: root.clone(), tree, unfolded: HashSet::new(), _watcher: watcher, held: std::fs::File::open(&root).ok() });
+        self.names_heard(&root, Vec::new(), cx);
         self.hear_vault(&root, cx);
         let mut ui = UiState::load();
         ui.remember_vault(&root);
@@ -1433,6 +1460,8 @@ impl Shell {
     pub(crate) fn rename_vault(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let Some(old) = self.vault_root().map(Path::to_path_buf) else { return true };
         self.save_all(cx);
+        // Links on their way to notes that are about to be elsewhere.
+        onyx_core::links::written();
         let new = match vault::rename(&old, name) {
             Ok(new) => new,
             Err(e) => {
@@ -1457,6 +1486,7 @@ impl Shell {
             v._watcher = watcher;
             v.held = std::fs::File::open(&new).ok();
         }
+        self.names_stand_at(&new, cx);
         self.watch_changes(changes, cx);
         self.hear_vault(&new, cx);
         self.follow_fresh(old, &new);
@@ -1586,6 +1616,7 @@ impl Shell {
             self.reread_assets(cx);
         }
         self.stirred(&root, paths.to_vec(), cx);
+        self.names_heard(&root, paths.to_vec(), cx);
         let old = root.join(vault::OLD_ASSETS);
         if paths.iter().any(|p| p.starts_with(&old) && p.file_name().is_some_and(|n| n != ".DS_Store")) {
             self.gather_assets(cx);
@@ -1823,6 +1854,7 @@ impl Shell {
         self.forget_question();
         self.park_tabs(window, cx);
         self.forget_files(cx);
+        self.leave_names(cx);
         self.vault = None;
         library::forget_vaults();
         let mut ui = UiState::load();
@@ -2063,6 +2095,8 @@ impl Shell {
             return;
         }
         self.fetching = None;
+        // What a rename a moment ago changes in it is in it.
+        onyx_core::links::settle(&path);
         match vault::read(&path) {
             Ok(text) => {
                 crate::trace::stamp("note read");
@@ -2411,8 +2445,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// The menu bar note renamed a note from its name: its tab here, and
-    /// all else that knows it by its path, follow at the next frame.
+    /// A file renamed or moved in the file browser: its tab here, and all
+    /// else that knows it by its path, follow at the next frame.
+    #[cfg(not(target_os = "ios"))]
     pub(crate) fn moved_elsewhere(&mut self, moves: &[(PathBuf, PathBuf)], cx: &mut Context<Self>) {
         self.pending_moves.extend_from_slice(moves);
         cx.notify();
@@ -2488,6 +2523,9 @@ impl Shell {
             let page = Some(dir.clone()).filter(|d| self.vault_root() != Some(d.as_path()));
             if folder && self.home.folder() != page {
                 self.home.go(page);
+            }
+            if folder {
+                self.home.turn_to(contents::Tab::Folders);
             }
             return match vault::create(&dir, &name, folder) {
                 Ok(path) => {
@@ -2648,36 +2686,42 @@ impl Shell {
     }
 
     fn notice_of(&mut self, notice: Notice, cx: &mut Context<Self>) {
-        // A question gives its place to news, and comes back after it.
-        if notice.ask.is_some() {
-            self.asking = None;
-        } else if let Some(asked) = self.notice.take_if(|n| n.ask.is_some()) {
+        // A question gives its place to news, and comes back after it, and so
+        // does one to another question.
+        if let Some(asked) = self.notice.take_if(|n| n.ask.is_some() && n.ask != notice.ask) {
             self.asking = Some(asked);
+        } else if notice.ask.is_some() {
+            self.asking.take_if(|n| n.ask == notice.ask);
         }
         self.last_notice = Some(notice.clone());
-        let stays = notice.ask.is_some() || notice.wait;
         self.notice = Some(notice);
-        if !stays {
-            self.notice_goes(cx);
-        }
+        self.notice_goes(cx);
         cx.notify();
     }
 
     /// The notice showing goes once its time is up.
     fn notice_goes(&mut self, cx: &mut Context<Self>) {
+        let Some(stands) = self.notice.as_ref().filter(|n| !n.wait).and_then(Notice::stands) else { return };
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(NOTICE_FOR).await;
+            cx.background_executor().timer(stands).await;
             let _ = this.update(cx, |s, cx| {
-                if s.notice.as_ref().is_some_and(|n| n.at.elapsed() >= NOTICE_FOR && n.ask.is_none() && !n.wait) {
-                    s.notice = s.asking.take();
-                    if let Some(n) = &s.notice {
-                        s.last_notice = Some(n.clone());
+                if s.notice.as_ref().is_some_and(|n| !n.wait && n.stands().is_some_and(|stands| n.at.elapsed() >= stands)) {
+                    if s.notice.take().is_some_and(|n| n.ask == Some(Ask::Links)) {
+                        s.links_let_be(cx);
                     }
+                    s.asked_again(cx);
                     cx.notify();
                 }
             });
         })
         .detach();
+    }
+
+    /// The question that gave its place comes back, its time begun anew.
+    fn asked_again(&mut self, cx: &mut Context<Self>) {
+        if let Some(asked) = self.asking.take() {
+            self.notice_of(Notice { at: Instant::now(), ..asked }, cx);
+        }
     }
 
     /// The line under the strip put away before its time.
@@ -2782,11 +2826,17 @@ impl Shell {
         }
     }
 
-    /// The rename itself, with nothing written down of it: what ⌘Z and
-    /// ⌘⇧Z run, and `rename_entry`.
+    /// The rename itself, and every link that led there (`links`), with
+    /// nothing written down of it: what ⌘Z and ⌘⇧Z run, and `rename_entry`.
     pub(crate) fn rename_quietly(&mut self, path: &Path, name: &str, window: &mut Window, cx: &mut Context<Self>) -> std::io::Result<PathBuf> {
-        let to = if self.is_asset(path) { self.rename_asset(path, name, cx) } else { vault::rename(path, name) }?;
-        self.follow_moves(&[(path.to_path_buf(), to.clone())], window, cx);
+        let asset = self.is_asset(path);
+        let to = if asset { vault::asset_renamed(path, name) } else { vault::renamed(path, name) }?;
+        if to != path {
+            self.carry(&[(path.to_path_buf(), to.clone())], window, cx)?;
+        }
+        if asset {
+            self.reread_assets(cx);
+        }
         Ok(to)
     }
 
@@ -5256,7 +5306,11 @@ impl Shell {
         let quiet = done.is_some() || n.icon.is_some();
         // Beside its answers where the page has room for both.
         let beside = |words: &str| file_view::ribbon::measure(words, hand(12.5), FontWeight::NORMAL, cx);
-        let needs = beside(&n.words) + beside(t("Move to Assets")) + beside(t("Leave Them")) + 150.;
+        let answers = match &ask {
+            Some(Ask::Links) => beside(t("Update Links")),
+            _ => beside(t("Move to Assets")) + beside(t("Leave Them")) + 50.,
+        };
+        let needs = beside(&n.words) + answers + 100.;
         let stacked = ask.is_some() && (crate::widgets::compact() || needs > self.page_w * 0.9);
         let pill = h_flex()
             .id("notice")
@@ -5290,7 +5344,14 @@ impl Shell {
                 }))
             })
             .child(div().min_w_0().map(|d| if stacked { d.w_full().px(px(4.)).line_height(relative(1.4)) } else { d.truncate() }).child(n.words))
-            .when_some(ask, |d, root| {
+            .when_some(ask, |d, ask| {
+                let Ask::Loose(root) = ask else {
+                    let go = small_pill("links-update", "icons/link.svg", t("Update Links"), Press::Primary, false, theme).on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        this.update_links(cx);
+                    }));
+                    return if stacked { d.child(h_flex().w_full().justify_end().child(go)) } else { d.h(px(hand(NOTICE_H + 8.))).pr(px(6.)).child(go.ml(px(6.))) };
+                };
                 let (yes, no) = (root.clone(), root);
                 let yes = small_pill("loose-move", "icons/image.svg", t("Move to Assets"), Press::Primary, false, theme).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
@@ -7204,7 +7265,7 @@ impl Render for Shell {
                                         s.pan_begins(e);
                                     });
                                 }
-                                if router.update(cx, |s, cx| s.sheet_swipe(e, window, cx) || s.drawer_swipe(e, window, cx)).unwrap_or(false) {
+                                if router.update(cx, |s, cx| s.sheet_swipe(e, window, cx) || s.drawer_swipe(e, window, cx) || s.tab_swipe(e, window, cx)).unwrap_or(false) {
                                     let _ = router.update(cx, |s, _| s.pan = None);
                                     cx.stop_propagation();
                                     return;

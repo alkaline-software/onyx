@@ -7,6 +7,8 @@ pub mod first;
 pub mod fsops;
 mod html;
 pub mod intake;
+pub mod links;
+pub mod names;
 pub mod obsidian;
 mod packs;
 pub mod paths;

@@ -76,6 +76,11 @@ pub(crate) struct Library {
     /// The same in their categories, put there as they are read (`set`), not
     /// at each frame that lists them.
     shelves: Vec<(Shelf, Vec<(PathBuf, FileType)>)>,
+    /// How tall each picture is by its width, with when its file was written as
+    /// it was measured, for an iPhone's gallery; and how often they were read.
+    shapes: HashMap<PathBuf, f32>,
+    measured: HashMap<PathBuf, std::time::SystemTime>,
+    pub reading: usize,
     /// They have been read: none is none, and not none yet.
     pub listed: bool,
     /// The categories open in the card.
@@ -93,6 +98,13 @@ pub(crate) struct Library {
     pub kept: Option<Entity<crate::pictures::Kept>>,
     /// An older `.assets` being moved into `.onyx/assets` (`gather_assets`).
     pub gathering: bool,
+}
+
+impl Library {
+    /// The files, as they were last read.
+    pub(super) fn paths(&self) -> impl Iterator<Item = &PathBuf> {
+        self.files.iter().map(|(file, _)| file)
+    }
 }
 
 /// A file on its way from iCloud: a cloud that breathes on the window's
@@ -135,6 +147,10 @@ impl Library {
         &self.shelves
     }
 
+    pub fn shapes(&self) -> &HashMap<PathBuf, f32> {
+        &self.shapes
+    }
+
     /// How many files there are.
     pub fn count(&self) -> usize {
         self.files.len()
@@ -147,6 +163,7 @@ impl Library {
             found.entry(self.shelf(p)).or_default().push((p.clone(), *of));
         }
         self.files = files;
+        self.reading += 1;
         self.shelves = Shelf::all()
             .filter_map(|shelf| {
                 let mut files = found.remove(&shelf)?;
@@ -276,6 +293,8 @@ impl Shell {
             return;
         };
         self.library.root = root.clone();
+        let (mut shapes, mut measured) = if crate::widgets::in_hand() { (self.library.shapes.clone(), self.library.measured.clone()) } else { Default::default() };
+        let measures = crate::widgets::in_hand();
         let task = cx.background_spawn(async move {
             let files = vault::asset_files(&root)
                 .into_iter()
@@ -284,17 +303,28 @@ impl Shell {
                     (p, of)
                 })
                 .collect::<Vec<_>>();
+            // The size is in a picture's first bytes; one read before and not
+            // written since is not read again.
+            for (path, _) in files.iter().filter(|(_, of)| measures && *of == FileType::Picture) {
+                let Some(at) = std::fs::metadata(path).and_then(|m| m.modified()).ok().filter(|at| measured.get(path) != Some(at) && vault::at_hand(path)) else { continue };
+                measured.insert(path.clone(), at);
+                match crate::sys::picture_size(path) {
+                    Some((w, h)) => shapes.insert(path.clone(), super::contents::upright(w, h)),
+                    None => shapes.remove(path),
+                };
+            }
             // What was drawn of one written since is drawn anew.
             let stale: Vec<PathBuf> = held.into_iter().filter(|(p, at)| std::fs::metadata(p).and_then(|m| m.modified()).ok() != *at).map(|(p, _)| p).collect();
-            (files, stale)
+            (files, stale, shapes, measured)
         });
         cx.spawn(async move |this, cx| {
-            let (files, stale) = task.await;
+            let (files, stale, shapes, measured) = task.await;
             let _ = this.update(cx, |s, cx| {
                 s.hand_covers_stale(&stale, cx);
                 let here: HashSet<&Path> = files.iter().map(|(f, _)| f.as_path()).collect();
                 let gone: Vec<_> = s.library.thumbs.extract_if(|p, _| !here.contains(p.as_path())).filter_map(|(_, square)| square).collect();
                 gone.into_iter().for_each(|square| cx.drop_image(square, None));
+                (s.library.shapes, s.library.measured) = (shapes, measured);
                 s.library.set(files);
                 s.library.listed = true;
                 s.taken_up(cx);
@@ -1127,39 +1157,6 @@ impl Shell {
             file.zoom(step, window, cx);
         }
     }
-
-
-    /// An asset renamed, and the notes' links to it with it: an open
-    /// note's through its editor, from what the editor holds, as one step
-    /// of undo that is written with the note; every other note's file
-    /// written whole (`vault::rename_asset`). What knows the asset by its
-    /// path follows in `rename_entry`.
-    pub(crate) fn rename_asset(&mut self, path: &Path, name: &str, cx: &mut Context<Self>) -> std::io::Result<PathBuf> {
-        let root = self.vault_root().map(Path::to_path_buf).ok_or_else(|| std::io::Error::other("no vault"))?;
-        let new = vault::asset_renamed(path, name)?;
-        if new == path {
-            return Ok(new);
-        }
-        let open: Vec<(usize, PathBuf)> = self.tabs.iter().enumerate().filter(|(_, t)| t.note.is_note()).map(|(i, t)| (i, t.path.clone())).collect();
-        let edits: Vec<(usize, Vec<(std::ops::Range<usize>, String)>)> = open
-            .iter()
-            .map(|(i, note)| {
-                let text = self.tabs[*i].note.text(cx);
-                (*i, vault::relink(&root, note, &text, path, &new))
-            })
-            .filter(|(_, e)| !e.is_empty())
-            .collect();
-        let open_paths: Vec<PathBuf> = open.into_iter().map(|(_, p)| p).collect();
-        crate::trace::stamp("rename begins");
-        vault::rename_asset(&root, path, &new, &open_paths)?;
-        crate::trace::stamp("rename ends");
-        for (i, e) in edits {
-            self.tabs[i].note.edit(e, cx);
-        }
-        self.reread_assets(cx);
-        Ok(new)
-    }
-
 }
 
 /// The container a configuration names, while it is there

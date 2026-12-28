@@ -101,7 +101,7 @@ fn every_system_has_an_installer_name() {
 
 // -- the vault ---------------------------------------------------------------
 
-use onyx_core::vault;
+use onyx_core::{links, vault};
 
 fn a_vault() -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("a temp folder");
@@ -307,6 +307,12 @@ fn names_sort_as_the_file_manager_sorts_them() {
 
 // -- a note as a PDF ------------------------------------------------------
 
+/// A file or a folder of the vault renamed or moved, and every link with it.
+fn go(root: &std::path::Path, from: &std::path::Path, to: &std::path::Path) {
+    links::carry(root, &[(from.to_path_buf(), to.to_path_buf())], &links::folders(root), &[]).unwrap();
+    links::written();
+}
+
 #[test]
 fn renaming_a_pasted_picture_follows_its_link_from_a_folder_with_an_emoji() {
     let dir = a_vault();
@@ -322,9 +328,7 @@ fn renaming_a_pasted_picture_follows_its_link_from_a_folder_with_an_emoji() {
     // so the window knows it for an asset and renames it as one.
     assert_eq!(vault::find_file(Some(r), &note, "../.onyx/assets/Pasted%20image%2020261104135838.png"), Some(old.clone()));
     let new = vault::asset_renamed(&old, "图片1").unwrap();
-    let edits = vault::relink(r, &note, text, &old, &new);
-    assert_eq!(vault::apply_edits(text, &edits), "# 代码📝\n\n一张图片：\n\n![图片1](../.onyx/assets/图片1.png)\n");
-    vault::rename_asset(r, &old, &new, &[]).unwrap();
+    go(r, &old, &new);
     assert_eq!(std::fs::read_to_string(&note).unwrap(), "# 代码📝\n\n一张图片：\n\n![图片1](../.onyx/assets/图片1.png)\n");
 }
 
@@ -354,9 +358,11 @@ fn renaming_an_asset_follows_every_link_to_it() {
     let old = r.join(".onyx/assets/Hawaii plan.pdf");
     let new = vault::asset_renamed(&old, "Oahu (final)").unwrap();
     assert_eq!(new, r.join(".onyx/assets/Oahu (final).pdf"));
-    // The open note's changes, from its own text, while the old file is there.
-    let edits = vault::relink(r, &note, text, &old, &new);
-    vault::rename_asset(r, &old, &new, &[note.clone()]).unwrap();
+    // The open note's changes, from its own text.
+    let moves = [(old.clone(), new.clone())];
+    links::carry(r, &moves, &links::folders(r), &[note.clone()]).unwrap();
+    links::written();
+    let edits = links::Links::after(r, &moves).edits(&note, &note, text);
     assert!(new.is_file() && !old.exists());
     assert_eq!(
         vault::apply_edits(text, &edits),
@@ -401,11 +407,10 @@ fn a_picture_many_notes_show_is_renamed_and_they_follow() {
         std::fs::write(note, "![map](../.onyx/assets/map.png)\n").unwrap();
     }
     let new = vault::asset_renamed(&old, "plan").unwrap();
-    vault::rename_asset(r, &old, &new, &[]).unwrap();
+    links::carry(r, &[(old.clone(), new.clone())], &links::folders(r), &[]).unwrap();
     assert!(new.is_file() && !old.exists());
     let last = vault::asset_renamed(&new, "chart").unwrap();
-    vault::rename_asset(r, &new, &last, &[]).unwrap();
-    vault::links_written();
+    go(r, &new, &last);
     for note in &notes {
         assert_eq!(std::fs::read_to_string(note).unwrap(), "![chart](../.onyx/assets/chart.png)\n");
     }
@@ -415,7 +420,7 @@ fn a_picture_many_notes_show_is_renamed_and_they_follow() {
         use std::os::unix::fs::PermissionsExt as _;
         let may = |mode| std::fs::set_permissions(r.join("Many"), std::fs::Permissions::from_mode(mode)).unwrap();
         may(0o555);
-        let refused = vault::rename_asset(r, &last, &old, &[]);
+        let refused = links::carry(r, &[(last.clone(), old.clone())], &links::folders(r), &[]);
         may(0o755);
         assert!(refused.is_err() && last.is_file() && !old.exists());
     }
@@ -457,22 +462,23 @@ fn moving_notes_and_folders_keeps_every_link_going_where_it_went() {
     let index = r.join("Index.md");
     std::fs::write(&index, "[plan](Trips/Hawaii/Plan.md) [[Trips/Hawaii/Plan]] [[Plan]]\n").unwrap();
     // The folder moves into Archive, the note with it.
-    let open: Vec<std::path::PathBuf> = Vec::new();
-    let moves = vault::move_into(r, &[r.join("Trips")], &r.join("Archive"), &open).unwrap();
+    let moves = vault::planned_moves(&[r.join("Trips")], &r.join("Archive")).unwrap();
     assert_eq!(moves, vec![(r.join("Trips"), r.join("Archive/Trips"))]);
+    go(r, &moves[0].0, &moves[0].1);
     let moved = r.join("Archive/Trips/Hawaii/Plan.md");
     assert_eq!(std::fs::read_to_string(&moved).unwrap(), "![map](../../../.onyx/assets/map.png) [about](../../../about.md) [[Note 2]]\n");
     assert_eq!(std::fs::read_to_string(&index).unwrap(), "[plan](Archive/Trips/Hawaii/Plan.md) [[Archive/Trips/Hawaii/Plan]] [[Plan]]\n");
     // One already there is passed by; a taken name refuses before anything moves.
-    assert!(vault::move_into(r, &[r.join("Index.md")], r, &open).unwrap().is_empty());
+    assert!(vault::planned_moves(&[r.join("Index.md")], r).unwrap().is_empty());
     std::fs::write(r.join("Archive/Index.md"), "").unwrap();
-    assert!(vault::move_into(r, &[index.clone()], &r.join("Archive"), &open).is_err());
+    assert!(vault::planned_moves(&[index.clone()], &r.join("Archive")).is_err());
     assert!(index.is_file());
     // A folder is never put into itself.
-    assert!(vault::move_into(r, &[r.join("Archive")], &r.join("Archive/Trips"), &open).unwrap().is_empty());
+    assert!(vault::planned_moves(&[r.join("Archive")], &r.join("Archive/Trips")).unwrap().is_empty());
     // An open note's changes come from its own text, and its file is left.
     let text = "[plan](Archive/Trips/Hawaii/Plan.md) typed and not saved\n";
-    let edits = vault::relink_moves(r, &index, &index, text, &[(moved.clone(), r.join("Plan.md"))]);
+    std::fs::rename(&moved, r.join("Plan.md")).unwrap();
+    let edits = links::Links::after(r, &[(moved.clone(), r.join("Plan.md"))]).edits(&index, &index, text);
     assert_eq!(vault::apply_edits(text, &edits), "[plan](Plan.md) typed and not saved\n");
 }
 

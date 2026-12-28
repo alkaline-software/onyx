@@ -176,7 +176,7 @@ pub fn relinked(root: &Path, moves: &[(PathBuf, PathBuf)], open: &[PathBuf]) -> 
     if moves.is_empty() {
         return out;
     }
-    vault::links_written();
+    crate::links::written();
     let relink = Relink::new(root, moves);
     let claimed: HashSet<&Path> = moves.iter().map(|(_, to)| to.as_path()).filter(|to| is_note(to)).collect();
     for note in notes(root) {

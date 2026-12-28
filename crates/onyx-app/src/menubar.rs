@@ -627,6 +627,8 @@ impl MenuNote {
     /// A tab for a note, set from the settings. A note the main window has
     /// open too is one text in both (`note.rs`).
     fn make_tab(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Option<Held> {
+        // What a rename a moment ago changes in it is in it.
+        onyx_core::links::settle(&path);
         let read = match vault::read(&path) {
             Ok(text) => text,
             Err(e) => {
@@ -838,12 +840,11 @@ impl MenuNote {
             Said::Drawn => cx.notify(),
             Said::Pressed => self.caret = true,
             // A file renamed from its bar: by the main window when it is
-            // open, which follows its links through the vault; else the
-            // file alone.
+            // open, which says what it refuses; else here, its links with it.
             Said::Rename(file, name) => match main_shell(cx) {
                 Some(shell) => shell.update(cx, |s, cx| s.ask_rename(file, name, cx)),
                 None => {
-                    if let Err(e) = vault::rename(&file, &name) {
+                    if let Err(e) = self.rename_entry(&file, &name, cx) {
                         self.say(crate::shell::name_refused(&file, &name, &e), cx);
                     }
                 }
@@ -917,22 +918,18 @@ impl MenuNote {
         }
     }
 
-    /// A note or a folder takes a new name, what is open of it written
-    /// first, and whatever knows it by its path follows.
+    /// A note, a folder or a file takes a new name, and every link to it with
+    /// it (`shell::links`), what is open here written first, since any note may
+    /// have one; and whatever knows it by its path follows.
     fn rename_entry(&mut self, path: &Path, name: &str, cx: &mut Context<Self>) -> std::io::Result<()> {
-        for i in 0..self.tabs.len() {
-            if self.tabs[i].path.starts_with(path) {
-                self.save_tab(i, cx);
-            }
-        }
-        let to = vault::rename(path, name)?;
+        self.save(cx);
+        let asset = !path.is_dir() && !vault::is_note(path);
+        let to = if asset { vault::asset_renamed(path, name) } else { vault::renamed(path, name) }?;
         if to != path {
             let moves = [(path.to_path_buf(), to)];
+            crate::shell::links::carry(&moves, self.browse.vault.as_deref(), self.main_busy, cx)?;
             crate::file_undo::record(crate::file_undo::Kind::Renamed, moves.to_vec(), cx);
             self.follow_moves(&moves, cx);
-            if let Some(shell) = main_shell(cx).filter(|_| !self.main_busy) {
-                shell.update(cx, |s, cx| s.moved_elsewhere(&moves, cx));
-            }
         }
         Ok(())
     }
@@ -1164,7 +1161,7 @@ impl MenuNote {
         let Some(op) = file_undo::take(again, cx) else { return };
         let ran = match kind {
             Kind::Removed => file_undo::run_removal(&moves, cx),
-            kind => file_undo::run_on_disk(kind, &moves, self.browse.vault.as_deref()),
+            _ => file_undo::run_on_disk(&moves, self.browse.vault.as_deref(), cx),
         };
         file_undo::settle(op, again, ran.is_ok(), cx);
         match ran {
@@ -1798,6 +1795,7 @@ impl MenuNote {
         const FOOT: f32 = 12.;
         let page = NOTE_W - 2. - TREE_W * self.tree_t();
         let col = Col::of(NOTE_W - 2. - TREE_W, false, &SMALL).on(page);
+        let none = Default::default();
         let this = cx.entity().downgrade();
         let tree = self.browse.tree.clone().filter(|_| self.browse.vault.is_some());
         let container = crate::shell::library::container_now();
@@ -1814,6 +1812,8 @@ impl MenuNote {
             look: &self.look,
             fig: &self.home_fig,
             s: SMALL,
+            shapes: (&none, 0),
+            tabs: Default::default(),
             col,
             tall: 0.,
             ground: theme.background,

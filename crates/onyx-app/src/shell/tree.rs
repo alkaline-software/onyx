@@ -4,10 +4,9 @@
 //! dragged over them from the room around them; dragged onto a folder,
 //! or cut and pasted, to move them; and keys to go from row to row.
 //!
-//! A move keeps every link going where it went (`vault::move_into`,
-//! `vault::relink_moves`): the notes moved keep their own links, the
-//! others' links to them follow, and an open note is changed through its
-//! editor, from what it holds, as one step of undo.
+//! A move keeps every link going where it went (`links`): the notes moved
+//! keep their own links, the others' links to them follow, and an open note is
+//! changed through its editor, from what it holds, as one step of undo.
 
 use std::path::{Path, PathBuf};
 
@@ -597,41 +596,26 @@ impl Shell {
         cx.notify();
     }
 
-    /// The move itself (`vault::move_into`), with nothing written down of
-    /// it: an open note's links changed through its editor first, from
-    /// what it holds; what knows a moved thing by its path follows
-    /// (`follow_moves`). Hands back the moves made.
+    /// The move itself, and every link with it (`links`), with nothing
+    /// written down of it. Hands back the moves made.
     fn move_quietly(&mut self, items: Vec<PathBuf>, into: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Result<Vec<(PathBuf, PathBuf)>, String> {
-        let Some(root) = self.vault_root().map(Path::to_path_buf) else { return Ok(Vec::new()) };
+        if self.vault.is_none() {
+            return Ok(Vec::new());
+        }
         let planned = vault::planned_moves(&items, &into).map_err(|e| e.to_string())?;
         if planned.is_empty() {
             return Ok(planned);
         }
-        // Each open note's changes, from its editor, while the files are
-        // still where they were.
-        let open: Vec<(usize, PathBuf)> = self.tabs.iter().enumerate().filter(|(_, t)| t.note.is_note()).map(|(i, t)| (i, t.path.clone())).collect();
-        let edits: Vec<(usize, Vec<(std::ops::Range<usize>, String)>)> = open
-            .iter()
-            .map(|(i, note)| {
-                let text = self.tabs[*i].note.text(cx);
-                (*i, vault::relink_moves(&root, note, &vault::moved_path(note, &planned), &text, &planned))
-            })
-            .filter(|(_, e)| !e.is_empty())
-            .collect();
-        let open_paths: Vec<PathBuf> = open.into_iter().map(|(_, p)| p).collect();
-        let moves = vault::move_into(&root, &items, &into, &open_paths).map_err(|e| e.to_string())?;
-        for (i, e) in edits {
-            self.tabs[i].note.edit(e, cx);
-        }
+        self.carry(&planned, window, cx).map_err(|e| e.to_string())?;
         // The folder moved into opens, so what moved is in sight.
         if let Some(v) = self.vault.as_mut() {
             if into != v.root {
                 v.unfolded.insert(into.clone());
             }
         }
-        self.choice.marked = moves.iter().map(|(_, to)| to.clone()).collect();
-        self.follow_moves(&moves, window, cx);
-        Ok(moves)
+        self.choice.marked = planned.iter().map(|(_, to)| to.clone()).collect();
+        self.save_ui(window);
+        Ok(planned)
     }
 
     /// Everything that knows an entry by its path follows it to where it

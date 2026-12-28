@@ -20,7 +20,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::vault;
 
-use super::contents::{card_ground, entry_at, keep, notes_in, read_faces, rule, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Way, FINGER, MIDDLE, PILES, WIDE};
+use super::contents::{card_ground, entry_at, keep, notes_in, read_faces, rule, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Tab, Way, FINGER, MIDDLE, PHONE, PILES};
 use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
@@ -101,6 +101,8 @@ pub(crate) struct Home {
     stands: Option<(bool, PathBuf)>,
     /// Where each container's own button stands in the list.
     more_at: RefCell<HashMap<PathBuf, Rc<Cell<Bounds<Pixels>>>>>,
+    /// A finger is on its way sideways over the three pages (`tab_swipe`).
+    tab_swipe: bool,
     title_at: Rc<Cell<Bounds<Pixels>>>,
     /// The title's name in the strip, once the page has gone up under it.
     small_at: Rc<Cell<Bounds<Pixels>>>,
@@ -150,8 +152,12 @@ impl Shell {
 
     // -- the page -----------------------------------------------------------
 
-    fn front_sizes() -> &'static Sizes {
-        if in_hand() { &FINGER } else { &PILES }
+    fn front_sizes(&self) -> &'static Sizes {
+        match (in_hand(), self.compact) {
+            (true, true) => &PHONE,
+            (true, false) => &FINGER,
+            _ => &PILES,
+        }
     }
 
     /// Whether a folder of the vault has folders in it.
@@ -161,6 +167,9 @@ impl Shell {
 
     /// Whether the page showing is the assets'.
     fn on_assets(&self) -> bool {
+        if self.front_sizes().tabs && self.home.folder().is_none() && self.home.tab() == Tab::Assets {
+            return true;
+        }
         self.home.folder().is_some_and(|f| self.vault_root().is_some_and(|r| f == vault::assets(r)))
     }
 
@@ -178,7 +187,7 @@ impl Shell {
     /// Whether the names on the page showing are those of piles and sheets,
     /// which are in the words' face; the assets' are not.
     pub(super) fn names_on_piles(&self) -> bool {
-        Self::front_sizes().piles.is_some() && !self.on_assets()
+        self.front_sizes().piles.is_some() && !self.on_assets()
     }
 
     /// The files whose covers the page keeps, and those of them written since.
@@ -193,21 +202,26 @@ impl Shell {
     }
 
     fn front_col(&self) -> Col {
-        Col::of(if self.compact { f32::from(self.room.width) } else { self.page_w }, self.compact, Self::front_sizes())
+        Col::of(if self.compact { f32::from(self.room.width) } else { self.page_w }, self.compact, self.front_sizes())
     }
 
     /// The page as it is drawn now, for `f`.
     fn front<R>(&self, cx: &mut Context<Self>, f: impl FnOnce(&Front, &mut Context<Self>) -> R) -> R {
         let theme = cx.theme().clone();
-        let s = Self::front_sizes();
+        let s = self.front_sizes();
+        self.home.has_tabs(s.tabs);
+        if let Some(root) = self.vault_root().filter(|_| s.tabs) {
+            self.home.assets_are_a_tab(&vault::assets(root));
+        }
+        let pile = s.piles.unwrap_or(super::contents::WIDE);
         let size = match self.rename_at {
             NameAt::Vault => s.name_px(),
             _ if self.rename == self.home.folder() => s.head_px(),
             // A folder's under its pile, and a note's on its sheet.
             _ if self.names_on_piles() => match self.rename.as_deref().filter(|p| vault::is_note(p)) {
                 // On its slip where the page has folders, and else on its sheet.
-                Some(note) => WIDE.title_px(note.parent().is_some_and(|up| self.has_folders(up))),
-                None => WIDE.name_px(),
+                Some(note) => pile.title_px(s.tabs && self.home.folder().is_none() || note.parent().is_some_and(|up| self.has_folders(up))),
+                None => pile.name_px(),
             },
             _ if self.on_assets() => s.tile_px(),
             _ => s.text_px(),
@@ -223,6 +237,8 @@ impl Shell {
             kept: kept_place(self.vault_root(), container.as_deref()),
             read: self.vault_root().and_then(|r| self.hand.reads.of(r)),
             assets: Some((self.library.shelves(), self.library.count(), self.library.listed)),
+            shapes: (self.library.shapes(), self.library.reading),
+            tabs: Default::default(),
             drawing: Some(&drawing),
             // An iPhone's title row greets.
             greeting: (!self.compact).then(|| greeting(&self.user_name)),
@@ -242,7 +258,7 @@ impl Shell {
             coming: self.fetching.clone(),
             naming: RefCell::new(naming),
             faces: Some(&self.hand.faces),
-            tools: if s.piles.is_some() { self.tools_w(cx) + 24. } else { 0. },
+            tools: if s.piles.is_some() && !s.tabs { self.tools_w(cx) + 24. } else { 0. },
             drags: (!in_hand()).then_some(&drag),
             title_at: self.hand.title_at.clone(),
             named: &self.hand.named,
@@ -257,7 +273,11 @@ impl Shell {
 
     pub(super) fn render_home(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         if self.vault.is_some() {
-            let page = self.front(cx, |front, cx| front.render(window, cx));
+            let tabs = self.front_sizes().tabs.then(|| self.front_tabs(cx));
+            let page = self.front(cx, |front, cx| {
+                *front.tabs.borrow_mut() = tabs;
+                front.render(window, cx)
+            });
             self.read_faces(cx);
             return if in_hand() { page } else { div().size_full().relative().child(page).children(self.home_tools(cx)).into_any_element() };
         }
@@ -282,6 +302,50 @@ impl Shell {
             (t("Choose a container to start."), h_flex().flex_wrap().justify_center().gap(px(8.)).child(choose).child(obsidian))
         };
         self.front(cx, |front, cx| front.before(words, does, window, cx))
+    }
+
+    /// The names of an iPhone's three pages, the one showing on a plate.
+    fn front_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
+        let options = Tab::ALL.map(|tab| (tab.key(), tab.icon(), tab.title().into())).to_vec();
+        self.motion.segmented("front-tabs", options, self.home.tab().key(), true, Rc::new(|this: &mut Self, key, window, cx| {
+            swallow_click(window, cx);
+            this.turn_front(Tab::of(key), window, cx);
+        }), cx)
+    }
+
+    fn turn_front(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
+        if tab == self.home.tab() {
+            return;
+        }
+        self.finish_rename(false, window, cx);
+        self.unstand();
+        self.home.turn_to(tab);
+        self.save_ui(window);
+        cx.notify();
+    }
+
+    /// A finger drawn sideways over the three goes to the one beside it, once
+    /// however far it goes. True for all of its way, which scrolls nothing.
+    pub(super) fn tab_swipe(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if !self.front_sizes().tabs || e.source != ScrollSource::Touch {
+            return false;
+        }
+        if e.touch_phase == TouchPhase::Started {
+            let d = e.delta.pixel_delta(px(20.));
+            let covered = self.sidebar_open || self.hand.sheet_open || self.menus.open.is_some() || self.search_open || self.settings_in || self.rename.is_some() || self.scrollers.covers();
+            self.hand.tab_swipe = !covered && self.hand_home() && self.vault.is_some() && self.home.folder().is_none() && self.home.turn().is_none() && f32::from(d.x).abs() > 1.2 * f32::from(d.y).abs();
+            if self.hand.tab_swipe {
+                if let Some(tab) = self.home.tab().beside(if d.x < px(0.) { 1 } else { -1 }) {
+                    self.turn_front(tab, window, cx);
+                }
+            }
+        }
+        let own = self.hand.tab_swipe;
+        if own && matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.hand.tab_swipe = false;
+            self.end_fling(e.position, window, cx);
+        }
+        own
     }
 
     /// What the frame just built asked for its sheets, read (`contents::read_faces`).
@@ -356,7 +420,7 @@ impl Shell {
             }
             return;
         }
-        let stops = self.front(cx, |front, _| front.stops());
+        let stops = self.front(cx, |front, cx| front.stops(cx));
         let at = self.hand.stands.as_ref().and_then(|(card, path)| stops.iter().position(|s| s.card == *card && s.path == *path));
         if let Some(way) = way {
             cx.stop_propagation();
@@ -464,8 +528,9 @@ impl Shell {
     pub(super) fn hand_title(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let y = |of: &Option<PathBuf>| -f32::from(self.home.scroll(of).offset().y);
-        let piles = Self::front_sizes().piles;
-        let garden = if piles.is_some() { 12. } else { self.front_col().garden(Self::front_sizes()) + if self.compact { 0. } else { 16. } };
+        let sizes = self.front_sizes();
+        let piles = sizes.piles.filter(|_| !sizes.tabs);
+        let garden = if sizes.tabs { self.home.title_y() - 8. } else if piles.is_some() { 12. } else { self.front_col().garden(sizes) + if self.compact { 0. } else { 16. } };
         let home = if self.vault.is_some() { passed_title(y(&None), garden) } else { 0. };
         // How far each page is in front, while one turns to the other.
         let at = self.home.folder().filter(|_| self.vault.is_some());
@@ -759,7 +824,7 @@ impl Shell {
         self.hand.places = self.places();
         // From the title, or from its name in the strip once that has it.
         let (title, small) = (self.hand.title_at.get(), self.hand.small_at.get());
-        let gone = passed_title(-f32::from(self.home.scroll(&None).offset().y), self.front_col().garden(Self::front_sizes()) + 16.) > 0.5;
+        let gone = passed_title(-f32::from(self.home.scroll(&None).offset().y), self.front_col().garden(self.front_sizes()) + 16.) > 0.5;
         self.hand.sheet_from = if gone && !self.compact { small } else { title };
         // From its top, or where that leaves the one showing out of sight, with
         // that a row past the middle at most.

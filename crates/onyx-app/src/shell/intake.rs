@@ -463,6 +463,7 @@ impl Shell {
         for (i, e) in edits {
             self.tabs[i].note.edit(e, cx);
         }
+        self.names_moved(&done.moves, cx);
         self.follow_moves(&done.moves, window, cx);
         self.reread_assets(cx);
         Some(done)
@@ -704,13 +705,14 @@ impl Shell {
     /// kept nothing in: moved only if the person says so.
     fn ask_loose(&mut self, root: &Path, n: usize, cx: &mut Context<Self>) {
         let words = count(n, "{n} file in this vault is not in its assets.", "{n} files in this vault are not in its assets.");
-        self.notice_of(Notice { ask: Some(root.to_path_buf()), ..Notice::quiet(words, "icons/image.svg") }, cx);
+        self.notice_of(Notice { ask: Some(super::Ask::Loose(root.to_path_buf())), ..Notice::quiet(words, "icons/image.svg") }, cx);
     }
 
     /// The answer: moved now and from now on, or left, now and from now on.
     /// The vault's menu has Move Files to Assets for a change of mind.
     pub(super) fn loose_answered(&mut self, root: &Path, yes: bool, cx: &mut Context<Self>) {
         self.notice = None;
+        self.asked_again(cx);
         let mut ui = UiState::load();
         ui.files_kept.retain(|p| p != root);
         ui.files_left.retain(|p| p != root);

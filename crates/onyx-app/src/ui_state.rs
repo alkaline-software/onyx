@@ -106,6 +106,10 @@ pub struct UiState {
     /// Which card the sidebar has open: `notes` or `assets`.
     #[serde(default)]
     pub side_view: Option<String>,
+    /// Which of the three pages of a vault an iPhone shows: `recent`, `folders`
+    /// or `assets`.
+    #[serde(default)]
+    pub front_tab: Option<String>,
 }
 
 fn file() -> std::path::PathBuf {

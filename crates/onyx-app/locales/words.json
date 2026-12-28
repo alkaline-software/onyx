@@ -3238,5 +3238,122 @@
     "fr": "Celui du système",
     "de": "Vom System",
     "es": "El del sistema"
+  },
+  "“{old}” is now “{new}”.": {
+    "zh-Hans": "“{old}”已改名为“{new}”。",
+    "zh-Hant": "「{old}」已改名為「{new}」。",
+    "ja": "「{old}」の名前は「{new}」になりました。",
+    "ko": "“{old}”의 이름이 “{new}”(으)로 바뀌었습니다.",
+    "fr": "« {old} » s’appelle maintenant « {new} ».",
+    "de": "„{old}“ heißt jetzt „{new}“.",
+    "es": "«{old}» ahora se llama «{new}»."
+  },
+  "“{name}” was moved.": {
+    "zh-Hans": "“{name}”已换了位置。",
+    "zh-Hant": "「{name}」已換了位置。",
+    "ja": "「{name}」の場所が変わりました。",
+    "ko": "“{name}”의 위치가 바뀌었습니다.",
+    "fr": "« {name} » a été déplacé.",
+    "de": "„{name}“ wurde verschoben.",
+    "es": "«{name}» se movió."
+  },
+  "{n} names were changed outside Onyx.": {
+    "zh-Hans": "{n} 个名称在 Onyx 之外被改动。",
+    "zh-Hant": "{n} 個名稱在 Onyx 之外被改動。",
+    "ja": "{n}個の名前が Onyx の外で変更されました。",
+    "ko": "이름 {n}개가 Onyx 밖에서 바뀌었습니다.",
+    "fr": "{n} noms ont changé hors d’Onyx.",
+    "de": "{n} Namen wurden außerhalb von Onyx geändert.",
+    "es": "{n} nombres cambiaron fuera de Onyx."
+  },
+  "{n} link still says the old name.": {
+    "zh-Hans": "{n} 个链接仍是旧名称。",
+    "zh-Hant": "{n} 個連結仍是舊名稱。",
+    "ja": "リンク{n}個が古い名前のままです。",
+    "ko": "링크 {n}개가 아직 옛 이름입니다.",
+    "fr": "{n} lien porte encore l’ancien nom.",
+    "de": "{n} Link nennt noch den alten Namen.",
+    "es": "{n} enlace aún tiene el nombre anterior."
+  },
+  "{n} links still say the old name.": {
+    "zh-Hans": "{n} 个链接仍是旧名称。",
+    "zh-Hant": "{n} 個連結仍是舊名稱。",
+    "ja": "リンク{n}個が古い名前のままです。",
+    "ko": "링크 {n}개가 아직 옛 이름입니다.",
+    "fr": "{n} liens portent encore l’ancien nom.",
+    "de": "{n} Links nennen noch den alten Namen.",
+    "es": "{n} enlaces aún tienen el nombre anterior."
+  },
+  "{n} link still leads to its old place.": {
+    "zh-Hans": "{n} 个链接仍指向旧位置。",
+    "zh-Hant": "{n} 個連結仍指向舊位置。",
+    "ja": "リンク{n}個が古い場所を指したままです。",
+    "ko": "링크 {n}개가 아직 옛 위치를 가리킵니다.",
+    "fr": "{n} lien mène encore à l’ancien endroit.",
+    "de": "{n} Link führt noch an den alten Ort.",
+    "es": "{n} enlace aún lleva al lugar anterior."
+  },
+  "{n} links still lead to its old place.": {
+    "zh-Hans": "{n} 个链接仍指向旧位置。",
+    "zh-Hant": "{n} 個連結仍指向舊位置。",
+    "ja": "リンク{n}個が古い場所を指したままです。",
+    "ko": "링크 {n}개가 아직 옛 위치를 가리킵니다.",
+    "fr": "{n} liens mènent encore à l’ancien endroit.",
+    "de": "{n} Links führen noch an den alten Ort.",
+    "es": "{n} enlaces aún llevan al lugar anterior."
+  },
+  "{n} link still says an old name.": {
+    "zh-Hans": "{n} 个链接仍是旧名称。",
+    "zh-Hant": "{n} 個連結仍是舊名稱。",
+    "ja": "リンク{n}個が古い名前のままです。",
+    "ko": "링크 {n}개가 아직 옛 이름입니다.",
+    "fr": "{n} lien porte encore un ancien nom.",
+    "de": "{n} Link nennt noch einen alten Namen.",
+    "es": "{n} enlace aún tiene un nombre anterior."
+  },
+  "{n} links still say the old names.": {
+    "zh-Hans": "{n} 个链接仍是旧名称。",
+    "zh-Hant": "{n} 個連結仍是舊名稱。",
+    "ja": "リンク{n}個が古い名前のままです。",
+    "ko": "링크 {n}개가 아직 옛 이름입니다.",
+    "fr": "{n} liens portent encore les anciens noms.",
+    "de": "{n} Links nennen noch die alten Namen.",
+    "es": "{n} enlaces aún tienen los nombres anteriores."
+  },
+  "Update Links": {
+    "zh-Hans": "更新链接",
+    "zh-Hant": "更新連結",
+    "ja": "リンクを更新",
+    "ko": "링크 업데이트",
+    "fr": "Mettre à jour les liens",
+    "de": "Links aktualisieren",
+    "es": "Actualizar enlaces"
+  },
+  "Recent": {
+    "zh-Hans": "最近",
+    "zh-Hant": "最近",
+    "ja": "最近",
+    "ko": "최근",
+    "fr": "Récents",
+    "de": "Zuletzt",
+    "es": "Recientes"
+  },
+  "Earlier": {
+    "zh-Hans": "更早",
+    "zh-Hant": "更早",
+    "ja": "それ以前",
+    "ko": "이전",
+    "fr": "Plus tôt",
+    "de": "Früher",
+    "es": "Anteriores"
+  },
+  "Previous 7 Days": {
+    "zh-Hans": "过去 7 天",
+    "zh-Hant": "過去 7 天",
+    "ja": "過去7日間",
+    "ko": "지난 7일",
+    "fr": "7 derniers jours",
+    "de": "Letzte 7 Tage",
+    "es": "7 días anteriores"
   }
 }

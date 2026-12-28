@@ -32,9 +32,12 @@ use onyx_core::preview::FileType;
 use onyx_core::shelves::Shelf;
 use onyx_core::vault::{self, Entry};
 
+mod pages;
 mod piles;
 
+pub(crate) use pages::Tab;
 pub(super) use piles::MIDDLE;
+pub(in crate::shell) use piles::upright;
 pub(crate) use piles::{read_faces, Faces, Pile, LITTLE, WIDE};
 
 use super::library::{shelf_icon, shelf_title, vault_badge, vault_name, Folds, Listed};
@@ -69,8 +72,11 @@ pub(crate) struct Sizes {
     /// under it, and the greeting where that has a line.
     low: bool,
     /// What the folders are measured by where they are piles of paper
-    /// (`piles.rs`): on a Mac, in both its windows.
+    /// (`piles.rs`): on a Mac, in both its windows, and on an iPhone.
     pub piles: Option<Pile>,
+    /// Whether the vault's own page is three under one head (`pages.rs`): on
+    /// an iPhone.
+    pub tabs: bool,
     under: f32,
     greet: Line,
     /// The title: the room over its two lines, between them and under them,
@@ -127,6 +133,7 @@ pub(crate) const FINGER: Sizes = Sizes {
     two: 560.,
     low: false,
     piles: None,
+    tabs: false,
     under: 8.,
     greet: Line(24., 42.),
     title: [9., 7., 11.],
@@ -160,6 +167,9 @@ pub(crate) const FINGER: Sizes = Sizes {
     say: 17.,
 };
 
+/// An iPhone's.
+pub(crate) const PHONE: Sizes = Sizes { piles: Some(piles::HAND), tabs: true, small: 14., heading: Line(15., 34.), ..FINGER };
+
 /// A pointer's.
 pub(crate) const POINTER: Sizes = Sizes {
     side: 20.,
@@ -169,6 +179,7 @@ pub(crate) const POINTER: Sizes = Sizes {
     two: 520.,
     low: false,
     piles: None,
+    tabs: false,
     under: 6.,
     greet: Line(20., 34.),
     title: [7., 5., 8.],
@@ -342,6 +353,7 @@ struct Last {
 #[derive(Clone, Default, PartialEq)]
 pub(crate) struct Read {
     times: HashMap<PathBuf, SystemTime>,
+    /// All of them, those written last first.
     last: Vec<Last>,
     /// The note written last in each folder, at any depth.
     newest: HashMap<PathBuf, PathBuf>,
@@ -367,11 +379,7 @@ impl Read {
         let mut newest: Vec<(&PathBuf, SystemTime)> = times.iter().map(|(p, at)| (p, *at)).collect();
         // The newest first; of one time, by name, so none change places.
         let order = |a: &(&PathBuf, SystemTime), b: &(&PathBuf, SystemTime)| b.1.cmp(&a.1).then_with(|| a.0.cmp(b.0));
-        if newest.len() > LAST {
-            newest.select_nth_unstable_by(LAST - 1, order);
-            newest.truncate(LAST);
-        }
-        newest.sort_by(order);
+        newest.sort_unstable_by(order);
         let last = newest
             .into_iter()
             .map(|(path, at)| {
@@ -465,6 +473,15 @@ pub(crate) struct Page {
     on_row: Rc<Cell<bool>>,
     /// The cards' row, where it goes sideways.
     cards: ScrollHandle,
+    /// Which of an iPhone's three shows, whether the page has them, where
+    /// each was left, where the title and the names stood when last drawn,
+    /// and the assets as last laid (`pages.rs`).
+    tab: Cell<Tab>,
+    tabbed: Cell<bool>,
+    tabs: [ScrollHandle; 3],
+    title_y: Cell<f32>,
+    head_tall: Cell<f32>,
+    gallery: RefCell<pages::Laid>,
     /// How many notes each folder drawn holds at any depth, counted once a
     /// tree (`tree_changed`).
     counts: RefCell<HashMap<PathBuf, usize>>,
@@ -477,6 +494,11 @@ pub(crate) struct Page {
 type Order = Rc<(Vec<usize>, Vec<usize>)>;
 
 impl Page {
+    /// As it was left: which of an iPhone's three pages showed.
+    pub fn left_at(tab: Tab) -> Self {
+        Self { tab: Cell::new(tab), ..Self::default() }
+    }
+
     /// A folder's page, or the vault's own.
     pub fn go(&self, to: Option<PathBuf>) {
         // One gone into stands at its top.
@@ -572,7 +594,15 @@ impl Page {
         self.tree_changed();
     }
 
+    /// Whether the vault's own page is an iPhone's three.
+    pub fn has_tabs(&self, has: bool) {
+        self.tabbed.set(has);
+    }
+
     pub(super) fn scroll(&self, of: &Option<PathBuf>) -> ScrollHandle {
+        if of.is_none() && self.tabbed.get() {
+            return self.tabs[self.tab.get() as usize].clone();
+        }
         self.scrolls.borrow_mut().entry(of.clone()).or_default().clone()
     }
 
@@ -835,6 +865,11 @@ pub(crate) struct Front<'a> {
     /// The vault's assets in their categories, how many there are and whether
     /// they have been listed yet; none where the notes are shown alone.
     pub assets: Option<(Listed<'a>, usize, bool)>,
+    /// How tall each picture among them is by its width, where that is known,
+    /// and which reading of them this is.
+    pub shapes: (&'a HashMap<PathBuf, f32>, usize),
+    /// The names of an iPhone's three, drawn by the window whose they are.
+    pub tabs: RefCell<Option<AnyElement>>,
     /// A picture that is a drawing (SVG), whole in a box of this width and height.
     pub drawing: Option<&'a dyn Fn(&Path, f32, f32) -> AnyElement>,
     /// Whom the page greets, where no title row does.
@@ -941,6 +976,9 @@ impl Front<'_> {
     /// The vault's own page, or a folder's.
     fn notes_page(&self, at: &Option<PathBuf>, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
         let Some(tree) = self.tree else { return div().into_any_element() };
+        if self.s.tabs && at.is_none() {
+            return self.tabs_page(shows, window, cx);
+        }
         if self.s.piles.is_some() {
             return self.piles_page(at, shows, window, cx);
         }
@@ -1073,12 +1111,17 @@ impl Front<'_> {
     /// and its bar, but on an iPhone's own page of a vault, whose cards run to
     /// the screen's edge, where the bar would lie on them.
     fn stand(&self, of: &Path, out: Vec<AnyElement>, tall: f32, scroll: &ScrollHandle, folder: bool) -> AnyElement {
+        self.stand_under(of, out, tall, scroll, folder, 0.)
+    }
+
+    /// The same under something that stays at its top, so tall.
+    fn stand_under(&self, of: &Path, out: Vec<AnyElement>, tall: f32, scroll: &ScrollHandle, folder: bool, top: f32) -> AnyElement {
         let name: SharedString = format!("{}-page-{}", self.key, of.display()).into();
         div()
             .size_full()
             .relative()
             .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).child(div().relative().w_full().h(px(tall + self.foot + self.s.row / 2.)).children(out)))
-            .child(edge_fade(scroll, self.ground, true, px(0.)))
+            .child(div().absolute().left_0().right_0().top(px(top)).h(px(0.)).child(edge_fade(scroll, self.ground, true, px(0.))))
             .child(self.fades())
             // With nothing over the foot (the keyboard out) what is cut there fades
             // as at any edge; an iPhone's page goes on under its keyboard.
@@ -1332,7 +1375,7 @@ impl Front<'_> {
             .children(back)
             .child(icon)
             .child(div().flex_1().min_w_0().flex().child(self.words(self.look.styled_at(name, theme.foreground, FontWeight::BOLD), field, s.head)))
-            .when(folder && s.piles.is_none(), |d| d.child(self.new_folder(theme)))
+            .when(folder && (s.piles.is_none() || s.tabs), |d| d.child(self.new_folder(theme)))
             .into_any_element()
     }
 
@@ -1543,7 +1586,7 @@ pub(crate) struct Stop {
 
 impl Front<'_> {
     /// Everywhere the keys can stand on the page showing.
-    pub fn stops(&self) -> Vec<Stop> {
+    pub fn stops(&self, cx: &App) -> Vec<Stop> {
         let Some(tree) = self.tree else { return Vec::new() };
         let asked = self.page.folder();
         let (s, col) = (&self.s, &self.col);
@@ -1559,6 +1602,9 @@ impl Front<'_> {
             return out;
         }
         let at = standing(tree, asked);
+        if s.tabs && at.is_none() {
+            return self.tab_stops(cx);
+        }
         if s.piles.is_some() {
             return self.pile_stops(&at);
         }
@@ -1580,7 +1626,7 @@ impl Front<'_> {
     /// The page moved as little as has the keys' place in sight.
     pub fn show(&self, stop: &Stop) {
         // The assets' shelf stands still at the window's foot.
-        if self.s.piles.is_some() && self.assets_dir().as_ref() == Some(&stop.path) {
+        if self.s.piles.is_some() && !self.s.tabs && self.assets_dir().as_ref() == Some(&stop.path) {
             return;
         }
         let at = if self.page.folder().is_some() && self.page.folder() == self.assets_dir() { self.assets_dir() } else { self.tree.and_then(|t| standing(t, self.page.folder())) };
@@ -1709,9 +1755,9 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let notes: Vec<PathBuf> = (0..9).map(|i| note(&dir, &format!("n{i}.md"), &format!("# n{i}\n\nwords {i}"), 1000 - i * 100)).collect();
         let read = Read::of(&notes, None, None);
-        let names = |r: &Read| r.last.iter().map(|l| vault::title(&l.path)).collect::<Vec<_>>();
+        let names = |r: &Read| r.last.iter().take(6).map(|l| vault::title(&l.path)).collect::<Vec<_>>();
         assert_eq!(names(&read), ["n8", "n7", "n6", "n5", "n4", "n3"]);
-        assert_eq!(read.times.len(), 9);
+        assert_eq!((read.times.len(), read.last.len()), (9, 9));
         // One written since, by itself: it comes first, the rest as they were.
         note(&dir, "n0.md", "new words", 0);
         let gone = dir.join("n8.md");

@@ -10,7 +10,7 @@
 6. **Champagne gold.** A new icon and accent, seven accents to choose from, and new icons and cursors.
 7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
 8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
-9. **A new front page.** The vault's name is its title: press it for every vault in every container. On the Mac each folder is a pile of paper with the note you wrote last on top, its words and its picture showing; on iPad and iPhone a garden stands over the notes you wrote last, your folders and your notes. Search and New Note are always at hand.
+9. **A new front page.** The vault's name is its title: press it for every vault in every container. On the Mac each folder is a pile of paper with the note you wrote last on top, its words and its picture showing; on iPhone it is three pages, Recent, Folders and Assets, a swipe apart; on iPad a garden stands over the notes you wrote last, your folders and your notes. Search and New Note are always at hand.
 10. **Assets at a glance.** Every file of a vault as it looks, pictures whole and documents by their first page, on one open page, and some of them on a shelf under the Mac's front page.
 11. **Notes as they read, on the front page.** Lists, tasks, tables and code show as they do in the note, in the menu bar note too.
 12. **Hide what is private.** A folder, note or file can keep its contents off the front page, from its menu.
@@ -20,6 +20,7 @@
 16. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
 17. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
 18. **Settings in four sections.** General, Fonts, Writing and About, laid out as in every Alkaline app: the size of your words and of code stands at each font, and the login, menu bar and file browser are in General.
+19. **Links follow a rename.** Rename a note or a folder and every link to it follows, in every note; for one renamed in another app, Onyx offers to update them.
 
 **Fixes**
 

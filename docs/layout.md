@@ -21,16 +21,19 @@ crates/onyx-core/          everything without a window
   src/obsidian.rs            an Obsidian container copied as an Onyx one: its vaults told, its attachment settings read, every link followed
   src/shelves.rs             the assets' own folders, one a category and one for what nothing uses, and what is out of its place
   src/uses.rs                every place in the notes that leads to a file, and every file they lead to
+  src/links.rs               every link kept going where it went, as files are renamed and moved
+  src/names.rs               what each file is called and its number on the disk, to know one renamed by another app
   src/html.rs                the links in a note's HTML
   src/preview.rs             what a file of a vault is, by its name, and a picture's size
   src/bin/onyx-core.rs       paths | config | update | vault <folder> [new <name>] | obsidian <container> [<where to>] | trash <path>
-  tests/core.rs, tests/kept.rs
+  tests/core.rs, tests/links.rs, tests/kept.rs
 crates/onyx-app/           the window
   src/main.rs                menus, key bindings, the main window, the probe's variables
   src/shell.rs               the frame, the sidebar (the vault's tree), the strip, the vault's page, a note's life, the tabs
   src/shell/tree.rs          the notes' tree as a list to work in: the rows chosen, the keys, moves, the file chosen, ⌘Z on the files
   src/shell/editing.rs       the buttons at the ends of the tabs' row, and the Editing Tools: under it, at an iPad's foot, over a phone's keyboard
-  src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab, a rename that follows its links
+  src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab
+  src/shell/links.rs         the links as files are renamed or moved in either window, and the notice for those renamed elsewhere
   src/shell/places.rs        the sidebar's card before there is a vault
   src/shell/home.rs          the vault's page in the main window: what it is drawn from and what it asks for, Search and New Note over its foot or on a Mac's title line, what its sheets show read, the keys on it, the list of every container's vaults
   src/shell/obsidian.rs      From Obsidian…: its window, the two folders and the arrow between them, what could not be copied
