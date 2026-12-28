@@ -755,7 +755,8 @@ impl Shell {
                     .my(px(6.))
                     .child(div().id(if from { "obsidian-vaults" } else { "obsidian-vaults-to" }).size_full().overflow_y_scroll().track_scroll(scroll).child(v_flex().children(rows)))
                     .child(super::edge_fade(scroll, ground, true, px(0.)))
-                    .child(super::edge_fade(scroll, ground, false, px(0.))),
+                    .child(super::edge_fade(scroll, ground, false, px(0.)))
+                    .vertical_scrollbar(scroll),
             )
             .into_any_element()
     }

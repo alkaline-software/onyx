@@ -188,7 +188,7 @@ impl Front<'_> {
     }
 
     /// The vault's own page, with the one of the three that shows.
-    pub(super) fn tabs_page(&self, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
+    pub(super) fn tabs_page(&self, shows: bool, cx: &mut App) -> AnyElement {
         let Some(tree) = self.tree else { return div().into_any_element() };
         let theme = cx.theme().clone();
         let scroll = self.page.scroll(&None);
@@ -224,7 +224,7 @@ impl Front<'_> {
             }
             let writes = self.root().is_some_and(|r| self.naming.borrow().as_ref().is_some_and(|(p, _)| p == r));
             let beside = (!head.over && !writes).then(|| self.garden_beside(cx, &theme));
-            out.push(div().absolute().left_0().w_full().top(px(head.title)).h(px(self.s.title_h())).children(beside).child(self.title(shows, window, cx)).into_any_element());
+            out.push(div().absolute().left_0().w_full().top(px(head.title)).h(px(self.s.title_h())).children(beside).child(self.title(shows, cx)).into_any_element());
         }
         let y = -f32::from(scroll.offset().y);
         let pinned = y > head.tabs - PINNED;
@@ -258,7 +258,7 @@ impl Front<'_> {
     }
 
     fn day_heading(&self, y: f32, words: &str, theme: &Theme) -> AnyElement {
-        div().absolute().left_0().w_full().top(px(y)).h(px(DAY)).child(self.heading(self.col.left, self.col.wide, words, false, theme)).into_any_element()
+        div().absolute().left_0().w_full().top(px(y)).h(px(DAY)).child(self.heading(words, theme)).into_any_element()
     }
 
     /// What a page with nothing in it says, and where it ends.
@@ -581,7 +581,7 @@ mod tests {
         let day = Duration::from_secs(86_400);
         let notes: Vec<Last> = [0, 0, 1, 3, 5, 40, 400].iter().enumerate().map(|(i, ago)| Last { path: format!("/v/{i}.md").into(), at: SystemTime::now() - day * *ago }).collect();
         let col = Col::of(402., true, &PHONE);
-        let (days, end) = days(&notes, PHONE.piles.as_ref().unwrap(), &col, 100.);
+        let (days, end) = days(&notes, &PHONE.piles, &col, 100.);
         assert_eq!(days.iter().map(|(d, first, g)| (*d, *first, g.count)).collect::<Vec<_>>(), [(Day::Today, 0, 2), (Day::Yesterday, 2, 1), (Day::Week, 3, 2), (Day::Earlier, 5, 2)]);
         assert!(days.windows(2).all(|w| w[1].2.y - DAY >= w[0].2.end()) && end >= days[3].2.end());
     }

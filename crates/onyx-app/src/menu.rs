@@ -698,7 +698,8 @@ fn second<V: 'static>(m: &Menu, of: Option<(usize, SharedString, SharedString, V
         .when(moving, |d| d.child(crate::widgets::next_frame()))
         .child(lists)
         .child(crate::shell::edge_fade(&scroll, theme.popover, true, px(0.)))
-        .child(crate::shell::edge_fade(&scroll, theme.popover, false, px(hand(9.))));
+        .child(crate::shell::edge_fade(&scroll, theme.popover, false, px(hand(9.))))
+        .vertical_scrollbar(&scroll);
     Some(anchored().position(point(x, px(top))).anchor(corner).snap_to_window_with_margin(crate::widgets::float_margin(8.)).child(more).into_any_element())
 }
 

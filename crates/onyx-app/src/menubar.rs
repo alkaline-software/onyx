@@ -1875,7 +1875,7 @@ impl MenuNote {
                 }
                 this.start_vault(cx);
             }));
-            return front.before(words, go, window, cx);
+            return front.before(words, go, cx);
         }
         let page = front.render(window, cx);
         contents::read_faces(&self.faces, self.browse.vault.as_deref(), || None, |s: &mut Self| s.faces.get_mut(), cx);

@@ -1,4 +1,4 @@
-//! The page as a Mac's main window has it: each folder a pile of paper with
+//! The page as a Mac and an iPad have it: each folder a pile of paper with
 //! the note written last on top, as wide as the window has room for; the notes
 //! in no folder slips lying on the page, read at a glance; and at the window's
 //! foot, whatever the page has been scrolled to, the shelf of the assets, which
@@ -23,7 +23,7 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(crate) struct Pile {
     /// A folder's own heading's top, and the room under it.
-    top: f32,
+    pub(super) top: f32,
     under_title: f32,
     /// The garden beside the vault's name, how tall; and the greeting's line under
     /// them: the room over it, how tall it is and the room under it.
@@ -56,6 +56,9 @@ pub(crate) struct Pile {
     slip_gap: f32,
     slip_in: (f32, f32),
     slip_picture: f32,
+    /// On the assets' shelf: the least room their name has, its size and its
+    /// icon's.
+    shelf: (f32, f32, f32),
 }
 
 impl Pile {
@@ -95,6 +98,7 @@ pub(crate) const WIDE: Pile = Pile {
     slip_gap: 16.,
     slip_in: (16., 13.),
     slip_picture: 76.,
+    shelf: (150., 14., 17.),
 };
 
 /// The menu bar note's, whose page is small.
@@ -122,6 +126,7 @@ pub(crate) const LITTLE: Pile = Pile {
     slip_gap: 10.,
     slip_in: (12., 9.),
     slip_picture: 58.,
+    shelf: (150., 14., 17.),
 };
 
 /// An iPhone's, two side by side.
@@ -149,11 +154,37 @@ pub(crate) const HAND: Pile = Pile {
     slip_gap: 10.,
     slip_in: (15., 11.),
     slip_picture: 64.,
+    shelf: (150., 14., 17.),
 };
 
-/// The middle of a folder's name on the main window's page, on which what
-/// stands at the other end of its line is set (`home.rs`).
-pub(in crate::shell) const MIDDLE: f32 = WIDE.top + 7. + 17. + 5. + 17.;
+/// An iPad's: the main window's, for a finger.
+pub(crate) const PAD: Pile = Pile {
+    top: 10.,
+    under_title: 24.,
+    band: 112.,
+    greets: [10., 44., 24.],
+    least: 144.,
+    most: 244.,
+    apart: 26.,
+    rows: 28.,
+    down: 14.,
+    name: Line(16., 22.),
+    icon: 19.,
+    round: 8.,
+    pad: 13.,
+    over: 11.,
+    text: 10.5,
+    day: (12.5, 32.),
+    title: Line(16.5, 22.),
+    words: Line(13.5, 20.),
+    lines: 2,
+    slip: (112., 270.),
+    slip_gap: 14.,
+    slip_in: (16., 13.),
+    slip_picture: 84.,
+    shelf: (0., 16., 19.),
+};
+
 /// How tall a sheet stands by its width.
 const TALL: f32 = 1.24;
 /// The covers kept: past the most, those seen longest ago go.
@@ -575,12 +606,16 @@ impl Grid {
 }
 
 /// The assets' shelf at the window's foot: how tall it is and a file on it, on
-/// a page tall enough and on a low one; the room between two, and its name's.
+/// a page tall enough and on a low one; and the room between two.
 const SHELF: (f32, f32) = (92., 60.);
 const SHELF_LOW: (f32, f32) = (52., 32.);
 const LOW: f32 = 560.;
 const SHELF_GAP: f32 = 10.;
-const SHELF_NAME: f32 = 150.;
+
+/// How tall the shelf is in a window so tall.
+pub(crate) fn tray(tall: f32) -> f32 {
+    if tall < LOW { SHELF_LOW.0 } else { SHELF.0 }
+}
 
 /// Where a page's parts stand: its piles, and its notes after them, slips where
 /// there are folders to tell them from and sheets where there are none. And how
@@ -650,7 +685,7 @@ fn has_cover(of: FileType) -> bool {
 impl Front<'_> {
     /// The measures of a page of piles.
     pub(super) fn pile_of(&self) -> &Pile {
-        self.s.piles.as_ref().unwrap_or(&WIDE)
+        &self.s.piles
     }
 
     /// What a page has: its piles, and its notes by themselves, those written
@@ -703,7 +738,7 @@ impl Front<'_> {
             .children(garden.map(|garden| div().absolute().left_0().top_0().w_full().child(garden)))
             .children(into.into_iter().flatten())
             .children(greeting)
-            .child(div().absolute().left_0().w_full().top(px(crown.title)).h(px(self.s.title_h())).child(self.title(shows, window, cx)))
+            .child(div().absolute().left_0().w_full().top(px(crown.title)).h(px(self.s.title_h())).child(self.title(shows, cx)))
             .into_any_element()
     }
 
@@ -748,7 +783,7 @@ impl Front<'_> {
                     let (icon, name) = (folder_icon(path, self.s.head_icon, &theme, cx), vault_name(path));
                     let tall = self.s.head.1;
                     // On the line the title's name has.
-                    let middle = if self.s.tabs { self.s.head_room[0] + tall / 2. } else { self.pile_of().top + self.s.title_h() - self.s.title[2] - self.s.name.1 / 2. };
+                    let middle = if self.s.tabs { self.s.head_room[0] + tall / 2. } else { self.s.head_middle() };
                     div().absolute().left_0().w_full().top(px(middle - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, true, shows, &theme)).into_any_element()
                 }
             };
@@ -775,7 +810,7 @@ impl Front<'_> {
             out.push(div().absolute().left_0().w_full().top(px(from)).flex().justify_center().child(self.says(t("Folders and notes go here…"), &theme)).into_any_element());
         }
         let page = self.stand(at.as_deref().unwrap_or(Path::new("vault")), out, tall, &scroll, at.is_some());
-        let Some(shelf) = self.shelf_h(at).and_then(|size| self.shelf_of_assets(size, shows, &theme)) else { return page };
+        let Some(shelf) = self.shelf_h(at).and_then(|size| self.shelf_of_assets(size, shows, &theme, cx)) else { return page };
         // The page scrolls over it, never under it.
         v_flex().size_full().child(div().relative().flex_1().min_h_0().w_full().child(page)).child(shelf).into_any_element()
     }
@@ -1045,7 +1080,7 @@ impl Front<'_> {
     /// with their name at its left, how many there are, and as many of them
     /// beside it as it holds, each its own press. The rest of the band, and the
     /// count of those it has no room for, go to their page.
-    fn shelf_of_assets(&self, (tall, tile): (f32, f32), shows: bool, theme: &Theme) -> Option<AnyElement> {
+    fn shelf_of_assets(&self, (tall, tile): (f32, f32), shows: bool, theme: &Theme, cx: &App) -> Option<AnyElement> {
         let (dir, (shelves, count, _)) = (self.assets_dir()?, self.assets?);
         let col = &self.col;
         let light = format!("{}-shelf", self.key);
@@ -1055,7 +1090,10 @@ impl Front<'_> {
         let dark = theme.mode.is_dark();
         let low = tall < SHELF.0;
         let round = if low { 6. } else { 8. };
-        let room = col.wide - SHELF_NAME;
+        let (least, name, icon) = self.pile_of().shelf;
+        let words = |words: &str, size: f32, weight: FontWeight| file_view::ribbon::measure(words, size, weight, cx);
+        let name_w = least.max((icon + 9. + words(t("Assets"), name, FontWeight::SEMIBOLD) + 9. + words(&count.to_string(), self.s.small, FontWeight::NORMAL) + 26.).ceil());
+        let room = col.wide - name_w;
         let fits = ((room + SHELF_GAP) / (tile + SHELF_GAP)).max(0.) as usize;
         // The pictures first, which say the most, and what nothing uses last.
         let mut files: Vec<&(PathBuf, FileType)> = shelves.iter().filter(|(s, _)| *s != Shelf::Unused).flat_map(|(_, f)| f).collect();
@@ -1115,15 +1153,17 @@ impl Front<'_> {
                         .h_full()
                         .child(
                             h_flex()
-                                .w(px(SHELF_NAME))
+                                .w(px(name_w))
                                 .flex_shrink_0()
                                 .gap(px(9.))
-                                .child(Icon::default().path("icons/image.svg").with_size(px(17.)).flex_shrink_0().text_color(theme.muted_foreground))
-                                .child(div().min_w_0().truncate().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(t("Assets")))
+                                .child(Icon::default().path("icons/image.svg").with_size(px(icon)).flex_shrink_0().text_color(theme.muted_foreground))
+                                .child(div().min_w_0().truncate().text_size(px(name)).font_weight(FontWeight::SEMIBOLD).text_color(ink).child(t("Assets")))
                                 .child(div().flex_shrink_0().text_size(px(self.s.small)).text_color(theme.muted_foreground).child(count.to_string())),
                         )
                         .child(
                             h_flex()
+                                // More than there is room for end where the column does.
+                                .when(count > fits && least == 0., |d| d.flex_1().justify_end())
                                 .gap(px(SHELF_GAP))
                                 .children(tiles)
                                 .when(count > shown && fits > 0, |d| d.child(div().size(px(tile)).flex_shrink_0().flex().items_center().justify_center().rounded(px(round)).bg(ink.opacity(0.06)).text_size(px(if low { 11. } else { 13. })).font_weight(FontWeight::MEDIUM).text_color(theme.muted_foreground).child(format!("+{more}")))),
@@ -1242,14 +1282,14 @@ impl Front<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut_of, parts, still, Crown, Cut, Faces, Leaf, KEPT, LITTLE, SHEETS, WIDE};
-    use crate::shell::contents::{Col, PILES, SMALL};
+    use super::{cut_of, parts, still, Crown, Cut, Faces, Leaf, KEPT, LITTLE, PAD, SHEETS, WIDE};
+    use crate::shell::contents::{Col, PILES, SMALL, TABLET};
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
     #[test]
     fn piles_and_slips_fill_the_column_at_every_width() {
-        for (page, m, s) in (360..2600).step_by(23).map(|w| (w, &WIDE, &PILES)).chain((300..640).step_by(11).map(|w| (w, &LITTLE, &SMALL))) {
+        for (page, m, s) in (360..2600).step_by(23).map(|w| (w, &WIDE, &PILES)).chain((440..1400).step_by(17).map(|w| (w, &PAD, &TABLET))).chain((300..640).step_by(11).map(|w| (w, &LITTLE, &SMALL))) {
             let col = Col::of(page as f32, false, s);
             for (piles, notes) in [(7, 5), (5, 1), (1, 9), (0, 4), (3, 0)] {
                 let (heaps, sheets, end) = parts(m, &col, 90., piles, notes);
@@ -1272,7 +1312,7 @@ mod tests {
 
     #[test]
     fn the_garden_stands_beside_a_name_or_over_a_long_one() {
-        for (m, title_h) in [(&WIDE, PILES.title_h()), (&LITTLE, SMALL.title_h())] {
+        for (m, title_h) in [(&WIDE, PILES.title_h()), (&PAD, TABLET.title_h()), (&LITTLE, SMALL.title_h())] {
             let beside = Crown::of(m, 400., title_h);
             assert!(!beside.over && beside.title >= 0. && beside.greets >= m.band.max(beside.title + title_h));
             let over = Crown::of(m, 40., title_h);

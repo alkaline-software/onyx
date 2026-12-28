@@ -20,7 +20,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::vault;
 
-use super::contents::{card_ground, entry_at, keep, notes_in, read_faces, rule, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Tab, Way, FINGER, MIDDLE, PHONE, PILES};
+use super::contents::{card_ground, entry_at, keep, notes_in, read_faces, rule, step, tray, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Tab, Way, PHONE, PILES, TABLET};
 use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
@@ -31,13 +31,26 @@ use crate::widgets::{choice_pill, disc_pill, in_hand, kbd_hint, lit, mix, press_
 /// under it: the least on an iPhone, and on an iPad.
 const FOOT: f32 = 52.;
 const FOOT_IN: [f32; 2] = [12., 20.];
-/// How wide the search is there on a wide page.
-const SEARCH_W: f32 = 290.;
-/// On a Mac Search, New Note and New Folder stand on the greeting's line, or a folder's name's: how
-/// tall they are, how wide the search is, and the room between two.
-const TOOL: f32 = 34.;
-const TOOL_SEARCH: f32 = 210.;
+/// On a wide page Search, New Note and New Folder stand on the greeting's line, or a folder's name's.
+struct Tools {
+    tall: f32,
+    /// The search: how wide, the room before its icon, and its words' size.
+    search: (f32, f32),
+    text: f32,
+    icon: f32,
+    /// What New Note takes beside its words.
+    round: f32,
+}
+
+const TOOLS: Tools = Tools { tall: 34., search: (210., 13.), text: 13., icon: 16., round: 46. };
+/// An iPad's.
+const TOOLS_IN_HAND: Tools = Tools { tall: 44., search: (220., 15.), text: 15., icon: 20., round: 60. };
+/// Between two of them.
 const TOOL_GAP: f32 = 8.;
+
+fn tools() -> &'static Tools {
+    if in_hand() { &TOOLS_IN_HAND } else { &TOOLS }
+}
 /// The room under a Mac's page.
 const UNDER: f32 = 18.;
 
@@ -155,7 +168,7 @@ impl Shell {
     fn front_sizes(&self) -> &'static Sizes {
         match (in_hand(), self.compact) {
             (true, true) => &PHONE,
-            (true, false) => &FINGER,
+            (true, false) => &TABLET,
             _ => &PILES,
         }
     }
@@ -187,7 +200,7 @@ impl Shell {
     /// Whether the names on the page showing are those of piles and sheets,
     /// which are in the words' face; the assets' are not.
     pub(super) fn names_on_piles(&self) -> bool {
-        self.front_sizes().piles.is_some() && !self.on_assets()
+        !self.on_assets()
     }
 
     /// The files whose covers the page keeps, and those of them written since.
@@ -213,7 +226,7 @@ impl Shell {
         if let Some(root) = self.vault_root().filter(|_| s.tabs) {
             self.home.assets_are_a_tab(&vault::assets(root));
         }
-        let pile = s.piles.unwrap_or(super::contents::WIDE);
+        let pile = s.piles;
         let size = match self.rename_at {
             NameAt::Vault => s.name_px(),
             _ if self.rename == self.home.folder() => s.head_px(),
@@ -251,14 +264,14 @@ impl Shell {
             ground: theme.background,
             round: if self.compact { Corners::default() } else { Corners { bottom_left: CARD_R, bottom_right: CARD_R, ..Default::default() } },
             foot: self.hand_foot_room(),
-            fade: if self.keys_out || !in_hand() { 0. } else { self.hand_foot_in() + FOOT + if f32::from(self.safe.bottom) > 0. { 52. } else { 40. } },
+            fade: if self.keys_out || !self.compact { 0. } else { self.hand_foot_in() + FOOT + if f32::from(self.safe.bottom) > 0. { 52. } else { 40. } },
             covers: self.vault_root().map(|r| crate::folder_look::Covers::of(r, cx)).unwrap_or_default(),
             pressed: self.pressed.clone().filter(|_| self.menus.open.is_some()),
             stands: self.hand.stands.clone(),
             coming: self.fetching.clone(),
             naming: RefCell::new(naming),
             faces: Some(&self.hand.faces),
-            tools: if s.piles.is_some() && !s.tabs { self.tools_w(cx) + 24. } else { 0. },
+            tools: if s.tabs { 0. } else { self.tools_w(cx) + 24. },
             drags: (!in_hand()).then_some(&drag),
             title_at: self.hand.title_at.clone(),
             named: &self.hand.named,
@@ -279,7 +292,7 @@ impl Shell {
                 front.render(window, cx)
             });
             self.read_faces(cx);
-            return if in_hand() { page } else { div().size_full().relative().child(page).children(self.home_tools(cx)).into_any_element() };
+            return if self.front_sizes().tabs { page } else { div().size_full().relative().child(page).children(self.home_tools(cx)).into_any_element() };
         }
         // What to do first: a container chosen or made, then a vault in it.
         let theme = cx.theme().clone();
@@ -301,7 +314,7 @@ impl Shell {
             }));
             (t("Choose a container to start."), h_flex().flex_wrap().justify_center().gap(px(8.)).child(choose).child(obsidian))
         };
-        self.front(cx, |front, cx| front.before(words, does, window, cx))
+        self.front(cx, |front, cx| front.before(words, does, cx))
     }
 
     /// The names of an iPhone's three pages, the one showing on a plate.
@@ -521,6 +534,12 @@ impl Shell {
 
     // -- the title row ------------------------------------------------------
 
+    /// How far the page's title has gone under the title row.
+    fn title_gone(&self) -> f32 {
+        let y = -f32::from(self.home.scroll(&None).offset().y);
+        passed_title(y, self.home.title_y() + if self.front_sizes().tabs { -8. } else { 2. })
+    }
+
     /// The middle of the title row: an iPhone's greeting, and once the page's
     /// title has gone under the row its name, the same button as the title.
     /// Neither moves: each fades where it stands, by the scroll. A wide page's
@@ -528,10 +547,7 @@ impl Shell {
     pub(super) fn hand_title(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let y = |of: &Option<PathBuf>| -f32::from(self.home.scroll(of).offset().y);
-        let sizes = self.front_sizes();
-        let piles = sizes.piles.filter(|_| !sizes.tabs);
-        let garden = if sizes.tabs { self.home.title_y() - 8. } else if piles.is_some() { self.home.title_y() + 2. } else { self.front_col().garden(sizes) + if self.compact { 0. } else { 16. } };
-        let home = if self.vault.is_some() { passed_title(y(&None), garden) } else { 0. };
+        let home = if self.vault.is_some() { self.title_gone() } else { 0. };
         // How far each page is in front, while one turns to the other.
         let at = self.home.folder().filter(|_| self.vault.is_some());
         let turn = self.home.turn();
@@ -577,7 +593,7 @@ impl Shell {
         for (ix, folder) in folders.iter().enumerate() {
             let Some(path) = folder.as_ref().filter(|p| ix == 0 || Some(*p) != at.as_ref()) else { continue };
             let assets = self.vault_root().is_some_and(|r| vault::assets(r) == *path);
-            let show = part(folder) * if piles.is_some() { passed_title(y(folder), 12.) } else { passed_head(y(folder)) };
+            let show = part(folder) * if self.front_sizes().tabs { passed_head(y(folder)) } else { passed_title(y(folder), 12.) };
             if show > 0.004 {
                 let name = if assets { t("Assets").to_string() } else { vault_name(path) };
                 row = row.child(line(show).child(div().min_w_0().truncate().text_size(px(text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name)));
@@ -625,15 +641,16 @@ impl Shell {
 
     /// Search and New Note, over the page's foot, and nothing else: what
     /// reads and changes a note is on a note's own bar. An iPhone's are as
-    /// wide as the screen, under the thumb; an iPad's stand together at the
-    /// right end of its column, where the hand that holds it has its thumb. A
-    /// Mac's are on the title's line (`home_tools`).
+    /// wide as the screen, under the thumb. A wide page has them on a line of
+    /// its own (`home_tools`), and once that has gone up an iPad's has New Note
+    /// here by itself, at the right end of its column, over the shelf, where the
+    /// hand that holds it has its thumb.
     pub(super) fn hand_foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !in_hand() {
             return None;
         }
         // The search's own bar has the glass this one stood on, in the same place.
-        let on = self.vault.is_some() && !self.keys_out && !(self.compact && self.hand.sheet_open) && !(self.safari() && self.search_open);
+        let on = self.vault.is_some() && !self.keys_out && !(self.compact && self.hand.sheet_open) && !(self.safari() && self.search_open) && (self.compact || self.tools_top() + tools().tall <= 0.);
         let moving = self.motion.amount("hand-foot", on, cx);
         let shown = moving.unwrap_or(if on { 1. } else { 0. });
         if shown <= 0. || self.vault.is_none() {
@@ -642,22 +659,23 @@ impl Shell {
         let theme = cx.theme().clone();
         let glass = crate::glass::on();
         let col = self.front_col();
-        // Each its own width where there is room, else the two fill the row.
-        let apart = !self.compact && col.wide >= 480.;
         let [search_at, new_at] = self.hand.foot_at.clone();
         if on {
-            self.scrollers.fixed(search_at.clone());
+            if self.compact {
+                self.scrollers.fixed(search_at.clone());
+            }
             self.scrollers.fixed(new_at.clone());
         }
         let ground = card_ground(&theme);
-        let search = (!(self.safari() && self.search_open)).then(|| {
+        let search = (self.compact && !(self.safari() && self.search_open)).then(|| {
             crate::glass::show("search-field", shown);
             let by = if glass { 0. } else { lit("hand-search") };
             h_flex()
                 .id("hand-search")
                 .relative()
                 .occlude()
-                .map(|d| if apart { d.w(px(SEARCH_W)).flex_shrink_0() } else { d.flex_1().min_w_0() })
+                .flex_1()
+                .min_w_0()
                 .h(px(FOOT))
                 .pl(px(18.))
                 .pr(px(16.))
@@ -698,31 +716,63 @@ impl Shell {
                 this.new_note(&NewNote, window, cx)
             }));
         let pair = h_flex().gap(px(10.)).opacity(shown).children(search).when(!(self.safari() && self.search_open), |d| d.child(new)).when(moving.is_some(), |d| d.child(crate::widgets::next_frame()));
-        let at = div().absolute().left_0().right_0().bottom(px(self.hand_foot_in()));
+        let at = div().absolute().left_0().right_0().bottom(px(self.hand_foot_in() + self.tray_under()));
         Some(
             if self.compact {
                 // Where the bar of the system's field stands in from the sides.
                 at.px(px(16.)).child(pair)
             } else {
-                at.flex().justify_end().pr(px(col.page - col.left - col.wide)).child(pair.when(!apart, |d| d.w(px(col.wide))))
+                at.flex().justify_end().pr(px(col.page - col.left - col.wide)).child(pair)
             }
             .into_any_element(),
         )
     }
 
-    /// How much of themselves a Mac's tools show, by the room: the search as a
+    /// How much of themselves a wide page's tools show, by the room: the search as a
     /// field and New Note with its keys, New Note's name alone, or an icon each.
     fn tools_show(&self) -> (bool, bool) {
         let wide = self.front_col().wide;
         (wide >= 640., wide >= 440.)
     }
 
-    /// How wide a Mac's tools are, for the title to end before them.
+    /// How wide they are, for the title to end before them.
     fn tools_w(&self, cx: &App) -> f32 {
-        let (field, named) = self.tools_show();
-        let words = file_view::ribbon::measure(t("New Note"), 13., FontWeight::MEDIUM, cx);
-        let new = if named { words + 46. + if field { 50. } else { 0. } } else { TOOL };
-        (if field { TOOL_SEARCH } else { TOOL }) + new + TOOL + 2. * TOOL_GAP
+        let (l, (field, named)) = (tools(), self.tools_show());
+        let words = file_view::ribbon::measure(t("New Note"), l.text, FontWeight::MEDIUM, cx);
+        // Its keys are said where a keyboard is sure to be.
+        let keys = if field && !in_hand() { 50. } else { 0. };
+        let new = if named { words + l.round + keys } else { l.tall };
+        (if field { l.search.0 } else { l.tall }) + new + l.tall + 2. * TOOL_GAP
+    }
+
+    /// Where their line's top is in the page's view: on the greeting's line on
+    /// the vault's own page, and on its name's on a folder's, going from one to
+    /// the other as the pages turn.
+    fn tools_top(&self) -> f32 {
+        let sizes = self.front_sizes();
+        let middle = |of: &Option<PathBuf>| {
+            let scroll = self.home.scroll(of);
+            f32::from(scroll.offset().y + self.scrollers.stretches.of(&scroll)) + if of.is_none() { self.home.row_y() + tools().tall / 2. } else { sizes.head_middle() }
+        };
+        let at = self.home.folder();
+        let middle = match self.home.turn() {
+            Some((was, t)) => middle(&at) * t + middle(&was) * (1. - t),
+            None => middle(&at),
+        };
+        middle - tools().tall / 2.
+    }
+
+    /// How tall the assets' shelf under the page is, as the pages turn.
+    fn tray_under(&self) -> f32 {
+        if self.compact || self.library.count() == 0 {
+            return 0.;
+        }
+        let part = |of: &Option<PathBuf>| of.is_none() as u8 as f32;
+        let at = self.home.folder();
+        tray(self.room.height.into()) * match self.home.turn() {
+            Some((was, t)) => part(&at) * t + part(&was) * (1. - t),
+            None => part(&at),
+        }
     }
 
     /// Search, New Note and New Folder at the right end of the title's line,
@@ -732,16 +782,8 @@ impl Shell {
         self.vault.as_ref()?;
         let theme = cx.theme().clone();
         let col = self.front_col();
-        // On the greeting's line on the vault's own page, and on its name's on a
-        // folder's, going from one to the other as the pages turn.
-        let gone = |of: &Option<PathBuf>| f32::from(self.home.scroll(of).offset().y) + if of.is_none() { self.home.row_y() + TOOL / 2. } else { MIDDLE };
-        let at = self.home.folder();
-        let up = match self.home.turn() {
-            Some((was, t)) => gone(&at) * t + gone(&was) * (1. - t),
-            None => gone(&at),
-        };
-        let top = up - TOOL / 2.;
-        if top + TOOL <= 0. {
+        let (l, top) = (tools(), self.tools_top());
+        if top + l.tall <= 0. {
             return None;
         }
         let (field, named) = self.tools_show();
@@ -751,7 +793,7 @@ impl Shell {
             div()
                 .id(id)
                 .relative()
-                .size(px(TOOL))
+                .size(px(l.tall))
                 .flex_shrink_0()
                 .flex()
                 .items_center()
@@ -762,16 +804,17 @@ impl Shell {
                 .bg(lit_ground(id))
                 .cursor_pointer()
                 .child(crate::widgets::hover_layer(id))
-                .child(Icon::default().path(icon).with_size(px(16.)).text_color(theme.foreground.opacity(0.8)))
+                .child(Icon::default().path(icon).with_size(px(l.icon)).text_color(theme.foreground.opacity(0.8)))
+                .children(press_light(999.))
         };
         let search = if field {
             h_flex()
                 .id("home-search")
                 .relative()
-                .w(px(TOOL_SEARCH))
-                .h(px(TOOL))
+                .w(px(l.search.0))
+                .h(px(l.tall))
                 .flex_shrink_0()
-                .pl(px(13.))
+                .pl(px(l.search.1))
                 .pr(px(10.))
                 .gap(px(8.))
                 .rounded_full()
@@ -780,13 +823,14 @@ impl Shell {
                 .bg(lit_ground("home-search"))
                 .cursor_pointer()
                 .child(crate::widgets::hover_layer("home-search"))
-                .child(Icon::default().path("icons/search.svg").with_size(px(15.)).flex_shrink_0().text_color(theme.foreground.opacity(0.7)))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(13.)).text_color(theme.muted_foreground).child(t("Search your notes")))
-                .child(kbd_hint("⌘K", &theme))
+                .child(Icon::default().path("icons/search.svg").with_size(px(l.icon - 1.)).flex_shrink_0().text_color(theme.foreground.opacity(0.7)))
+                .child(div().flex_1().min_w_0().truncate().text_size(px(l.text)).text_color(theme.muted_foreground).child(t("Search your notes")))
+                .when(!in_hand(), |d| d.child(kbd_hint("⌘K", &theme)))
+                .children(press_light(999.))
         } else {
             round("home-search", "icons/search.svg").managed_tooltip(|window, cx| tip(t("Search (⌘K)"), window, cx))
         };
-        let new = if named { disc_pill("home-new-note", "icons/file-plus.svg", t("New Note"), field.then_some("⌘N"), TOOL, true, &theme).bg(lit_ground("disc-home-new-note")) } else { round("home-new-note", "icons/file-plus.svg").managed_tooltip(|window, cx| tip(t("New Note (⌘N)"), window, cx)) };
+        let new = if named { disc_pill("home-new-note", "icons/file-plus.svg", t("New Note"), field.then_some("⌘N").filter(|_| !in_hand()), l.tall, true, &theme).bg(lit_ground("disc-home-new-note")) } else { round("home-new-note", "icons/file-plus.svg").managed_tooltip(|window, cx| tip(t("New Note (⌘N)"), window, cx)) };
         let pair = h_flex()
             .absolute()
             .top(px(top))
@@ -826,8 +870,7 @@ impl Shell {
         self.hand.places = self.places();
         // From the title, or from its name in the strip once that has it.
         let (title, small) = (self.hand.title_at.get(), self.hand.small_at.get());
-        let gone = passed_title(-f32::from(self.home.scroll(&None).offset().y), self.front_col().garden(self.front_sizes()) + 16.) > 0.5;
-        self.hand.sheet_from = if gone && !self.compact { small } else { title };
+        self.hand.sheet_from = if self.title_gone() > 0.5 && !self.compact { small } else { title };
         // From its top, or where that leaves the one showing out of sight, with
         // that a row past the middle at most.
         let (tall, at) = self.sheet_places();

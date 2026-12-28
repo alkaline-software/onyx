@@ -22,6 +22,7 @@ use std::time::SystemTime;
 use cursors::{Cursor, Pointer as _};
 use gpui::*;
 use gpui_component::input::{Input, InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, IconName, Sizable as _};
 use onyx_core::config::Config;
 use serde::{Deserialize, Serialize};
@@ -509,6 +510,7 @@ pub fn mark(folder: &Path, cx: &App) -> Icon {
 const COLS: usize = 10;
 const CELL: f32 = 36.;
 const CELL_GAP: f32 = 3.;
+const CARD_PAD: f32 = 16.;
 /// The grid's rows: as many as the window has room for, within these.
 const GRID_LEAST: f32 = 1.5;
 const GRID_MOST: f32 = 5.5;
@@ -921,6 +923,8 @@ impl Picker {
             )
             .child(crate::shell::edge_fade(&self.scroll, theme.popover, true, px(0.)))
             .child(crate::shell::edge_fade(&self.scroll, theme.popover, false, px(0.)))
+            // In the card's own padding, clear of the last column.
+            .child(div().absolute().top_0().bottom_0().left_0().right(px(-CARD_PAD)).vertical_scrollbar(&self.scroll))
             .into_any_element()
     }
 }
@@ -975,9 +979,9 @@ impl Render for Picker {
                         .on_action(cx.listener(|this, _: &crate::shell::Escape, _, cx| this.dismiss(cx)))
                         .on_click(|_, window, cx| swallow_click(window, cx))
                         // The card's padding and its edge, and `COLS` squares.
-                        .w(px(34. + COLS as f32 * (CELL + CELL_GAP) - CELL_GAP))
+                        .w(px(2. + 2. * CARD_PAD + COLS as f32 * (CELL + CELL_GAP) - CELL_GAP))
                         .max_w(relative(0.94))
-                        .p(px(16.))
+                        .p(px(CARD_PAD))
                         .gap(px(12.))
                         .rounded(px(18.))
                         .bg(theme.popover)
