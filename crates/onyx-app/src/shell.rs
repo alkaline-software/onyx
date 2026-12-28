@@ -36,7 +36,7 @@ use crate::emaki::{EmakiEvent, EmakiPanel};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
-use crate::settings::Said;
+use settings_panel::Said;
 use crate::tabs::{Item as TabItem, Tabs};
 use crate::ui_state::{Rect, UiState, VaultTabs};
 use crate::widgets::{chosen, float_shadow, hand, hover_layer, key_text, lit, mix, page_in, small_pill, swallow_click, tip, Fig, Glide, Lights as _, Motion, Press, SLIDE};
@@ -636,14 +636,14 @@ pub struct Shell {
     pub(crate) settings_in: bool,
     pub(crate) settings_own: FocusHandle,
     pub(crate) settings_section: &'static str,
-    /// Settings, Menu Bar: the shortcut being recorded, what the row says
+    /// Settings, General: the shortcut being recorded, what the row says
     /// of the last keys pressed, and whether Onyx opens at login, read from
     /// the system as the section shows.
     pub(crate) recording: bool,
     pub(crate) record_said: Option<SharedString>,
     /// Why the system would not put Onyx in Login Items, at the last try:
     /// a mark before the switch, the reason in its tooltip, and where it
-    /// is in the time it stands (`settings::passing`).
+    /// is in the time it stands (`settings_panel::passing`).
     pub(crate) login_said: Option<SharedString>,
     pub(crate) login_said_at: Cell<Said>,
     pub(crate) at_login: bool,
@@ -679,7 +679,7 @@ pub struct Shell {
 
 /// What the Updates row says and does: the button's words, in its fixed
 /// width, and a note beside the row's name, in room the row has in every
-/// state, that stands a while and goes (`settings::line_noted`).
+/// state, that stands a while and goes (`settings_panel::line_noted`).
 #[derive(Default)]
 pub(crate) struct UpdateRow {
     pub checking: bool,
@@ -692,7 +692,7 @@ pub(crate) struct UpdateRow {
     /// When it was last asked for in this run.
     pub asked: Option<Instant>,
     /// Where the note beside "Updates" is in the time it stands
-    /// (`settings::passing`); `New` again at each change.
+    /// (`settings_panel::passing`); `New` again at each change.
     pub said: Cell<Said>,
 }
 
@@ -7407,10 +7407,13 @@ impl Shell {
                         .detach();
                     }
                 }
-                s if s.starts_with("setpress=") => {
+                s if s.starts_with("setpress=") || s.starts_with("setpoint=") || s.starts_with("setsize=") => {
                     // A left press and release in the settings window, in
-                    // its points, once it is open.
-                    let n: Vec<f32> = s["setpress=".len()..].split(',').filter_map(|n| n.parse().ok()).collect();
+                    // its points, once it is open; the pointer alone; or
+                    // that window at another size.
+                    let (what, n) = s.split_once('=').unwrap_or_default();
+                    let n: Vec<f32> = n.split(',').filter_map(|n| n.parse().ok()).collect();
+                    let (press, sized) = (what == "setpress", what == "setsize");
                     if n.len() == 2 {
                         let position = point(px(n[0]), px(n[1]));
                         let wait = later;
@@ -7419,8 +7422,14 @@ impl Shell {
                             cx.background_executor().timer(Duration::from_millis(wait)).await;
                             let Ok(Some(handle)) = this.update(cx, |s, _| s.settings) else { return };
                             let _ = handle.update(cx, |_, window, cx| {
+                                if sized {
+                                    return window.resize(size(position.x, position.y));
+                                }
                                 let modifiers = Modifiers::default();
                                 window.dispatch_event(PlatformInput::MouseMove(MouseMoveEvent { position, pressed_button: None, modifiers }), cx);
+                                if !press {
+                                    return;
+                                }
                                 window.dispatch_event(PlatformInput::MouseDown(MouseDownEvent { button: MouseButton::Left, position, modifiers, click_count: 1, first_mouse: false }), cx);
                                 window.dispatch_event(PlatformInput::MouseUp(MouseUpEvent { button: MouseButton::Left, position, modifiers, click_count: 1 }), cx);
                             });

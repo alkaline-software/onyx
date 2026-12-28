@@ -242,7 +242,7 @@ pub struct Config {
     pub menu_bar: MenuBarConfig,
 }
 
-/// The note in the menu bar, as Settings, Menu Bar changes it: whether
+/// The note in the menu bar, as Settings, General changes it: whether
 /// the item is there, and the shortcut that opens and closes the note from
 /// any app (`Shortcut::to_config`'s text; empty for none).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

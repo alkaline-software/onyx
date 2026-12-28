@@ -374,7 +374,7 @@ mod tests {
         // The days `day_of` says here.
         asked.extend(["Today", "Yesterday"].map(String::from));
         // Why keys pressed are not a shortcut, which the core hands Settings,
-        // Menu Bar.
+        // General.
         asked.extend(onyx_core::shortcut::Invalid::ALL.iter().map(|i| i.said().to_string()));
         // The panes' table has these, and an iPhone leaves out what they say.
         const SHARED: [&str; 3] = ["Open with Default App", "Reveal in Finder", "Show in folder"];

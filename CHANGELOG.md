@@ -16,9 +16,10 @@
 12. **Hide what is private.** A folder, note or file can keep its contents off the front page, from its menu.
 13. **Expand All and Collapse All** stand side by side over the sidebar's list, for folders and for the kinds of assets.
 14. **Round corners stay round,** whatever a frame, card or list holds, and a picture's edge no longer lights as the pointer passes over it.
-13. **Files on iPhone and iPad.** Word documents, decks, workbooks, PDFs and HEIC photos show in a note and on a page of their own, with tools a finger's size.
-14. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
-15. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
+15. **Files on iPhone and iPad.** Word documents, decks, workbooks, PDFs and HEIC photos show in a note and on a page of their own, with tools a finger's size.
+16. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
+17. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
+18. **Settings in four sections.** General, Fonts, Writing and About, laid out as in every Alkaline app: the size of your words and of code stands at each font, and the login, menu bar and file browser are in General.
 
 **Fixes**
 

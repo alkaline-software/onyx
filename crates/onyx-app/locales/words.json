@@ -96,7 +96,7 @@
     "ko": "자동",
     "fr": "Auto",
     "de": "Automatisch",
-    "es": "Automático"
+    "es": "Automática"
   },
   "Auto-capitalization": {
     "zh-Hans": "自动大写",
@@ -185,7 +185,7 @@
     "ja": "選択…",
     "ko": "선택…",
     "fr": "Choisir…",
-    "de": "Auswählen…",
+    "de": "Auswählen …",
     "es": "Elegir…"
   },
   "Close (Esc)": {
@@ -310,9 +310,9 @@
     "zh-Hant": "自訂",
     "ja": "カスタム",
     "ko": "사용자 지정",
-    "fr": "Autre",
+    "fr": "Personnalisé",
     "de": "Eigene",
-    "es": "Otra"
+    "es": "Personalizado"
   },
   "Cut": {
     "zh-Hans": "剪切",
@@ -467,14 +467,14 @@
     "de": "Ordner und Notizen erscheinen hier…",
     "es": "Las carpetas y las notas aparecerán aquí…"
   },
-  "Font": {
+  "Fonts": {
     "zh-Hans": "字体",
     "zh-Hant": "字體",
     "ja": "フォント",
     "ko": "글꼴",
-    "fr": "Police",
-    "de": "Schrift",
-    "es": "Fuente"
+    "fr": "Polices",
+    "de": "Schriften",
+    "es": "Tipos de letra"
   },
   "French": {
     "zh-Hans": "法语",
@@ -662,8 +662,8 @@
     "ja": "等幅フォント",
     "ko": "고정폭 글꼴",
     "fr": "Police à chasse fixe",
-    "de": "Festbreitenschrift",
-    "es": "Fuente monoespaciada"
+    "de": "Monospace-Schrift",
+    "es": "Tipo de letra monoespaciado"
   },
   "Move to Trash": {
     "zh-Hans": "移到废纸篓",
@@ -1296,11 +1296,11 @@
     "es": "Restablecer zoom"
   },
   "Reset to {size} pt": {
-    "zh-Hans": "重设为 {size} 磅",
-    "zh-Hant": "重設為 {size} 點",
+    "zh-Hans": "重置为 {size} pt",
+    "zh-Hant": "重置為 {size} pt",
     "ja": "{size} pt に戻す",
-    "ko": "{size}pt로 되돌리기",
-    "fr": "Remettre à {size} pt",
+    "ko": "{size}pt로 재설정",
+    "fr": "Rétablir {size} pt",
     "de": "Auf {size} pt zurücksetzen",
     "es": "Restablecer a {size} pt"
   },
@@ -1310,7 +1310,7 @@
     "ja": "サンセリフ",
     "ko": "산세리프",
     "fr": "Sans serif",
-    "de": "Sans serif",
+    "de": "Sans Serif",
     "es": "Sans serif"
   },
   "Search (⌘K)": {
@@ -1412,15 +1412,6 @@
     "de": "Seitenleiste (⌘⇧B)",
     "es": "Barra lateral (⌘⇧B)"
   },
-  "Size": {
-    "zh-Hans": "大小",
-    "zh-Hant": "大小",
-    "ja": "サイズ",
-    "ko": "크기",
-    "fr": "Taille",
-    "de": "Größe",
-    "es": "Tamaño"
-  },
   "Spanish": {
     "zh-Hans": "西班牙语",
     "zh-Hant": "西班牙文",
@@ -1447,15 +1438,6 @@
     "fr": "Système",
     "de": "System",
     "es": "Sistema"
-  },
-  "Text": {
-    "zh-Hans": "正文",
-    "zh-Hant": "正文",
-    "ja": "本文",
-    "ko": "본문",
-    "fr": "Texte",
-    "de": "Text",
-    "es": "Texto"
   },
   "The check did not go through: {why}": {
     "zh-Hans": "检查未完成：{why}",
@@ -1820,27 +1802,27 @@
   "Another app holds this shortcut.": {
     "zh-Hans": "另一个应用已占用此快捷键。",
     "zh-Hant": "另一個 App 已佔用此快速鍵。",
-    "ja": "別のアプリがこのショートカットを使っています。",
+    "ja": "別のアプリが使用中です。",
     "ko": "다른 앱이 이 단축키를 사용 중입니다.",
     "fr": "Une autre app utilise ce raccourci.",
-    "de": "Eine andere App belegt diesen Kurzbefehl.",
+    "de": "Von einer anderen App belegt.",
     "es": "Otra app usa este atajo."
   },
-  "Avatar": {
+  "Picture": {
     "zh-Hans": "头像",
     "zh-Hant": "頭像",
-    "ja": "アバター",
-    "ko": "아바타",
-    "fr": "Avatar",
-    "de": "Avatar",
-    "es": "Avatar"
+    "ja": "写真",
+    "ko": "사진",
+    "fr": "Photo",
+    "de": "Bild",
+    "es": "Foto"
   },
   "CJK font": {
     "zh-Hans": "中日韩字体",
     "zh-Hant": "中日韓字體",
-    "ja": "CJK フォント",
-    "ko": "CJK 글꼴",
-    "fr": "Police CJC",
+    "ja": "日中韓フォント",
+    "ko": "한중일 글꼴",
+    "fr": "Police CJK",
     "de": "CJK-Schrift",
     "es": "Fuente CJK"
   },
@@ -1892,7 +1874,7 @@
   "Hold ⌘, ⌥ or ⌃ with the key": {
     "zh-Hans": "请同时按住 ⌘、⌥ 或 ⌃",
     "zh-Hant": "請同時按住 ⌘、⌥ 或 ⌃",
-    "ja": "⌘、⌥、⌃ のいずれかと一緒に押してください",
+    "ja": "⌘、⌥、⌃ と一緒に押してください",
     "ko": "⌘, ⌥ 또는 ⌃와 함께 누르세요",
     "fr": "Maintenez ⌘, ⌥ ou ⌃ avec la touche",
     "de": "Halte ⌘, ⌥ oder ⌃ mit der Taste",
@@ -1925,18 +1907,9 @@
     "de": "Anmeldeobjekte haben Onyx nicht übernommen: {why}",
     "es": "Los ítems de inicio no aceptaron Onyx: {why}"
   },
-  "Menu Bar": {
-    "zh-Hans": "菜单栏",
-    "zh-Hant": "選單列",
-    "ja": "メニューバー",
-    "ko": "메뉴 막대",
-    "fr": "Barre des menus",
-    "de": "Menüleiste",
-    "es": "Barra de menús"
-  },
   "Name": {
-    "zh-Hans": "名称",
-    "zh-Hant": "名稱",
+    "zh-Hans": "名字",
+    "zh-Hant": "名字",
     "ja": "名前",
     "ko": "이름",
     "fr": "Nom",
@@ -2021,7 +1994,7 @@
     "ja": "ショートカット",
     "ko": "단축키",
     "fr": "Raccourci",
-    "de": "Tastenkurzbefehl",
+    "de": "Kurzbefehl",
     "es": "Atajo"
   },
   "Show in menu bar": {
@@ -2204,14 +2177,14 @@
     "de": "Installiere … Onyx startet von selbst neu.",
     "es": "Instalando… Onyx se reiniciará solo."
   },
-  "Opens and closes the note from any app.": {
-    "zh-Hans": "在任何应用中打开和关闭这条笔记。",
-    "zh-Hant": "在任何應用程式中打開和關閉這則筆記。",
-    "ja": "どのアプリからでもノートを開閉します。",
-    "ko": "어떤 앱에서든 노트를 열고 닫습니다.",
-    "fr": "Ouvre et ferme la note depuis n’importe quelle app.",
-    "de": "Öffnet und schließt die Notiz aus jeder App.",
-    "es": "Abre y cierra la nota desde cualquier app."
+  "Opens the menu bar note.": {
+    "zh-Hans": "打开菜单栏中的笔记。",
+    "zh-Hant": "打開選單列中的筆記。",
+    "ja": "メニューバーのノートを開きます。",
+    "ko": "메뉴 막대의 노트를 엽니다.",
+    "fr": "Ouvre la note de la barre des menus.",
+    "de": "Öffnet die Notiz in der Menüleiste.",
+    "es": "Abre la nota de la barra de menús."
   },
   "Save": {
     "zh-Hans": "保存",
@@ -3032,15 +3005,6 @@
     "de": "Dateibrowser",
     "es": "Explorador de archivos"
   },
-  "Open and save with": {
-    "zh-Hans": "打开和保存时使用",
-    "zh-Hant": "開啟和儲存時使用",
-    "ja": "開く・保存で使用",
-    "ko": "열기와 저장에 사용",
-    "fr": "Ouvrir et enregistrer avec",
-    "de": "Öffnen und sichern mit",
-    "es": "Abrir y guardar con"
-  },
   "Built-in": {
     "zh-Hans": "内置",
     "zh-Hant": "內建",
@@ -3049,33 +3013,6 @@
     "fr": "Intégré",
     "de": "Integriert",
     "es": "Integrado"
-  },
-  "The System's": {
-    "zh-Hans": "系统",
-    "zh-Hant": "系統",
-    "ja": "システム",
-    "ko": "시스템",
-    "fr": "Celui du système",
-    "de": "Vom System",
-    "es": "El del sistema"
-  },
-  "Pinned folders": {
-    "zh-Hans": "固定的文件夹",
-    "zh-Hant": "釘選的檔案夾",
-    "ja": "ピン留めしたフォルダ",
-    "ko": "고정한 폴더",
-    "fr": "Dossiers épinglés",
-    "de": "Angeheftete Ordner",
-    "es": "Carpetas fijadas"
-  },
-  "Reset": {
-    "zh-Hans": "重置",
-    "zh-Hant": "重設",
-    "ja": "リセット",
-    "ko": "재설정",
-    "fr": "Réinitialiser",
-    "de": "Zurücksetzen",
-    "es": "Restablecer"
   },
   "Help": {
     "zh-Hans": "帮助",
@@ -3121,15 +3058,6 @@
     "fr": "Onyx travaille avec les notes de ses coffres.",
     "de": "Onyx arbeitet mit den Notizen in seinen Tresoren.",
     "es": "Onyx trabaja con las notas de sus bóvedas."
-  },
-  "Files": {
-    "zh-Hans": "文件",
-    "zh-Hant": "檔案",
-    "ja": "ファイル",
-    "ko": "파일",
-    "fr": "Fichiers",
-    "de": "Dateien",
-    "es": "Archivos"
   },
   "“{name}” could not be written.": {
     "zh-Hans": "“{name}”无法写入。",
@@ -3256,5 +3184,59 @@
     "fr": "Tout réduire",
     "de": "Alle einklappen",
     "es": "Contraer todo"
+  },
+  "Appearance": {
+    "zh-Hans": "外观",
+    "zh-Hant": "外觀",
+    "ja": "外観",
+    "ko": "화면 모드",
+    "fr": "Apparence",
+    "de": "Erscheinungsbild",
+    "es": "Apariencia"
+  },
+  "App": {
+    "zh-Hans": "应用",
+    "zh-Hant": "App",
+    "ja": "アプリ",
+    "ko": "앱",
+    "fr": "App",
+    "de": "App",
+    "es": "App"
+  },
+  "Writing": {
+    "zh-Hans": "写作",
+    "zh-Hant": "寫作",
+    "ja": "文章",
+    "ko": "글쓰기",
+    "fr": "Écriture",
+    "de": "Schreiben",
+    "es": "Escritura"
+  },
+  "Reset Pinned Folders": {
+    "zh-Hans": "重置固定的文件夹",
+    "zh-Hant": "重設釘選的檔案夾",
+    "ja": "ピン留めしたフォルダをリセット",
+    "ko": "고정한 폴더 재설정",
+    "fr": "Réinitialiser les dossiers épinglés",
+    "de": "Angeheftete Ordner zurücksetzen",
+    "es": "Restablecer carpetas fijadas"
+  },
+  "Language": {
+    "zh-Hans": "语言",
+    "zh-Hant": "語言",
+    "ja": "言語",
+    "ko": "언어",
+    "fr": "Langue",
+    "de": "Sprache",
+    "es": "Idioma"
+  },
+  "The System's": {
+    "zh-Hans": "系统",
+    "zh-Hant": "系統",
+    "ja": "システム",
+    "ko": "시스템",
+    "fr": "Celui du système",
+    "de": "Vom System",
+    "es": "El del sistema"
   }
 }

@@ -482,7 +482,7 @@ fn install_menu_bar(cx: &mut App) {
         })
         .detach();
     }
-    // The keys pressed while Settings, Menu Bar records the shortcut.
+    // The keys pressed while Settings, General records the shortcut.
     if let Some(mut pressed) = sys::install_key_recorder() {
         cx.spawn(async move |cx| {
             use futures::StreamExt as _;

@@ -131,7 +131,7 @@ Every time, without being asked, once step 7 printed its line and the installed 
 
 ## The fonts fetched when asked
 
-The faces Settings, Font fetches are the studio's packs, on a release of the standards' repository: how one is added or changed is in their `docs/fonts.md`, Packs. `onyx-core/src/packs.rs` is written there (`scripts/font-packs.R --rust`) and holds each pack's size and SHA-256; an app takes only the packs it was built with. The packs on this repository's own `fonts` release are fetched by the versions up to v1.1.0 and stay there.
+The faces Settings, Fonts fetches are the studio's packs, on a release of the standards' repository: how one is added or changed is in their `docs/fonts.md`, Packs. `onyx-core/src/packs.rs` is written there (`scripts/font-packs.R --rust`) and holds each pack's size and SHA-256; an app takes only the packs it was built with. The packs on this repository's own `fonts` release are fetched by the versions up to v1.1.0 and stay there.
 
 ## Redoing a release under the same tag
 

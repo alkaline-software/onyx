@@ -99,7 +99,7 @@ pub const CJK: &[Face] = &[
 /// Mono), the wordmark's Belleza, and IBM Plex Sans, which is gpui's own
 /// last face (`.ZedSans`): on an iPhone and an iPad gpui reads none of the
 /// system's faces by their names (Optima, Helvetica), and with no face of
-/// its fallbacks there it panics at the first word it sets. Every other face on Settings, Font
+/// its fallbacks there it panics at the first word it sets. Every other face on Settings, Fonts
 /// is fetched when its tile is pressed (`onyx_core::faces`) and read from
 /// its file from then on (`add_fetched`).
 const FACES: &[&[u8]] = &[

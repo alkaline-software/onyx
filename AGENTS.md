@@ -52,7 +52,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - Every word the window shows goes through `i18n::t` and is in `locales/words.json` in every language; `cargo test -p onyx-app` fails otherwise.
 - A picture of the vault's is never handed to gpui as a path or as bytes (the app's own icons and the person's picture, few and small, may be). (`docs/optimize.md`)
 - A key is drawn on caps through `key_text`, `kbd_hint` or `tip`, named as the Mac has it and bound as `secondary-<key>` through `sys::key`, never `KeyBinding::new`, which panics on `secondary-` (`docs/platform.md`).
-- A folder or a file is asked for, and a new one named and placed, in the studio's file browser (`browser.rs`), and in the system's own dialog only where the person chose that in Settings, Files; an iPhone and an iPad keep theirs. (`docs/window.md`, The file browser)
+- A folder or a file is asked for, and a new one named and placed, in the studio's file browser (`browser.rs`), and in the system's own dialog only where the person chose that in Settings, General; an iPhone and an iPad keep theirs. (`docs/window.md`, The file browser)
 - Every child process starts through `onyx_core::process::command`, never `Command::new`.
 - Per-system calls live in `sys.rs`, each with a body for every system, an iPhone and an iPad among them. (`docs/platform.md`, `docs/ios.md`)
 - Nothing on the window's thread reads a file that is not on the device (`vault::at_hand`). (`docs/ios.md`, What a device showed)
@@ -63,7 +63,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 - One copy of gpui.
 - A window holds a `Note` and asks everything of it; no window names the editor or what is behind it. (`docs/notes.md`)
 - Onyx is offered for no kind of file: it works with the notes in its vaults, and a file forced on it is not opened and not copied. (`docs/platform.md`, macOS)
-- The crates `icons`, `cursors`, `file-browser`, `file-core` and `file-view` and the `vendor/` are the studio's, the same byte for byte in `standards/template`: a change to one goes there in the same session.
+- The crates `icons`, `cursors`, `file-browser`, `file-core`, `file-view` and `settings-panel` and the `vendor/` are the studio's, the same byte for byte in `standards/template`: a change to one goes there in the same session.
 - The person's name and picture are the studio's, in `~/.alkaline/you/`, read and written through `onyx_core::you`.
 
 (`docs/principles.md`, Rules that hold everywhere, has each in full.)

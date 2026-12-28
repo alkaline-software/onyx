@@ -49,7 +49,8 @@ crates/onyx-app/           the window
   src/folder_look.rs         a folder's icon and color: the sheet, the vault's .onyx/folders.json, the drawing
   src/file_undo.rs           a removal, a move and a rename taken back and done again, for both windows; the holding folder
   src/insert.rs              Insert's menu: a table, pictures and files at the caret, from the system's pickers
-  src/settings.rs            the settings window: General, Font, Files, Menu Bar, About
+  src/settings.rs            the settings window: General, Fonts, Writing, About
+  src/settings/rows.rs       its rows, the studio's, and the same at a finger's sizes
   src/widgets.rs             the shared drawing: choice_pill, key_text, tip, page_in, round_corners, Motion
   src/menu.rs                the app's own menu, in and out in motion
   src/trace.rs               what a frame costs, said for a probe
@@ -70,6 +71,7 @@ crates/onyx-app/           the window
   ios/                       an iPhone's and an iPad's bundle: Info.plist, the entitlements, the privacy manifest, the asset catalog (the icon, the launch color); store/: the App Store page's words in each language and the sample vault its pictures are taken on
 crates/icons/              the studio's icons, the window's and the files'
 crates/cursors/            the studio's cursors
+crates/settings-panel/     what the settings are built from, their size, sections and rows, the same crate in every product (`docs/window.md`, The settings)
 crates/file-browser/       the studio's file browser
 crates/file-core/          what the studio's panes know of files without a window: notes, links, line ends, merging, export
 crates/file-view/          the studio's panes: a note and any other file shown, written in, exported and printed; docs/ has how

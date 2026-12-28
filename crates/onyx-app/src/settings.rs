@@ -14,8 +14,10 @@
 //! over a scrim, with a button to put it away where the traffic lights
 //! are on a Mac; in a compact window the whole of it, the sections in a
 //! row over the page and each row's control under its name.
+//!
+//! What the frame and the rows are made of is the studio's crate, the same
+//! in every product (`settings_panel`), and at a finger's sizes `rows.rs`.
 
-use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
@@ -26,13 +28,17 @@ use gpui_component::input::{Input, InputEvent, InputState};
 use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
-use onyx_core::config::Config;
+use onyx_core::config::{Config, TextSizes};
 use onyx_core::update;
+use settings_panel::{passing, rail_ground, Said, APART, FOOT, LEAST, NOTE_FOR, PAGE_X, RAIL_ROW, RAIL_W, SIZE, TOP_H};
 
 use crate::i18n::{phrase, t, tf, weave};
 use crate::menu::Entry;
 use crate::shell::{Escape, Installing, OpenSettings, Outcome, Shell};
 use crate::widgets::{chosen, hand, hover_layer, lit, mix, page_in, small_pill, swallow_click, tip, weighted, wordmark, Lights as _, Press};
+
+mod rows;
+use rows::{control_h, control_w, group, line, line_noted, line_switch, tight};
 
 /// How long the settings take to fade into a new language.
 const LANG_FADE: Duration = Duration::from_millis(240);
@@ -46,91 +52,46 @@ fn size_of_pack(bytes: u64) -> String {
 const FONT_ROW_H: f32 = 30.;
 /// A CJK tile's sample: a face's name in its own writing, four characters
 /// that fit the narrowest tile.
+const CJK_SAMPLE_PX: f32 = 16.;
 /// A monospace tile's sample, ten characters in the same room.
 const MONO_SAMPLE_PX: f32 = 12.;
-/// A face's tile, as tall as Emaki's: the three rows fit the page.
-const TILE_H: f32 = 54.;
+/// A face's tile, as tall as it is in every product.
+const TILE_H: f32 = 52.;
 /// The room round a row of tiles and between two tiles.
 const TILE_PAD: f32 = 10.;
 const TILE_GAP: f32 = 6.;
-const CJK_SAMPLE_PX: f32 = 16.;
 
-/// The window's size as it opens, and the least it is dragged to. It is
-/// never narrower than it opens: the rows are laid out for that width,
-/// and narrower, names broke mid-word; it is the width a row of five
-/// font tiles needs to show each face's name whole. The studio's one
-/// size: General, the longest page, fits it. Shorter, the page scrolls.
-pub const SETTINGS_W: Pixels = px(860.);
-pub const SETTINGS_H: Pixels = px(600.);
-const SETTINGS_MIN: Size<Pixels> = Size { width: SETTINGS_W, height: px(460.) };
-const RAIL_W: Pixels = px(190.);
-const PAGE_X: Pixels = px(36.);
-/// The window's top, clear for the traffic lights and dragged by.
-const TOP_H: Pixels = px(52.);
-/// What the widest controls at a row's right take, so those on a page
-/// start and end together.
-const CONTROL_W: Pixels = px(336.);
-pub(crate) const CONTROL_H: Pixels = px(28.);
-
-/// A control's height as it is drawn: `CONTROL_H`, and a finger's in a compact window.
-fn control_h() -> Pixels {
-    if crate::widgets::in_hand() { px(36.) } else { CONTROL_H }
-}
-const CARD_R: Pixels = px(12.);
 /// The widths of the controls whose words change with their state, each
 /// the longest of its words in every language with room to spare,
 /// measured with the text system: a press changes the words, never the
 /// control's edges or anything beside it. The Updates button holds
-/// French's "Check for updates", the longest; the window's language
-/// pill French's "System" (120); the writing language's pill French's
-/// "English (UK)" (204).
+/// French's "Check for updates", the longest, and the window's language
+/// French's "System".
 const UPDATE_W: Pixels = px(216.);
 const LANG_W: Pixels = px(128.);
-const WRITING_W: Pixels = px(212.);
+/// The most of the window's top that what could not be written takes, between
+/// the section's name and what the section offers.
+const SAID_W: Pixels = px(310.);
 pub const SETTINGS_CONTEXT: &str = "Settings";
 
-/// The sections in the rail's order: key, name, icon. About is last.
+/// The sections in the rail's order: key, name, icon, as in every product
+/// (`settings_panel::amiss`).
 pub const SECTIONS: &[(&str, &str, &str)] = &[
     ("general", phrase("General"), "icons/settings.svg"),
-    ("font", phrase("Font"), "icons/a-large-small.svg"),
-    ("files", phrase("Files"), "icons/files.svg"),
-    ("menubar", phrase("Menu Bar"), "icons/menu-bar.svg"),
+    ("fonts", phrase("Fonts"), "icons/typography.svg"),
+    ("writing", phrase("Writing"), "icons/pencil.svg"),
     ("about", phrase("About"), "icons/info.svg"),
 ];
 
-/// The sections this system has: no menu bar on an iPhone or an iPad, and
-/// no panel of files but the system's own.
-fn sections() -> impl Iterator<Item = &'static (&'static str, &'static str, &'static str)> {
-    SECTIONS.iter().filter(|(key, _, _)| !cfg!(target_os = "ios") || !matches!(*key, "menubar" | "files"))
-}
-
-thread_local! {
-    /// Whether the settings being drawn are a compact window's: a row's
-    /// control stands under its name there (`line`), and is as wide as the
-    /// page lets it (`control_w`). Set as the page is built
-    /// (`render_settings`), for the rows' makers, which know no window.
-    static NARROW: std::cell::Cell<Option<Pixels>> = const { std::cell::Cell::new(None) };
-    /// Whether the sheet is narrower than the settings' own size, as an
-    /// iPad's upright is with a finger's measures: the faces' tiles stand
-    /// two to a row there, as in a compact window, the Custom tiles under them, where five to a
-    /// row cut their names.
-    static TIGHT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
-}
-
-/// How wide the widest controls at a row's right are now.
-fn control_w() -> Pixels {
-    NARROW.get().unwrap_or(CONTROL_W)
-}
-
-/// A section by its key, the first when there is none of that name.
+/// A section by its key, the first when there is none of that name. One the
+/// window remembers from before leads to where its rows went.
 pub fn section_named(key: &str) -> &'static str {
-    // The keys the window remembers from before General and Font.
     let key = match key {
-        "appearance" | "size" | "spelling" => "general",
-        "text" | "fonts" => "font",
+        "text" | "font" | "size" => "fonts",
+        "spelling" => "writing",
         k => k,
     };
-    sections().find(|(k, _, _)| *k == key).map_or(SECTIONS[0].0, |(k, _, _)| k)
+    SECTIONS.iter().find(|(k, _, _)| *k == key).map_or(SECTIONS[0].0, |(k, _, _)| k)
 }
 
 /// Whether a menu of the main view's is the settings window's to draw.
@@ -174,7 +135,7 @@ pub fn open(shell: WeakEntity<Shell>, cx: &mut App) {
             return;
         }
     }
-    let bounds = Bounds::centered(None, size(SETTINGS_W, SETTINGS_H), cx);
+    let bounds = Bounds::centered(None, SIZE, cx);
     let titlebar = if cfg!(target_os = "macos") {
         TitlebarOptions { title: Some(t("Settings").into()), appears_transparent: true, traffic_light_position: Some(point(px(17.), px(19.))) }
     } else {
@@ -185,7 +146,7 @@ pub fn open(shell: WeakEntity<Shell>, cx: &mut App) {
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(titlebar),
-            window_min_size: Some(SETTINGS_MIN),
+            window_min_size: Some(LEAST),
             app_id: Some("Onyx".into()),
             // The top is the app's to drag by: left to AppKit, a press on
             // a control there moved the window.
@@ -226,153 +187,9 @@ pub fn open(shell: WeakEntity<Shell>, cx: &mut App) {
     }
 }
 
-/// A group of the settings: its name over it, what belongs to the whole
-/// group at the name's right, and its rows on one card.
 /// The languages a note can be checked in: the key `check::LANGUAGES`
 /// has, the flag, and the name.
 const WRITING: &[(&str, &str, &str)] = &[("en-US", "icons/flags/us.svg", phrase("English (US)")), ("en-GB", "icons/flags/gb.svg", phrase("English (UK)")), ("es", "icons/flags/es.svg", phrase("Spanish")), ("fr", "icons/flags/fr.svg", phrase("French")), ("de", "icons/flags/de.svg", phrase("German"))];
-
-pub(crate) fn group(title: Option<SharedString>, aside: Option<AnyElement>, rows: Vec<AnyElement>, theme: &gpui_component::Theme) -> AnyElement {
-    let head = (title.is_some() || aside.is_some()).then(|| {
-        h_flex()
-            .min_h(px(hand(20.)))
-            // In line with the rows' names and controls under it.
-            .px(px(14.))
-            .gap(px(12.))
-            .items_center()
-            .justify_between()
-            .child(div().text_size(px(hand(12.))).font_weight(FontWeight::SEMIBOLD).text_color(theme.muted_foreground).children(title))
-            .children(aside)
-    });
-    v_flex().gap(px(6.)).children(head).child(card(rows, theme)).into_any_element()
-}
-
-/// The ground of a group: a card a shade off the page, with a hairline
-/// between its rows. A row that paints its own ground rounds it where it
-/// meets the card's corners, by the card's radius less its border: a clip
-/// in gpui is a rectangle.
-fn card(rows: Vec<AnyElement>, theme: &gpui_component::Theme) -> Div {
-    v_flex().w_full().rounded(CARD_R).border_1().border_color(theme.border).bg(card_ground(theme)).children(rows.into_iter().enumerate().map(|(i, row)| div().when(i > 0, |d| d.border_t_1().border_color(theme.border)).child(row)))
-}
-
-/// A card's ground: the muted shade thinned in the light appearance, the
-/// sidebar's in the dark.
-fn card_ground(theme: &gpui_component::Theme) -> Hsla {
-    if theme.mode.is_dark() { theme.sidebar } else { theme.muted.opacity(0.4) }
-}
-
-/// A row of a card: its name, under it a line only where the name does
-/// not say it all, and its control at the right. Every row is made here,
-/// never laid out by hand.
-fn line(title: SharedString, detail: Option<SharedString>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
-    let detail = detail.map(|d| div().text_size(px(hand(11.5))).line_height(px(hand(15.))).text_color(theme.muted_foreground).child(d).into_any_element());
-    line_of(title, detail, control)
-}
-
-/// A row whose line is drawn by its maker: one that holds one line in
-/// every state, whatever its words say.
-fn line_of(title: SharedString, detail: Option<AnyElement>, control: AnyElement) -> AnyElement {
-    // In a compact window the control stands under the name, at the row's left.
-    if NARROW.get().is_some() {
-        return v_flex()
-            .px(px(14.))
-            .py(px(10.))
-            .gap(px(8.))
-            .child(v_flex().gap(px(1.)).child(div().text_size(px(hand(13.))).child(title)).children(detail))
-            .child(control)
-            .into_any_element();
-    }
-    h_flex()
-        .min_h(px(hand(46.)))
-        .px(px(14.))
-        .py(px(8.))
-        .gap(px(16.))
-        .items_center()
-        .child(v_flex().flex_1().min_w_0().gap(px(1.)).child(div().text_size(px(hand(13.))).child(title)).children(detail))
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
-}
-
-/// How long a note beside a row's name stands before it goes, and how
-/// long it takes to come and go (`line_noted`).
-const UPDATE_NOTE_FOR: Duration = Duration::from_secs(6);
-const NOTE_FADE: Duration = Duration::from_millis(400);
-
-/// Where a note a press left is in its time (`passing`): not drawn yet,
-/// drawn since an instant, or fading out since one. `New` again at each
-/// new thing to say.
-#[derive(Clone, Copy, Default)]
-pub(crate) enum Said {
-    #[default]
-    New,
-    Since(Instant),
-    Going(Instant),
-}
-
-/// A note a press left, fading in where it stands as it is first drawn,
-/// standing `UPDATE_NOTE_FOR`, then fading out over `NOTE_FADE` from the
-/// first frame after that; none once it has gone. A frame is asked for at
-/// each end, since nothing else moves. The fade out is timed from the
-/// frame that starts it: the system wakes a timer of six seconds up to a
-/// tenth of its wait late, to gather wakeups, and a fade timed from the
-/// note's first drawing was cut to a frame or two.
-fn passing(note: impl IntoElement, said: &Cell<Said>, cx: &mut Context<Shell>) -> Option<AnyElement> {
-    fn wake(wait: Duration, cx: &mut Context<Shell>) {
-        cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(wait).await;
-            this.update(cx, |_, cx| cx.notify()).ok();
-        })
-        .detach();
-    }
-    let now = Instant::now();
-    let out = match said.get() {
-        Said::New => {
-            said.set(Said::Since(now));
-            wake(UPDATE_NOTE_FOR, cx);
-            false
-        }
-        Said::Since(at) if now.duration_since(at) < UPDATE_NOTE_FOR => false,
-        Said::Since(_) => {
-            said.set(Said::Going(now));
-            wake(NOTE_FADE, cx);
-            true
-        }
-        Said::Going(at) if now.duration_since(at) < NOTE_FADE => true,
-        Said::Going(_) => return None,
-    };
-    let since = match said.get() {
-        Said::Since(at) | Said::Going(at) => at,
-        Said::New => now,
-    };
-    let (t, moving) = crate::widgets::run(since, NOTE_FADE);
-    Some(div().min_w_0().flex().child(note).opacity(if out { 1. - t } else { t }).when(moving, |d| d.child(crate::widgets::next_frame())).into_any_element())
-}
-
-/// A row whose name has a passing note beside it, on the name's own line,
-/// in room the row has in every state: the row is one height with the
-/// note or without it.
-fn line_noted(title: SharedString, note: Option<AnyElement>, control: AnyElement, theme: &gpui_component::Theme) -> AnyElement {
-    let name = h_flex()
-        .flex_1()
-        .min_w_0()
-        .gap(px(10.))
-        .items_baseline()
-        .child(div().flex_shrink_0().text_size(px(hand(13.))).child(title))
-        .children(note.map(|n| div().min_w_0().flex().text_size(px(hand(11.5))).text_color(theme.muted_foreground).child(n)));
-    // In a compact window the control stands under the name, at the row's left.
-    if NARROW.get().is_some() {
-        return v_flex().px(px(14.)).py(px(10.)).gap(px(8.)).child(name).child(control).into_any_element();
-    }
-    h_flex()
-        .min_h(px(hand(46.)))
-        .px(px(14.))
-        .py(px(8.))
-        .gap(px(16.))
-        .items_center()
-        .child(name)
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
-}
 
 impl Shell {
     /// The settings as a sheet of this window, where there is no second
@@ -424,7 +241,7 @@ impl Shell {
                     // ended on a straight line over a bare band.
                     d.absolute().top_0().left_0().right_0().bottom(-crate::widgets::reach().1)
                 } else {
-                    let (w, h) = (px(hand(SETTINGS_W.as_f32())).min(room.width - px(32.)), px(hand(SETTINGS_H.as_f32())).min(room.height - px(32.)));
+                    let (w, h) = (px(hand(SIZE.width.as_f32())).min(room.width - px(32.)), px(hand(SIZE.height.as_f32())).min(room.height - px(32.)));
                     // The page rounds its own corners: a clip is a rectangle.
                     d.w(w).h(h).rounded(px(16.)).border_1().border_color(theme.border).shadow(crate::widgets::float_shadow(&theme))
                 }
@@ -457,18 +274,17 @@ impl Shell {
         let lang_fade = self.lang_at.map(|at| crate::widgets::run(at, LANG_FADE)).and_then(|(t, moving)| moving.then_some(t));
         let page_x = if narrow { px(16.) } else { PAGE_X };
         // A compact window's controls are as wide as the card's inside.
-        NARROW.set(narrow.then(|| self.room_size().width - page_x * 2. - px(30.)));
-        TIGHT.set(self.settings_in && self.room_size().width - px(32.) < px(hand(SETTINGS_W.as_f32())));
+        rows::drawn_in(
+            narrow.then(|| self.room_size().width - page_x * 2. - px(30.)),
+            self.settings_in && self.room_size().width - px(32.) < px(hand(SIZE.width.as_f32())),
+        );
         let rows = match section {
-            "font" => self.fonts_rows(cx),
+            "fonts" => self.fonts_rows(cx),
+            "writing" => self.writing_rows(cx),
             "about" => self.about_rows(cx),
-            "menubar" => self.menu_bar_rows(cx),
-            #[cfg(not(target_os = "ios"))]
-            "files" => self.files_rows(cx),
             _ => self.general_rows(cx),
         };
-        NARROW.set(None);
-        TIGHT.set(false);
+        rows::drawn_in(None, false);
         let title = SECTIONS.iter().find(|(k, _, _)| *k == section).map(|(_, name, _)| t(name)).unwrap_or(t("General"));
         // On a sheet there are no traffic lights to close by: a button at
         // the title's right, as far from the sheet's top as from its
@@ -504,13 +320,13 @@ impl Shell {
         });
         let said = self.settings_said.clone().and_then(|words| {
             let whole = words.clone();
-            passing(div().id("settings-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(words), &self.settings_said_at, cx)
+            passing("settings-said", div().id("settings-said").min_w_0().truncate().managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(words), &self.settings_said_at, NOTE_FOR, cx)
         });
         let round = px(if here && !narrow { 15. } else { 0. });
         // At General's title's right, the window's language.
         let language = (section == "general").then(|| self.language_pill(cx));
-        // At Font's, every face not here yet fetched at once.
-        let fetch_all = if section == "font" { self.fetch_all_pill(cx) } else { None };
+        // At Fonts', every face not here yet fetched at once.
+        let fetch_all = if section == "fonts" { self.fetch_all_pill(cx) } else { None };
         let pick = Rc::new(|this: &mut Self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>| this.settings_pick(what, id, window, cx));
         let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
             this.menus.close(cx);
@@ -566,18 +382,30 @@ impl Shell {
                             .min_w_0()
                             .min_h_0()
                             .child(
-                                // The title, and at its right what the section offers. Where a
-                                // language's words leave no room for both, what is offered goes
-                                // under the title whole: it never meets the title, and never
-                                // leaves the page.
-                                drag_region(h_flex().min_h(top_h).when(!here, |d| d.flex_wrap()).flex_shrink_0().w_full().pl(page_x).pr(if here { close_inset } else { page_x + crate::csd::room(window, cx).1 }).when(here, |d| d.gap(px(10.))).items_center())
-                                    .child(page_in(format!("title-{section}"), h_flex().h(top_h).flex_shrink_0().text_size(px(hand(15.))).font_weight(FontWeight::SEMIBOLD).child(title)))
-                                    // What could not be written, in the room between the two.
-                                    .child(div().flex_1().min_w(px(20.)).px(px(16.)).overflow_hidden().text_size(px(hand(11.5))).text_color(theme.danger).children(said))
-                                    .children(language.or(fetch_all).map(|offered| h_flex().h(px(hand(40.))).flex_shrink_0().child(offered)))
-                                    // The sheet's close at the title's right, in a finger's reach
-                                    // and clear of the sections.
-                                    .children(close_button.take()),
+                                // The title, and at its right what the section offers; what could
+                                // not be written is said in the room between the two.
+                                drag_region({
+                                    let name = page_in(format!("title-{section}"), h_flex().h(top_h).flex_shrink_0().text_size(px(hand(15.))).font_weight(FontWeight::SEMIBOLD).child(title));
+                                    let said = |d: Div| d.min_w_0().overflow_hidden().text_size(px(hand(11.5))).text_color(theme.danger).children(said);
+                                    let offered = language.or(fetch_all);
+                                    match close_button.take() {
+                                        // The sheet's close at the title's right, in a finger's reach
+                                        // and clear of the sections.
+                                        Some(close) => h_flex()
+                                            .min_h(top_h)
+                                            .flex_shrink_0()
+                                            .w_full()
+                                            .pl(page_x)
+                                            .pr(close_inset)
+                                            .gap(px(10.))
+                                            .items_center()
+                                            .child(name)
+                                            .child(said(div().flex_1().px(px(6.))))
+                                            .children(offered.map(|offered| h_flex().h(px(hand(40.))).flex_shrink_0().child(offered)))
+                                            .child(close),
+                                        None => settings_panel::top(h_flex().gap(px(16.)).child(name).child(said(div().max_w(SAID_W))).into_any_element(), offered, crate::csd::room(window, cx).1),
+                                    }
+                                }),
                             )
                             .when(narrow, |d| d.child(self.settings_tabs(cx)))
                             .child({
@@ -585,7 +413,7 @@ impl Shell {
                                     .relative()
                                     .flex_1()
                                     .min_h_0()
-                                    .child(v_flex().id("settings-body").flex_1().min_h_0().relative().top(self.scrollers.stretches.of(&self.settings_scroll)).overflow_y_scroll().track_scroll(&self.settings_scroll).px(page_x).pt(px(2.)).pb(px(24.) + if narrow { crate::widgets::reach().1 } else { px(0.) }).child(page_in(format!("page-{section}"), v_flex().gap(px(18.)).children(rows))))
+                                    .child(v_flex().id("settings-body").flex_1().min_h_0().relative().top(self.scrollers.stretches.of(&self.settings_scroll)).overflow_y_scroll().track_scroll(&self.settings_scroll).px(page_x).pt(px(2.)).pb(FOOT + if narrow { crate::widgets::reach().1 } else { px(0.) }).child(page_in(format!("page-{section}"), v_flex().gap(APART).children(rows))))
                                     .vertical_scrollbar(&self.settings_scroll)
                             }),
                     ),
@@ -597,15 +425,12 @@ impl Shell {
             .into_any_element()
     }
 
-    /// The rail of sections, under the traffic lights: an icon and a name
-    /// a section, the chosen one on a plate. A section with something
-    /// waiting wears a dot in the accent. Its empty room drags the window.
     /// A section chosen, in the rail or in a compact window's row.
     fn go_section(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
         if self.settings_section != key {
             self.settings_section = key;
             self.stop_recording(cx);
-            if key == "menubar" {
+            if key == "general" {
                 self.read_at_login(cx);
             }
             self.settings_scroll.set_offset(point(px(0.), px(0.)));
@@ -615,8 +440,9 @@ impl Shell {
         cx.notify();
     }
 
-    /// The sections in a compact window: a row over the page, an icon and
-    /// a name a section, the chosen one on a plate, each a share of the row.
+    /// The sections in a compact window: a row over the page, a section's icon
+    /// over its name, the chosen one on a plate, each a share of the row. Side
+    /// by side, icon and name left four sections no room for their names.
     fn settings_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let current = self.settings_section;
@@ -627,40 +453,50 @@ impl Shell {
             .mb(px(14.))
             .p(px(3.))
             .gap(px(2.))
-            .rounded(px(11.))
+            .rounded(px(14.))
             .bg(theme.muted.opacity(0.6))
-            .children(sections().map(|(key, label, icon)| {
+            .children(SECTIONS.iter().map(|(key, label, icon)| {
                 let active = *key == current;
                 let key: &'static str = key;
-                h_flex()
+                let ink = if active { theme.foreground } else { theme.muted_foreground };
+                v_flex()
                     .id(SharedString::from(format!("settings-tab-{key}")))
+                    .relative()
                     .flex_1()
                     .min_w_0()
-                    .h(px(hand(32.)))
-                    .gap(px(7.))
+                    .h(px(54.))
+                    .px(px(4.))
+                    .gap(px(4.))
                     .items_center()
                     .justify_center()
-                    .rounded(px(8.))
+                    .rounded(px(11.))
                     .cursor_pointer()
                     .when(active, |d| d.bg(theme.background).shadow_sm())
+                    .children(crate::widgets::press_light(11.))
                     .on_click(cx.listener(move |this, _, window, cx| this.go_section(key, window, cx)))
-                    .child(Icon::default().path(*icon).with_size(px(hand(15.))).text_color(if active { theme.foreground } else { theme.muted_foreground }))
-                    .child(div().truncate().text_size(px(hand(13.))).when(active, |d| d.font_weight(FontWeight::MEDIUM)).text_color(if active { theme.foreground } else { theme.muted_foreground }).child(t(label)))
-                    .when(key == "about" && waiting, |d| d.child(div().size(px(hand(7.))).rounded_full().bg(theme.primary)))
+                    .child(
+                        div()
+                            .relative()
+                            .child(Icon::default().path(*icon).with_size(px(20.)).text_color(ink))
+                            .when(key == "about" && waiting, |d| d.child(div().absolute().top(px(-2.)).right(px(-6.)).size(px(8.)).rounded_full().bg(theme.primary))),
+                    )
+                    .child(div().max_w_full().truncate().text_size(px(12.5)).line_height(px(16.)).when(active, |d| d.font_weight(FontWeight::MEDIUM)).text_color(ink).child(t(label)))
             }))
             .into_any_element()
     }
 
-    /// The sections at the settings' left: under the traffic lights in a
+    /// The rail of sections, an icon and a name a section, the chosen one on
+    /// a plate. A section with something waiting wears a dot in the accent.
+    /// Its empty room drags the window. It starts under the traffic lights in a
     /// window of their own, and on a sheet the first level with the
     /// title's row (`top_h`), the sections and the page's title on a line.
     fn settings_rail(&self, round: Pixels, top_h: Pixels, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let current = self.settings_section;
         let waiting = self.update.found.is_some();
-        let top = if self.settings_in { (top_h - px(hand(30.))) / 2. } else { TOP_H };
-        drag_region(v_flex().w(RAIL_W).h_full().flex_shrink_0().pt(top).px(px(10.)).gap(px(2.)).rounded_l(round).bg(if theme.mode.is_dark() { theme.sidebar } else { theme.muted.opacity(0.5) }).border_r_1().border_color(theme.border))
-            .children(sections().map(|(key, label, icon)| {
+        let top = if self.settings_in { (top_h - px(hand(RAIL_ROW.as_f32()))) / 2. } else { TOP_H };
+        drag_region(v_flex().w(RAIL_W).h_full().flex_shrink_0().pt(top).px(px(10.)).gap(px(2.)).rounded_l(round).bg(rail_ground(&theme)).border_r_1().border_color(theme.border))
+            .children(SECTIONS.iter().map(|(key, label, icon)| {
                 let active = *key == current;
                 let key: &'static str = key;
                 // The chosen one's plate and the pointer's are one ground,
@@ -668,7 +504,7 @@ impl Shell {
                 let light = format!("set-nav-{key}");
                 h_flex()
                     .id(SharedString::from(format!("settings-nav-{key}")))
-                    .h(px(hand(30.)))
+                    .h(px(hand(RAIL_ROW.as_f32())))
                     .px(px(10.))
                     .gap(px(9.))
                     .items_center()
@@ -685,8 +521,8 @@ impl Shell {
             .into_any_element()
     }
 
-    /// General, as Emaki's Appearance: who you are, how the window looks,
-    /// and how a note's text is sized and checked.
+    /// General: who you are, how the window looks, and how Onyx stands on the
+    /// Mac.
     fn general_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
@@ -752,7 +588,8 @@ impl Shell {
         let accent_name: SharedString = t(crate::look::accent(&self.cfg.app.accent).name).into();
         // The picture at the start of the controls, what is done with it
         // after: a press on the picture chooses one too.
-        let avatar = h_flex()
+        let picture = h_flex()
+            .w(control_w())
             .gap(px(8.))
             .items_center()
             .child(self.avatar(28., &theme).id("settings-avatar").cursor_pointer().opacity(1. - 0.15 * lit("set-avatar")).child(hover_layer("set-avatar")).on_click(cx.listener(|this, _, _, cx| this.pick_avatar(cx))))
@@ -764,12 +601,15 @@ impl Shell {
                 small_pill("avatar-remove", "icons/trash.svg", t("Remove"), Press::Danger, none, &theme).h(control_h()).when(!none, |d| d.on_click(cx.listener(|this, _, _, cx| this.set_avatar(None, cx))))
             })
             .into_any_element();
-        let text = vec![self.size_row(cx), self.spelling_row(cx), self.capitals_row(cx)];
-        vec![
-            group(Some(t("You").into()), None, vec![line(t("Avatar").into(), None, avatar, &theme), line(t("Name").into(), None, self.name_field(cx), &theme)], &theme),
-            group(Some(t("Window").into()), None, vec![line(t("Theme").into(), None, theme_choice, &theme), line(t("Accent").into(), Some(accent_name), accents, &theme)], &theme),
-            group(Some(t("Text").into()), None, text, &theme),
-        ]
+        let mut groups = vec![
+            group(Some(t("You").into()), None, vec![line(t("Picture"), None, picture, &theme), line(t("Name"), None, self.name_field(cx), &theme)], &theme),
+            group(Some(t("Appearance").into()), None, vec![line(t("Theme"), None, theme_choice, &theme), line(t("Accent"), Some(accent_name.into_any_element()), accents, &theme)], &theme),
+        ];
+        // No login, menu bar or file browser of Onyx's on an iPhone and an iPad.
+        if !cfg!(target_os = "ios") {
+            groups.push(self.app_group(cx));
+        }
+        groups
     }
 
     /// The person's name, in a field the controls' width: a soft ground
@@ -777,35 +617,31 @@ impl Shell {
     /// of it under the pointer, and the accent's ring while the field has
     /// the keyboard.
     fn name_field(&self, cx: &mut Context<Self>) -> AnyElement {
-        let Some(input) = self.name_input.clone() else { return div().w(control_w()).h(control_h()).into_any_element() };
         let theme = cx.theme().clone();
+        let field = settings_panel::field(&theme).w(control_w()).h(control_h());
+        let Some(input) = self.name_input.clone() else { return field.into_any_element() };
         let ground = gpui_component::input::ground(&theme);
         let ring = theme.primary;
         let focus = input.read(cx).focus_handle(cx);
-        div()
+        field
             .id("name-field")
             .track_focus(&focus)
-            .w(control_w())
-            .h(control_h())
             .px(px(9.))
-            .flex()
-            .items_center()
-            .rounded(px(8.))
             .border_1()
             .border_color(gpui::transparent_black())
             .bg(theme.foreground.opacity(ground.a + 0.035 * lit("name-field")))
             .child(hover_layer("name-field"))
             .cursor_text()
-            .text_size(px(hand(12.5)))
             .focus(move |s| s.border_color(ring))
-            .child(Input::new(&input).appearance(false).bordered(false).px_0().text_size(px(hand(14.))).on_secondary_click(Self::input_menu(&input, crate::shell::SETTINGS_EDIT, cx)))
+            .child(Input::new(&input).appearance(false).bordered(false).px_0().text_size(px(hand(13.))).on_secondary_click(Self::input_menu(&input, crate::shell::SETTINGS_EDIT, cx)))
             .into_any_element()
     }
 
-    /// Font, as emaki's Fonts: the English font (every script but
+    /// Fonts, as every product's: the English font (every script but
     /// Chinese, Japanese and Korean), serifs over sans serifs with the
     /// person's own beside both as a tall tile; the CJK font; and the
-    /// monospace font. Each face a tile drawn in itself, each row ending
+    /// monospace font, with the words' size at the first's name and code's at
+    /// the last's. Each face a tile drawn in itself, each row ending
     /// in a Custom tile that opens the list of the system's faces.
     fn fonts_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         use crate::fonts::{Slot, CUSTOM};
@@ -815,7 +651,7 @@ impl Shell {
         let tile_ground = if theme.mode.is_dark() { theme.muted } else { theme.popover };
         // In a compact window the tiles stand two to a row, each wide
         // enough for its face's name, and a Custom tile a row of its own.
-        let narrow = NARROW.get().is_some() || TIGHT.get();
+        let narrow = tight();
         // A face not fetched yet draws its sample in the window's face, quiet,
         // with a mark at its top right corner: the arrow to fetch it, or the alert
         // when the last try failed; while it comes, a line along the
@@ -912,7 +748,12 @@ impl Shell {
             }))
             .child(if narrow { div().w_full().flex().child(self.custom_tile(Slot::Mono, e.mono_face == CUSTOM, false, cx)).into_any_element() } else { self.custom_tile(Slot::Mono, e.mono_face == CUSTOM, false, cx) })
             .into_any_element();
-        vec![group(Some(t("English font").into()), None, vec![note], &theme), group(Some(t("CJK font").into()), None, vec![cjk], &theme), group(Some(t("Monospace font").into()), None, vec![mono], &theme)]
+        let sizes = self.cfg.editor.text_sizes();
+        vec![
+            group(Some(t("English font").into()), Some(self.size_aside("note", sizes.note, cx)), vec![note], &theme),
+            group(Some(t("CJK font").into()), None, vec![cjk], &theme),
+            group(Some(t("Monospace font").into()), Some(self.size_aside("code", sizes.code, cx)), vec![mono], &theme),
+        ]
     }
 
     /// The face the person chose for a Custom tile, empty while none was.
@@ -1331,123 +1172,85 @@ impl Shell {
         Some(div().absolute().inset_0().child(sheet).child(crate::widgets::fade_in("font-list-in", card)).into_any_element())
     }
 
-    /// General, Text's sizes: a preset for both places at once, and each
-    /// place's size under it, which a preset sets. Custom is the person's
-    /// own, set here by a step, and kept while a preset is chosen; under a
-    /// preset the sizes are its and are only shown.
-    /// The words' size and code's, a stepper each on one row, with a
-    /// button back to Medium's beside them once either left it.
-    fn size_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let sizes = self.cfg.editor.text_sizes();
-        let place = |this: &Self, key: &'static str, name: &str, value: f32, cx: &mut Context<Self>| h_flex().gap(px(8.)).items_center().child(div().text_size(px(hand(12.5))).text_color(theme.muted_foreground).child(name.to_string())).child(this.stepper(key, value, true, cx));
-        // In a compact window each size is a line of its own, its name at
-        // the left and its steps at the right, the reset beside the row's
-        // name.
-        if NARROW.get().is_some() {
-            let size = |this: &Self, key: &'static str, name: &str, value: f32, cx: &mut Context<Self>| h_flex().w_full().items_center().child(div().flex_1().text_size(px(hand(12.5))).text_color(theme.muted_foreground).child(name.to_string())).child(this.stepper(key, value, true, cx));
-            return v_flex()
-                .px(px(14.))
-                .py(px(10.))
-                .gap(px(8.))
-                .child(h_flex().items_center().child(div().flex_1().text_size(px(hand(13.))).child(t("Size"))).children(self.size_reset(sizes, cx)))
-                .child(size(self, "note", t("Text"), sizes.note, cx))
-                .child(size(self, "code", t("Code"), sizes.code, cx))
-                .into_any_element();
-        }
-        let control = h_flex()
-            .gap_x(px(16.))
-            .gap_y(px(8.))
-            .when(NARROW.get().is_some(), |d| d.flex_wrap())
-            .items_center()
-            .children(self.size_reset(sizes, cx))
-            .child(place(self, "note", t("Text"), sizes.note, cx))
-            .child(place(self, "code", t("Code"), sizes.code, cx))
-            .into_any_element();
-        line(t("Size").into(), None, control, &theme)
-    }
-
-    /// Beside the sizes once either is not Medium's: a button that puts
-    /// both back. It comes and goes in motion (`presence`).
-    fn size_reset(&self, sizes: onyx_core::config::TextSizes, cx: &mut Context<Self>) -> Option<AnyElement> {
-        use onyx_core::config::TextSizes;
-        let shown = sizes != TextSizes::MEDIUM;
-        let id = "size-reset";
-        let moving = self.motion.amount(id, shown, cx);
-        // Its place is kept while it is away, so the sizes beside it never
-        // move as it comes and goes.
-        if !shown && moving.is_none() {
-            return Some(div().size(px(hand(26.))).flex_shrink_0().into_any_element());
-        }
-        let theme = cx.theme().clone();
-        let tip: SharedString = tf("Reset to {size} pt", &[("size", &format!("{} / {}", size_words(TextSizes::MEDIUM.note), size_words(TextSizes::MEDIUM.code)))]).into();
-        let button = div()
-            .id(id)
-            .size(px(hand(26.)))
-            .flex_shrink_0()
-            .rounded(px(7.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(shown, |d| {
-                d.cursor_pointer().lights(id, theme.foreground.opacity(0.07)).on_click(cx.listener(move |this, _, window, cx| {
-                    crate::widgets::swallow_click(window, cx);
-                    this.set_sizes(|s| *s = TextSizes::MEDIUM, cx);
-                }))
-            })
-            .managed_tooltip(move |window, cx| crate::widgets::tip(tip.clone(), window, cx))
-            .child(Icon::default().path("icons/rotate.svg").with_size(px(hand(14.))).text_color(theme.muted_foreground));
-        Some(button.when_some(moving, |d, k| d.opacity(k).child(crate::widgets::next_frame())).into_any_element())
-    }
-
-    /// A size in points: a step down, the number with "pt" after it, and
-    /// a step up, on the track a choice has. A step is a whole point.
-    /// Not `live`, it shows a preset's size and nothing in it moves it.
-    fn stepper(&self, key: &'static str, value: f32, live: bool, cx: &mut Context<Self>) -> AnyElement {
-        use onyx_core::config::TextSizes;
-        let (down, up) = (TextSizes::step(value, false), TextSizes::step(value, true));
-        self.stepper_of(key, value, live, down, up, px(140.), Rc::new(move |this: &mut Self, to, cx| this.set_sizes(|s| if key == "code" { s.code = to } else { s.note = to }, cx)), cx)
-    }
-
-    #[allow(clippy::too_many_arguments)]
-    fn stepper_of(&self, key: &'static str, value: f32, live: bool, down: f32, up: f32, w: Pixels, set: Rc<dyn Fn(&mut Self, f32, &mut Context<Self>)>, cx: &mut Context<Self>) -> AnyElement {
+    /// How large a group's faces are set, at the right of its name: a step
+    /// down, the size in points, a step up, on the track a choice has, and
+    /// before them, once the size is another than it begins with, a button
+    /// that puts it back. As tall as a line of small controls, it hangs over
+    /// the name's own by two points each way, so no group stands lower for it.
+    /// A finger's is as tall as its other controls, and the name stands level
+    /// with it.
+    fn size_aside(&self, key: &'static str, value: f32, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
         let track = if dark { theme.tab_bar_segmented } else { theme.muted };
         let plate = if dark { theme.secondary_active } else { theme.popover };
-        let step = |up: bool, to: f32, icon: &'static str, cx: &mut Context<Self>| {
-            let able = live && to != value;
-            let set = set.clone();
+        let first = if key == "code" { TextSizes::MEDIUM.code } else { TextSizes::MEDIUM.note };
+        // The track, a step in it, and how far they hang over the name's line.
+        let finger = crate::widgets::in_hand();
+        let (w, h, side, over) = if finger { (148., 36., 32., 0.) } else { (112., 24., 20., 2.) };
+        let set = move |this: &mut Self, to: f32, cx: &mut Context<Self>| this.set_sizes(|s| if key == "code" { s.code = to } else { s.note = to }, cx);
+        let step = |up: bool, icon: &'static str, cx: &mut Context<Self>| {
+            let to = TextSizes::step(value, up);
+            let able = to != value;
             let id = format!("size-{key}-{}", if up { "up" } else { "down" });
             div()
                 .id(SharedString::from(id.clone()))
-                .size(px(hand(22.)))
+                .relative()
+                .size(px(side))
                 .flex_shrink_0()
                 .rounded(px(6.))
                 .flex()
                 .items_center()
                 .justify_center()
                 .when(able, |d| {
-                    d.cursor_pointer().lights(id, plate).on_click(cx.listener(move |this, _, window, cx| {
-                        crate::widgets::swallow_click(window, cx);
-                        set(this, to, cx);
+                    d.cursor_pointer()
+                        .child(div().absolute().inset_0().rounded(px(6.)).bg(plate).shadow_sm().opacity(lit(&id)))
+                        .children(crate::widgets::press_light(6.))
+                        .child(hover_layer(id.clone()))
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            swallow_click(window, cx);
+                            set(this, to, cx);
+                        }))
+                })
+                .child(Icon::default().path(icon).with_size(px(hand(12.))).text_color(if able { theme.foreground } else { theme.muted_foreground.opacity(0.5) }))
+        };
+        let (down, up) = (step(false, "icons/minus.svg", cx), step(true, "icons/plus.svg", cx));
+        // Its place is kept while it is away.
+        let reset = format!("size-reset-{key}");
+        let shown = value != first;
+        let moving = self.motion.amount(&reset, shown, cx);
+        let back = (shown || moving.is_some()).then(|| {
+            let words: SharedString = tf("Reset to {size} pt", &[("size", &size_words(first))]).into();
+            div()
+                .id(SharedString::from(reset.clone()))
+                .size_full()
+                .rounded_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .when(shown, |d| {
+                    d.cursor_pointer().lights(reset.clone(), theme.foreground.opacity(0.07)).children(crate::widgets::press_light(999.)).on_click(cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        set(this, first, cx);
                     }))
                 })
-                .child(Icon::default().path(icon).with_size(px(hand(13.))).text_color(if able { theme.foreground } else { theme.muted_foreground.opacity(0.5) }))
-        };
-        let down = step(false, down, "icons/minus.svg", cx);
-        let up = step(true, up, "icons/plus.svg", cx);
+                .managed_tooltip(move |window, cx| tip(words.clone(), window, cx))
+                .child(Icon::default().path("icons/rotate.svg").with_size(px(hand(13.))).text_color(theme.muted_foreground))
+                .when_some(moving, |d, k| d.opacity(k).child(crate::widgets::next_frame()))
+        });
+        let words = h_flex()
+            .flex_1()
+            .justify_center()
+            .items_baseline()
+            .gap(px(3.))
+            .child(div().font_weight(FontWeight::MEDIUM).text_size(px(hand(12.5))).child(size_words(value)))
+            .child(div().text_size(px(hand(11.5))).text_color(theme.muted_foreground).child("pt"));
         h_flex()
-            .w(w)
-            .h(control_h())
-            .p(px(3.))
+            .my(px(-over))
             .gap(px(4.))
-            .rounded(px(8.))
-            .bg(track)
             .items_center()
-            .child(down)
-            .child(h_flex().flex_1().justify_center().items_center().gap(px(3.)).child(div().w(px(42.)).text_center().font_weight(FontWeight::MEDIUM).text_size(px(hand(13.))).text_color(if live { theme.foreground } else { theme.muted_foreground }).child(size_words(value))).child(div().text_size(px(hand(12.5))).text_color(theme.muted_foreground).child("pt")))
-            .child(up)
+            .child(div().size(px(h)).flex_shrink_0().children(back))
+            .child(h_flex().w(px(w)).h(px(h)).p(px(2.)).rounded(px(8.)).bg(track).text_color(theme.foreground).items_center().child(down).child(words).child(up))
             .into_any_element()
     }
 
@@ -1484,7 +1287,7 @@ impl Shell {
         }
     }
 
-    /// Every face on the page that is not here, as Font's title's pill
+    /// Every face on the page that is not here, as Fonts' title's pill
     /// lists them, with the row each is in.
     fn faces_missing() -> Vec<(crate::fonts::Slot, &'static str)> {
         use crate::fonts::{Slot, CJK, MONOS, SANS, SERIFS};
@@ -1492,7 +1295,7 @@ impl Shell {
         rows.iter().flat_map(|(slot, faces)| faces.iter().map(move |f| (*slot, f.key))).filter(|(_, key)| !crate::fonts::ready(key)).collect()
     }
 
-    /// Download All, at Font's title's right while a face is not here: a
+    /// Download All, at Fonts' title's right while a face is not here: a
     /// press fetches them all, each tile showing its own coming, and
     /// chooses none. Quiet while they come; gone once all are here, its
     /// place in the title's row held by nothing else.
@@ -1665,7 +1468,7 @@ impl Shell {
         );
         let mut rows = vec![group(None, None, vec![title.into_any_element()], &theme), pills.into_any_element()];
         if !update::from_store() {
-            rows.push(div().w_full().pt(px(12.)).child(group(None, None, vec![line_noted(t("Updates").into(), note, button, &theme), line(t("Check automatically").into(), None, check, &theme)], &theme)).into_any_element());
+            rows.push(div().w_full().pt(px(12.)).child(group(None, None, vec![line_noted(t("Updates"), note, button, &theme), line_switch(t("Check automatically"), check, &theme)], &theme)).into_any_element());
         }
         // The words of care, the README's too.
         let said = |words: &'static str| div().max_w(px(540.)).text_center().child(words);
@@ -1716,7 +1519,7 @@ impl Shell {
     /// The note beside "Updates": an install's progress while it runs;
     /// else what the last check the person asked for, or the last
     /// install, ended in, or a link to the waiting version's notes. It
-    /// stands `UPDATE_NOTE_FOR` from when it is first drawn, fading in and
+    /// stands `NOTE_FOR` from when it is first drawn, fading in and
     /// out where it stands, since a line under the name grew the row and
     /// moved the card under it (`docs/design.md`, A press moves nothing).
     /// The progress stays while the install runs.
@@ -1755,7 +1558,7 @@ impl Shell {
         if lasting {
             return Some(note);
         }
-        passing(note, &u.said, cx)
+        passing("update-note", note, &u.said, NOTE_FOR, cx)
     }
 
     /// The window's language, at the right of General's name: the
@@ -1768,24 +1571,15 @@ impl Shell {
             Some((_, flag, letters)) => (*flag, letters.to_string(), true),
             None => ("icons/globe.svg", t("System").to_string(), false),
         };
-        h_flex()
-            .id("language-pill")
-            .h(control_h())
+        let mark = if picture {
+            img(icon).w(px(17.)).h(px(hand(12.))).flex_shrink_0().into_any_element()
+        } else {
+            Icon::default().path(icon).with_size(px(hand(14.))).text_color(theme.muted_foreground).into_any_element()
+        };
+        list_field("language-pill", mark, label, &theme)
             .w(LANG_W)
-            .justify_center()
-            .px(px(12.))
-            .gap(px(7.))
-            .items_center()
-            .rounded_full()
-            .border_1()
-            .border_color(theme.foreground.opacity(0.16))
-            .text_size(px(hand(12.5)))
-            .cursor_pointer()
-            .lights("language-pill", theme.foreground.opacity(0.06))
-            .children(crate::widgets::press_light(999.))
             // A press on it is not a drag of the window's top.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .relative()
             .child(crate::widgets::anchor(&self.anchors, "language-pill"))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 let chosen = crate::i18n::chosen(&this.cfg.app.language);
@@ -1797,47 +1591,14 @@ impl Shell {
                 }
                 cx.notify();
             }))
-            .map(|d| if picture { d.child(img(icon).w(px(17.)).h(px(hand(12.)))) } else { d.child(Icon::default().path(icon).with_size(px(hand(14.)))) })
-            .child(label)
-            .child(Icon::default().path("icons/chevron-down.svg").with_size(px(hand(12.))).text_color(theme.muted_foreground))
             .into_any_element()
     }
 
-    /// General, Text's capitals: a sentence's first letter given its
-    /// capital as it is typed, as Emaki's composer gives it.
-    fn capitals_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        let theme = cx.theme().clone();
-        let switch = self.motion.switch(
-            "auto-capitalize",
-            self.cfg.editor.auto_capitalize,
-            Rc::new(|this: &mut Self, on, _, cx| {
-                this.cfg.editor.auto_capitalize = on;
-                this.keep(|c| c.editor.auto_capitalize = on, cx);
-                this.push_writing(cx);
-                cx.notify();
-            }),
-            cx,
-        );
-        // In a compact window the switch is at the name's right, as the
-        // check's is above it.
-        if NARROW.get().is_some() {
-            return h_flex()
-                .px(px(14.))
-                .py(px(10.))
-                .items_center()
-                .gap(px(12.))
-                .child(div().flex_1().min_w_0().text_size(px(hand(13.))).child(t("Auto-capitalization")))
-                .child(switch)
-                .into_any_element();
-        }
-        line(t("Auto-capitalization").into(), None, switch, &theme)
-    }
-
-    /// General, Text's spelling and grammar: what it reads in, and the
-    /// check on or off, on one row.
-    /// English is read here, for grammar too; the others are the system's
-    /// spelling (`crates/file-view/docs/editor.md`).
-    fn spelling_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
+    /// Writing: the check on spelling and grammar and what it reads in, and a
+    /// sentence's first letter given its capital as it is typed, as Emaki's
+    /// composer gives it. English is read here, for grammar too; the others
+    /// are the system's spelling (`crates/file-view/docs/editor.md`).
+    fn writing_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = cx.theme().clone();
         let on = self.cfg.editor.check_writing;
         let check = self.motion.switch(
@@ -1853,22 +1614,8 @@ impl Shell {
         );
         let chosen = self.cfg.editor.writing_language.clone();
         let (_, flag, name) = WRITING.iter().find(|(key, _, _)| *key == chosen).copied().unwrap_or(WRITING[0]);
-        let pill = h_flex()
-            .id("writing-pill")
-            .h(control_h())
-            .w(if NARROW.get().is_some() { control_w() } else { WRITING_W })
-            .justify_center()
-            .px(px(12.))
-            .gap(px(7.))
-            .items_center()
-            .rounded_full()
-            .border_1()
-            .border_color(theme.foreground.opacity(0.16))
-            .text_size(px(hand(12.5)))
-            .cursor_pointer()
-            .lights("writing-pill", theme.foreground.opacity(0.06))
-            .children(crate::widgets::press_light(999.))
-            .relative()
+        let language = list_field("writing-pill", img(flag).w(px(17.)).h(px(hand(12.))).flex_shrink_0().into_any_element(), t(name), &theme)
+            .w(control_w())
             .child(crate::widgets::anchor(&self.anchors, "writing-pill"))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
                 let chosen = this.cfg.editor.writing_language.clone();
@@ -1878,34 +1625,50 @@ impl Shell {
                     None => this.menus.show("writing-language", ev.position(), entries),
                 }
                 cx.notify();
-            }))
-            .child(img(flag).w(px(17.)).h(px(hand(12.))))
-            .child(t(name))
-            .child(Icon::default().path("icons/chevron-down.svg").with_size(px(hand(12.))).text_color(theme.muted_foreground))
-            .into_any_element();
-        let language = crate::widgets::dimmed(pill, !on);
-        // In a compact window the switch is at the name's right, as a
-        // switch is on an iPhone, and the language under them.
-        if NARROW.get().is_some() {
-            return v_flex()
-                .px(px(14.))
-                .py(px(10.))
-                .gap(px(8.))
-                .child(h_flex().items_center().gap(px(12.)).child(div().flex_1().min_w_0().text_size(px(hand(13.))).child(t("Check spelling and grammar"))).child(check))
-                .child(language)
-                .into_any_element();
-        }
-        line(t("Check spelling and grammar").into(), None, h_flex().gap(px(12.)).items_center().child(language).child(check).into_any_element(), &theme)
+            }));
+        let capitals = self.motion.switch(
+            "auto-capitalize",
+            self.cfg.editor.auto_capitalize,
+            Rc::new(|this: &mut Self, on, _, cx| {
+                this.cfg.editor.auto_capitalize = on;
+                this.keep(|c| c.editor.auto_capitalize = on, cx);
+                this.push_writing(cx);
+                cx.notify();
+            }),
+            cx,
+        );
+        // Dim and deaf with the check off, in its place.
+        let language = crate::widgets::dimmed(language, !on);
+        vec![group(None, None, vec![line_switch(t("Check spelling and grammar"), check, &theme), line(t("Language"), None, language, &theme), line_switch(t("Auto-capitalization"), capitals, &theme)], &theme)]
     }
 
-    /// Settings, Files: what asks for a file, a folder or a place to save,
-    /// the studio's panel or the system's, and the folders pinned in ours put
-    /// back as they began.
+    /// Which file browser opens and saves, and before it a button that puts
+    /// the folders pinned in the studio's back, pale while none is.
     #[cfg(not(target_os = "ios"))]
-    fn files_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    fn browser_row(&mut self, cx: &mut Context<Self>) -> AnyElement {
         use crate::browser::SYSTEM;
         let theme = cx.theme().clone();
-        let browser = div().w(control_w()).child(self.motion.segmented(
+        let made = file_browser::places_made(cx);
+        let id = "places-reset";
+        let reset = div()
+            .id(id)
+            .size(settings_panel::CONTROL_H)
+            .flex_shrink_0()
+            .flex()
+            .items_center()
+            .justify_center()
+            .rounded_full()
+            .border_1()
+            .border_color(theme.foreground.opacity(0.16))
+            .managed_tooltip(|window, cx| tip(t("Reset Pinned Folders"), window, cx))
+            .child(Icon::default().path(if made { crate::widgets::lively(id, "icons/rotate.svg") } else { "icons/rotate.svg".into() }).with_size(px(14.)))
+            .map(|d| if !made { d.opacity(0.4) } else {
+                d.cursor_pointer().lights(id, theme.foreground.opacity(0.06)).on_click(cx.listener(|_, _, _, cx| {
+                    file_browser::places_reset(cx);
+                    cx.notify();
+                }))
+            });
+        let choice = div().w(control_w()).child(self.motion.segmented(
             "file-browser",
             vec![("builtin", "icons/folder-open.svg", t("Built-in").into()), (SYSTEM, "icons/device-desktop.svg", t("The System's").into())],
             if self.cfg.app.file_browser == SYSTEM { SYSTEM } else { "builtin" },
@@ -1918,14 +1681,7 @@ impl Shell {
             }),
             cx,
         ));
-        let made = file_browser::places_made(cx);
-        let places = small_pill("places-reset", "icons/rotate.svg", t("Reset"), Press::Quiet, !made, &theme).h(control_h()).when(made, |d| {
-            d.on_click(cx.listener(|_, _, _, cx| {
-                file_browser::places_reset(cx);
-                cx.notify();
-            }))
-        });
-        vec![group(Some(t("File browser").into()), None, vec![line(t("Open and save with").into(), None, browser.into_any_element(), &theme), line(t("Pinned folders").into(), None, places.into_any_element(), &theme)], &theme)]
+        line(t("File browser"), None, h_flex().gap(px(8.)).items_center().child(reset).child(choice).into_any_element(), &theme)
     }
 
     /// A choice written to the settings file; one that could not be says so
@@ -1942,9 +1698,10 @@ impl Shell {
         }
     }
 
-    /// Settings, Menu Bar: the item, the shortcut that opens and closes the
-    /// note from any app, recorded as Mado records one, and Onyx at login.
-    fn menu_bar_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+    /// General, App: Onyx at login, its item in the menu bar, the shortcut
+    /// that opens and closes the note there from any app, recorded as Mado
+    /// records one, and the file browser.
+    fn app_group(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let theme = cx.theme().clone();
         let bar = self.cfg.menu_bar.clone();
         let shown = self.motion.switch("bar-shown", bar.shown, Rc::new(|this: &mut Self, on, _, cx| {
@@ -1960,23 +1717,33 @@ impl Shell {
         // passes as a press's note does; the switch, back off, stays.
         let refused = self.login_said.clone().and_then(|why| {
             let mark = div().id("bar-login-refused").flex().items_center().managed_tooltip(move |window, cx| tip(why.clone(), window, cx)).child(Icon::default().path("icons/triangle-alert.svg").with_size(px(hand(15.))).text_color(theme.warning));
-            passing(mark, &self.login_said_at, cx)
+            passing("bar-login-refused", mark, &self.login_said_at, NOTE_FOR, cx)
         });
         let login = h_flex().gap(px(10.)).items_center().children(refused).child(login).into_any_element();
         // Shortcut's line is there in every state, one line: what the
-        // shortcut does, or, in the danger's ink, why keys were refused.
-        let (words, ink): (SharedString, Hsla) = match self.record_said.clone() {
-            Some(why) => (why, theme.danger),
-            None => (t("Opens and closes the note from any app.").into(), theme.muted_foreground),
+        // shortcut does, or, in the danger's ink, why keys were refused, its
+        // whole words in the tooltip.
+        let said = match self.record_said.clone() {
+            Some(why) => {
+                let whole = why.clone();
+                div().id("bar-shortcut-said").truncate().text_color(theme.danger).managed_tooltip(move |window, cx| tip(whole.clone(), window, cx)).child(why).into_any_element()
+            }
+            None => div().truncate().child(t("Opens the menu bar note.")).into_any_element(),
         };
-        let shortcut_line = div().h(px(hand(15.))).text_size(px(hand(11.5))).line_height(px(hand(15.))).text_color(ink).whitespace_nowrap().overflow_hidden().text_ellipsis().child(words);
-        let shortcut = line_of(t("Shortcut").into(), Some(shortcut_line.into_any_element()), self.shortcut_field(cx));
-        vec![group(None, None, vec![line(t("Show in menu bar").into(), None, shown, &theme), shortcut, line(t("Open at login").into(), None, login, &theme)], &theme)]
+        let shortcut = line(t("Shortcut"), Some(said), self.shortcut_field(cx), &theme);
+        let rows = vec![
+            line_switch(t("Open at login"), login, &theme),
+            line_switch(t("Show in menu bar"), shown, &theme),
+            shortcut,
+            #[cfg(not(target_os = "ios"))]
+            self.browser_row(cx),
+        ];
+        group(Some(t("App").into()), None, rows, &theme)
     }
 
     /// Login Items as the system has it, asked off the window's thread:
-    /// the answer takes a fifth of a second in a bundle, and asked as
-    /// Menu Bar was chosen it held the window that long.
+    /// the answer takes a fifth of a second in a bundle, and asked as its
+    /// section was chosen it held the window that long.
     pub(crate) fn read_at_login(&mut self, cx: &mut Context<Self>) {
         let read = cx.background_spawn(async { crate::sys::launches_at_login() });
         cx.spawn(async move |this, cx| {
@@ -2048,19 +1815,19 @@ impl Shell {
                 }))
                 .child(Icon::default().path("icons/close.svg").with_size(px(hand(12.))).text_color(theme.muted_foreground))
         });
+        // On a field's soft ground, the accent's ring round it while it records.
         let there = chosen("bar-shortcut", recording);
-        h_flex()
+        let ground = gpui_component::input::ground(&theme);
+        settings_panel::field(&theme)
             .id("bar-shortcut")
-            .w(px(180.))
+            .w(control_w())
             .h(control_h())
-            .pl(px(10.))
-            .pr(px(5.))
+            .pl(px(if shortcut.is_some() && !recording { 4. } else { 9. }))
+            .pr(px(4.))
             .gap(px(6.))
-            .items_center()
-            .rounded(px(8.))
             .border_1()
-            .border_color(mix(theme.foreground.opacity(0.16 + 0.12 * lit("bar-shortcut")), theme.primary, there))
-            .bg(theme.primary.opacity(0.06 * there))
+            .border_color(theme.primary.opacity(there))
+            .bg(theme.foreground.opacity(ground.a + 0.035 * lit("bar-shortcut")))
             .child(hover_layer("bar-shortcut"))
             .text_size(px(hand(12.5)))
             .cursor_pointer()
@@ -2189,6 +1956,17 @@ impl Shell {
     }
 }
 
+/// A field that drops its choices under it, `key` its id and its light's.
+fn list_field(key: &'static str, mark: AnyElement, words: impl Into<SharedString>, theme: &gpui_component::Theme) -> Stateful<Div> {
+    settings_panel::pick(Some(mark), words, lit(key), theme)
+        .id(key)
+        .h(control_h())
+        .text_size(px(hand(12.5)))
+        .cursor_pointer()
+        .child(hover_layer(key))
+        .children(crate::widgets::press_light(8.))
+}
+
 /// The window's top and the rail's empty room drag the window.
 fn drag_region(el: Div) -> Div {
     el.on_mouse_down(MouseButton::Left, |ev, window, _| {
@@ -2209,5 +1987,22 @@ fn size_words(v: f32) -> String {
         format!("{}", v.round() as i32)
     } else {
         format!("{v:.1}")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{section_named, SECTIONS};
+
+    /// The sections every product has are named, drawn and ordered as in the others.
+    #[test]
+    fn the_sections_are_the_studios() {
+        assert_eq!(settings_panel::amiss(SECTIONS), Vec::<String>::new());
+    }
+
+    /// One kept in `ui.json` from before opens where its rows went.
+    #[test]
+    fn a_section_that_is_gone_leads_on() {
+        assert_eq!(["font", "spelling", "menubar", "files", "appearance", "none"].map(section_named), ["fonts", "writing", "general", "general", "general", "general"]);
     }
 }

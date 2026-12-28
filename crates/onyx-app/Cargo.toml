@@ -21,6 +21,7 @@ onyx-core = { path = "../onyx-core" }
 # The studio's icons and cursors, the same crates in every product (docs/components.md of the standards).
 icons = { path = "../icons" }
 cursors = { path = "../cursors" }
+settings-panel = { path = "../settings-panel" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true

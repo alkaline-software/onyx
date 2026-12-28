@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/onyx-core", "crates/onyx-app", "crates/file-core", "crates/file-view", "crates/file-browser", "crates/icons", "crates/cursors"]
+members = ["crates/onyx-core", "crates/onyx-app", "crates/file-core", "crates/file-view", "crates/file-browser", "crates/icons", "crates/cursors", "crates/settings-panel"]
 # The vendored crates are workspaces of their own; see each UPSTREAM.md.
 exclude = ["vendor"]
 

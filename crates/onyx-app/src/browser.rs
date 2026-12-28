@@ -4,7 +4,7 @@
 //! container, From Obsidian's two folders, the person's picture, a file for
 //! a note, a file for Emaki's message, an export's place), the folders used
 //! last, and what a file moved there means to the notes open. The person
-//! may have the system's in its place (Settings, Files). An iPhone and an
+//! may have the system's in its place (Settings, General). An iPhone and an
 //! iPad ask in the system's own, where an app reaches no folder but
 //! through it.
 
@@ -168,7 +168,7 @@ pub(crate) fn obsidian(key: &'static str, now: Option<PathBuf>, cx: &mut App) ->
 
 /// The person's picture.
 pub(crate) fn picture(cx: &mut App) -> impl Future<Output = Option<PathBuf>> + use<> {
-    one(asked(Ask::new("picture", Want::Files { many: false }, t("Avatar"), "icons/photo.svg", t("Choose")).takes(|name| vault::is_picture(Path::new(name))), cx))
+    one(asked(Ask::new("picture", Want::Files { many: false }, t("Picture"), "icons/photo.svg", t("Choose")).takes(|name| vault::is_picture(Path::new(name))), cx))
 }
 
 /// Files for the note, at its caret.
