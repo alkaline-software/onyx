@@ -190,12 +190,59 @@ pub struct Look {
     pub icon: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<String>,
+    /// Whether what it holds is not shown on the vault's page: said of a
+    /// folder, a note or a file, and of what is in it unless that says
+    /// otherwise (`Covers`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub covered: Option<bool>,
 }
 
 impl Look {
     fn plain(&self) -> bool {
-        self.icon.is_none() && self.color.is_none()
+        self.icon.is_none() && self.color.is_none() && self.covered.is_none()
     }
+}
+
+/// What a vault's page does not show the contents of.
+#[derive(Clone, Default)]
+pub struct Covers(Vec<(PathBuf, bool)>);
+
+impl Covers {
+    pub fn of(root: &Path, cx: &App) -> Self {
+        let Some(looks) = cx.try_global::<Looks>() else { return Self::default() };
+        let vaults = looks.vaults.borrow();
+        let Some((_, map)) = vaults.get(root) else { return Self::default() };
+        Self(map.iter().filter_map(|(key, look)| Some((if key == "." { root.to_path_buf() } else { root.join(key) }, look.covered?))).collect())
+    }
+
+    /// Whether a note's or a file's contents are hidden: by its own word, or by
+    /// the nearest folder over it that has one.
+    pub fn hides(&self, path: &Path) -> bool {
+        self.0.iter().filter(|(p, _)| path.starts_with(p)).max_by_key(|(p, _)| p.components().count()).is_some_and(|(_, hides)| *hides)
+    }
+}
+
+/// The choice of a menu that hides what a folder, a note or a file holds on the
+/// vault's page, or shows it there again.
+pub fn cover_choice(root: Option<&Path>, path: &Path, cx: &App) -> crate::menu::Entry {
+    if root.is_some_and(|root| Covers::of(root, cx).hides(path)) {
+        crate::menu::Entry::choice("uncover", "icons/eye.svg", t("Show Contents on Front Page"))
+    } else {
+        crate::menu::Entry::choice("cover", "icons/eye-off.svg", t("Hide Contents on Front Page"))
+    }
+}
+
+/// What is in a folder, a note or a file hidden on the vault's page, or shown
+/// there again. Nothing is kept of one that is as what is over it.
+pub fn cover(root: &Path, path: &Path, hide: bool, cx: &mut App) {
+    let Some(key) = key(root, path) else { return };
+    ensure(root, cx);
+    let over = path != root && path.parent().is_some_and(|up| Covers::of(root, cx).hides(up));
+    change(root, cx, |map| {
+        let mut look = map.get(&key).cloned().unwrap_or_default();
+        look.covered = (hide != over).then_some(hide);
+        if look.plain() { map.remove(&key).is_some() } else { map.insert(key, look.clone()) != Some(look) }
+    });
 }
 
 /// Every vault's looks read so far, by its root: when its file was last
@@ -332,6 +379,8 @@ pub fn set(root: &Path, folder: &Path, look: Look, cx: &mut App) {
     let Some(key) = key(root, folder) else { return };
     change(root, cx, |map| {
         let was = map.get(&key).cloned().unwrap_or_default();
+        // The sheet chooses an icon and a color, and nothing else of it.
+        let look = Look { covered: was.covered, ..look };
         if was == look {
             return false;
         }
@@ -996,11 +1045,21 @@ mod tests {
     }
 
     #[test]
+    fn what_a_folder_hides_a_note_in_it_can_show() {
+        use super::Covers;
+        use std::path::{Path, PathBuf};
+        let p = PathBuf::from;
+        let covers = Covers(vec![(p("/v/Money"), true), (p("/v/Money/open.md"), false), (p("/v/Money/Deep"), true)]);
+        assert!(covers.hides(Path::new("/v/Money/a.md")) && covers.hides(Path::new("/v/Money/Deep/b.md")));
+        assert!(!covers.hides(Path::new("/v/Money/open.md")) && !covers.hides(Path::new("/v/Moneyed/a.md")) && !covers.hides(Path::new("/v")));
+    }
+
+    #[test]
     fn a_moved_folder_takes_its_look() {
         let mut map: BTreeMap<String, Look> = BTreeMap::new();
-        map.insert("Projects".into(), Look { icon: Some("rocket".into()), color: None });
-        map.insert("Projects/Onyx".into(), Look { icon: None, color: Some("#3E63DD".into()) });
-        map.insert("Projects2".into(), Look { icon: Some("star".into()), color: None });
+        map.insert("Projects".into(), Look { icon: Some("rocket".into()), ..Look::default() });
+        map.insert("Projects/Onyx".into(), Look { color: Some("#3E63DD".into()), ..Look::default() });
+        map.insert("Projects2".into(), Look { icon: Some("star".into()), ..Look::default() });
         let (from, to) = ("Projects".to_string(), "Work/Projects".to_string());
         let keys: Vec<String> = map.keys().filter(|k| **k == from || k.starts_with(&format!("{from}/"))).cloned().collect();
         for k in keys {

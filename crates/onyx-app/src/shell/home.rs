@@ -9,7 +9,6 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 use gpui::prelude::FluentBuilder as _;
@@ -21,7 +20,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::vault;
 
-use super::contents::{card_ground, keep, notes_in, rule, small, stands_for, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Want, Way, FINGER, MIDDLE, PILES, PILE_NAME};
+use super::contents::{card_ground, keep, notes_in, read_faces, rule, step, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Way, FINGER, MIDDLE, PILES, WIDE};
 use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
@@ -174,7 +173,7 @@ impl Shell {
     /// Whether the names on the page showing are those of piles and sheets,
     /// which are in the words' face; the assets' are not.
     pub(super) fn names_on_piles(&self) -> bool {
-        Self::front_sizes().piles && !self.on_assets()
+        Self::front_sizes().piles.is_some() && !self.on_assets()
     }
 
     /// The files whose covers the page keeps, and those of them written since.
@@ -200,7 +199,7 @@ impl Shell {
             NameAt::Vault => s.name_px(),
             _ if self.rename == self.home.folder() => s.head_px(),
             // A folder's under its pile, and a note's on its sheet.
-            _ if self.names_on_piles() => PILE_NAME.0,
+            _ if self.names_on_piles() => WIDE.name_px(),
             _ if self.on_assets() => s.tile_px(),
             _ => s.text_px(),
         };
@@ -228,12 +227,13 @@ impl Shell {
             round: if self.compact { Corners::default() } else { Corners { bottom_left: CARD_R, bottom_right: CARD_R, ..Default::default() } },
             foot: self.hand_foot_room(),
             fade: if self.keys_out || !in_hand() { 0. } else { self.hand_foot_in() + FOOT + if f32::from(self.safe.bottom) > 0. { 52. } else { 40. } },
+            covers: self.vault_root().map(|r| crate::folder_look::Covers::of(r, cx)).unwrap_or_default(),
             pressed: self.pressed.clone().filter(|_| self.menus.open.is_some()),
             stands: self.hand.stands.clone(),
             coming: self.fetching.clone(),
             naming: RefCell::new(naming),
             faces: Some(&self.hand.faces),
-            tools: if s.piles { self.tools_w(cx) + 24. } else { 0. },
+            tools: if s.piles.is_some() { self.tools_w(cx) + 24. } else { 0. },
             drags: (!in_hand()).then_some(&drag),
             title_at: self.hand.title_at.clone(),
             named: &self.hand.named,
@@ -275,60 +275,10 @@ impl Shell {
         self.front(cx, |front, cx| front.before(words, does, window, cx))
     }
 
-    /// What the frame just built asked for its sheets: notes' first words and
-    /// first pictures, and pictures drawn small, off the window's thread, each
-    /// shown as it comes.
+    /// What the frame just built asked for its sheets, read (`contents::read_faces`).
     fn read_faces(&self, cx: &mut Context<Self>) {
-        let wants = self.hand.faces.borrow_mut().wanted();
-        let Some(root) = self.vault_root().filter(|_| !wants.is_empty()).map(Path::to_path_buf) else { return };
-        let mut notes = Vec::new();
-        for want in wants {
-            match want {
-                Want::Note(path, at) => notes.push((path, at)),
-                Want::Picture(path, cut) => {
-                    let task = cx.background_spawn({
-                        let path = path.clone();
-                        async move {
-                            let _turn = crate::pictures::DECODING.acquire().await;
-                            let at = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
-                            (at, vault::at_hand(&path).then(|| small(&path, cut)).flatten())
-                        }
-                    });
-                    cx.spawn(async move |this, cx| {
-                        let (at, drawn) = task.await;
-                        let _ = this.update(cx, |s, cx| {
-                            let old = s.hand.faces.get_mut().drew((path, cut), at, drawn);
-                            old.into_iter().for_each(|image| cx.drop_image(image, None));
-                            cx.notify();
-                        });
-                    })
-                    .detach();
-                }
-            }
-        }
-        if notes.is_empty() {
-            return;
-        }
-        let files = Arc::new(self.library.shelves().iter().flat_map(|(_, files)| files).map(|(p, _)| p.clone()).collect::<Vec<_>>());
-        let task = cx.background_spawn(async move {
-            let read = |(path, at): (PathBuf, SystemTime)| {
-                let text = vault::at_hand(&path).then(|| vault::read(&path).ok()).flatten()?;
-                let picture = onyx_core::first::picture(&root, &path, &text, &files).filter(|p| stands_for(p));
-                let name = vault::title(&path);
-                Some(([onyx_core::first::words(&text, &name), onyx_core::first::lines(&text, &name)], picture, path, at))
-            };
-            notes.into_iter().filter_map(read).collect::<Vec<_>>()
-        });
-        cx.spawn(async move |this, cx| {
-            let read = task.await;
-            let _ = this.update(cx, |s, cx| {
-                for (words, picture, path, at) in read {
-                    s.hand.faces.get_mut().read(path, at, words, picture);
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+        let files = || Some(self.library.shelves().iter().flat_map(|(_, files)| files).map(|(p, _)| p.clone()).collect());
+        read_faces(&self.hand.faces, self.vault_root(), files, |s: &mut Self| s.hand.faces.get_mut(), cx);
     }
 
     /// The keys stand nowhere on the page, and the file they had chosen is let
@@ -507,7 +457,7 @@ impl Shell {
         let theme = cx.theme().clone();
         let y = |of: &Option<PathBuf>| -f32::from(self.home.scroll(of).offset().y);
         let piles = Self::front_sizes().piles;
-        let garden = if piles { 12. } else { self.front_col().garden(Self::front_sizes()) + if self.compact { 0. } else { 16. } };
+        let garden = if piles.is_some() { 12. } else { self.front_col().garden(Self::front_sizes()) + if self.compact { 0. } else { 16. } };
         let home = if self.vault.is_some() { passed_title(y(&None), garden) } else { 0. };
         // How far each page is in front, while one turns to the other.
         let at = self.home.folder().filter(|_| self.vault.is_some());
@@ -554,7 +504,7 @@ impl Shell {
         for (ix, folder) in folders.iter().enumerate() {
             let Some(path) = folder.as_ref().filter(|p| ix == 0 || Some(*p) != at.as_ref()) else { continue };
             let assets = self.vault_root().is_some_and(|r| vault::assets(r) == *path);
-            let show = part(folder) * if piles { passed_title(y(folder), garden) } else { passed_head(y(folder)) };
+            let show = part(folder) * if piles.is_some() { passed_title(y(folder), garden) } else { passed_head(y(folder)) };
             if show > 0.004 {
                 let name = if assets { t("Assets").to_string() } else { vault_name(path) };
                 row = row.child(line(show).child(div().min_w_0().truncate().text_size(px(text)).font_weight(FontWeight::SEMIBOLD).text_color(theme.foreground).child(name)));

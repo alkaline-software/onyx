@@ -1020,11 +1020,20 @@ impl Shell {
             Entry::choice("copy-link", "icons/link.svg", t("Copy Link")),
             Entry::choice("copy-path", "icons/link.svg", t("Copy Path")),
             Entry::Rule,
+            crate::folder_look::cover_choice(self.vault_root(), &path, cx),
+            Entry::Rule,
             Entry::choice("trash", "icons/trash.svg", t("Move to Trash")),
         ]);
         self.pressed = Some(path);
         self.menus.show("asset", at, entries);
         cx.notify();
+    }
+
+    /// What a folder, a note or a file holds hidden on the vault's page, or shown.
+    pub(crate) fn cover(&mut self, path: &Path, hide: bool, cx: &mut Context<Self>) {
+        if let Some(root) = self.vault_root().map(Path::to_path_buf) {
+            crate::folder_look::cover(&root, path, hide, cx);
+        }
     }
 
     /// A choice on an asset's menu.
@@ -1034,6 +1043,7 @@ impl Shell {
                 self.to_its_tile(&path);
                 self.start_rename(path, self.menu_at, window, cx)
             }
+            "cover" | "uncover" => self.cover(&path, id == "cover", cx),
             "open" => self.open_asset(path, window, cx),
             "insert" => self.insert_asset(path, window, cx),
             id if id.starts_with("use") => self.show_use(id, window, cx),

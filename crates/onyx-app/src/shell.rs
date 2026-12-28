@@ -2844,7 +2844,8 @@ impl Shell {
     /// row, its tab. In the order every menu here keeps: what changes the
     /// thing's name, what copies it, what opens or shows it, what closes
     /// it, and what cannot be taken back last, a line of its own.
-    fn entry_menu(&self, path: &Path) -> Vec<Entry> {
+    fn entry_menu(&self, path: &Path, cx: &App) -> Vec<Entry> {
+        let cover = crate::folder_look::cover_choice(self.vault_root(), path, cx);
         let copies = |into: &mut Vec<Entry>| {
             into.push(Entry::choice("copy-path", "icons/link.svg", t("Copy Path")));
             into.push(Entry::choice("copy-rel", "icons/link.svg", t("Copy Relative Path")));
@@ -2854,6 +2855,7 @@ impl Shell {
             items.push(Entry::choice("new-note", "icons/file-plus.svg", t("New Note")));
             items.push(Entry::choice("new-folder", "icons/folder-plus.svg", t("New Folder")));
             items.push(Entry::choice("folder-look", "icons/palette.svg", t("Icon and Color…")));
+            items.push(cover);
             items.push(Entry::Rule);
             copies(&mut items);
             items.push(Entry::Rule);
@@ -2871,6 +2873,7 @@ impl Shell {
             if vault::is_note(path) {
                 items.push(Entry::choice("export-pdf", "icons/file-export.svg", t("Export…")));
             }
+            items.push(cover);
             items.push(Entry::choice("share", "icons/share.svg", t("Share…")));
             if self.tabs.iter().any(|t| t.path == path) {
                 items.push(Entry::Rule);
@@ -2919,7 +2922,7 @@ impl Shell {
             self.choice.cursor = Some(path.clone());
         }
         let mut entries = lead;
-        entries.extend(self.entry_menu(&path));
+        entries.extend(self.entry_menu(&path, cx));
         self.pressed = Some(path);
         self.menus.show("entry", at, entries);
         cx.notify();
@@ -3106,6 +3109,11 @@ impl Shell {
             ("entry", "open-finder") => {
                 if let Some(p) = pressed {
                     self.open_outside(&p.to_string_lossy(), cx);
+                }
+            }
+            ("entry", "cover" | "uncover") => {
+                if let Some(p) = pressed {
+                    self.cover(&p, id == "cover", cx);
                 }
             }
             ("entry", "close-tab") => {
@@ -8104,7 +8112,7 @@ impl Shell {
                     let first = self.vault.as_ref().and_then(|v| v.tree.children.iter().find(|e| !e.dir).map(|e| e.path.clone()));
                     if let Some(p) = first {
                         self.pressed = Some(p.clone());
-                        let entries = self.entry_menu(&p);
+                        let entries = self.entry_menu(&p, cx);
                         self.menus.show("entry", point(px(120.), px(200.)), entries);
                     }
                 }

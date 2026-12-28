@@ -11,30 +11,11 @@ use pulldown_cmark::{Event, Options, Parser, Tag, TagEnd};
 /// enough for a card.
 const READ: usize = 6000;
 const ENOUGH: usize = 200;
-/// How many are enough for a sheet, whose lines are the note's own.
-const SHEET: usize = 420;
 
 /// The words `text` begins with, on one line: its header, its pictures, its
 /// code and its HTML passed over, and a first heading that is only the note's
 /// `name` again.
 pub fn words(text: &str, name: &str) -> String {
-    taken(text, name, ENOUGH, false, part)
-}
-
-/// The same with each paragraph, item and row of a table on a line of its own,
-/// and its code, as a sheet of paper has them.
-pub fn lines(text: &str, name: &str) -> String {
-    taken(text, name, SHEET, true, |out| {
-        out.truncate(out.trim_end().len());
-        if !out.is_empty() {
-            out.push('\n');
-        }
-    })
-}
-
-/// What a note says, up to `enough` letters, with `ends` at the end of each of
-/// its lines, and its `code` where that is asked for.
-fn taken(text: &str, name: &str, enough: usize, code: bool, ends: fn(&mut String)) -> String {
     let mut end = text.len().min(READ);
     while !text.is_char_boundary(end) {
         end -= 1;
@@ -52,7 +33,6 @@ fn taken(text: &str, name: &str, enough: usize, code: bool, ends: fn(&mut String
         match event {
             Event::Start(tag) => {
                 match tag {
-                    Tag::CodeBlock(_) if code => {}
                     Tag::Image { .. } | Tag::CodeBlock(_) | Tag::HtmlBlock | Tag::MetadataBlock(_) | Tag::FootnoteDefinition(_) => hidden += 1,
                     Tag::BlockQuote(_) => quote = Some(()),
                     Tag::Heading { .. } if first => heading = Some(out.len()),
@@ -61,7 +41,6 @@ fn taken(text: &str, name: &str, enough: usize, code: bool, ends: fn(&mut String
             }
             Event::End(tag) => {
                 match tag {
-                    TagEnd::CodeBlock if code => ends(&mut out),
                     TagEnd::Image | TagEnd::CodeBlock | TagEnd::HtmlBlock | TagEnd::MetadataBlock(_) | TagEnd::FootnoteDefinition => hidden -= 1,
                     TagEnd::Heading(_) => {
                         if let Some(from) = heading.take() {
@@ -74,7 +53,7 @@ fn taken(text: &str, name: &str, enough: usize, code: bool, ends: fn(&mut String
                     _ => {}
                 }
                 if matches!(tag, TagEnd::Paragraph | TagEnd::Heading(_) | TagEnd::Item | TagEnd::TableRow | TagEnd::TableHead) {
-                    ends(&mut out);
+                    part(&mut out);
                 } else if tag == TagEnd::TableCell && !out.ends_with(' ') {
                     out.push(' ');
                 }
@@ -82,14 +61,14 @@ fn taken(text: &str, name: &str, enough: usize, code: bool, ends: fn(&mut String
             // A callout's mark, whose title is among the words and whose kind is not.
             Event::Text(words) if hidden == 0 && quote.take().is_some() && words.starts_with("[!") && words.contains(']') => out.push_str(words.split_once(']').map_or("", |(_, title)| title.trim_start_matches(['-', '+']).trim_start())),
             Event::Text(words) | Event::Code(words) if hidden == 0 => out.push_str(&words.replace("==", "")),
-            Event::SoftBreak | Event::HardBreak if hidden == 0 => ends(&mut out),
+            Event::SoftBreak | Event::HardBreak if hidden == 0 => part(&mut out),
             _ => {}
         }
-        if heading.is_none() && out.chars().count() >= enough {
+        if heading.is_none() && out.chars().count() >= ENOUGH {
             break;
         }
     }
-    out.trim().chars().take(enough).collect()
+    out.trim().chars().take(ENOUGH).collect()
 }
 
 /// The first picture a note shows, a file of the vault: `files` are those,
@@ -100,13 +79,16 @@ pub fn picture(root: &Path, note: &Path, text: &str, files: &Arc<Vec<PathBuf>>) 
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    crate::uses::links(&text[..end]).into_iter().find_map(|(link, ..)| {
-        let named = Path::new(link.split(['|', '#', '?']).next().unwrap_or_default());
-        if !vault::is_picture(named) || named.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
-            return None;
-        }
-        vault::find_file_with(Some(root), note, &link, &mut || files.clone())
-    })
+    crate::uses::links(&text[..end]).into_iter().find_map(|(link, ..)| picture_at(root, note, &link, files))
+}
+
+/// The picture a link in a note leads to, a file of the vault, and no drawing.
+pub fn picture_at(root: &Path, note: &Path, link: &str, files: &Arc<Vec<PathBuf>>) -> Option<PathBuf> {
+    let named = Path::new(link.split(['|', '#', '?']).next().unwrap_or_default());
+    if !vault::is_picture(named) || named.extension().is_some_and(|e| e.eq_ignore_ascii_case("svg")) {
+        return None;
+    }
+    vault::find_file_with(Some(root), note, link, &mut || files.clone())
 }
 
 /// A space between two lines, but after Chinese and Japanese, which have none.
@@ -129,13 +111,6 @@ mod tests {
         assert_eq!(words("| 项 | 数 |\n|---|---|\n| 书 | 210 |", ""), "项 数 书 210");
         assert_eq!(words("a\n\n> [!tip]- Go early\n> Nobody is there.\n\n> [!NOTE]\n> See.\n\n> [1] said", ""), "a Go early Nobody is there. See. [1] said");
         assert_eq!(words("", ""), "");
-    }
-
-    #[test]
-    fn a_sheets_lines_are_the_notes_own() {
-        assert_eq!(super::lines("# Home\n\n- rent\n- water\n\n| a | b |\n|---|---|\n| c | d |\n\nEnd.", "Home"), "rent\nwater\na b\nc d\nEnd.");
-        assert_eq!(super::lines("![](x.png)\n\n", ""), "");
-        assert_eq!(super::lines("So:\n\n```r\nx <- 1\ny\n```\n\nEnd", ""), "So:\nx <- 1\ny\nEnd");
     }
 
     #[test]

@@ -4,6 +4,7 @@
 pub mod config;
 pub mod faces;
 pub mod first;
+pub mod sheet;
 pub mod fsops;
 mod html;
 pub mod intake;

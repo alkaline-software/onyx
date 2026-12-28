@@ -428,7 +428,7 @@ impl Shell {
         self.menu_at = if crate::sys::one_file() { NameAt::Title } else { NameAt::Tab };
         let mut entries = vec![Entry::place(place.icon, &place.parents, &place.name), Entry::Rule];
         if self.shown.is_some() {
-            entries.extend(self.entry_menu(&place.path));
+            entries.extend(self.entry_menu(&place.path, cx));
         } else {
             entries.extend(self.path_menu(&place.path));
         }

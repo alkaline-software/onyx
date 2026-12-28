@@ -241,6 +241,8 @@ pub(crate) struct MenuNote {
     /// its title was last drawn, for the list that drops from it.
     landing: Rc<contents::Page>,
     reads: contents::Reads,
+    /// What the sheets of the vault's page show.
+    faces: std::cell::RefCell<contents::Faces>,
     title_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// The tabs' folders watched, one watcher a folder (`rewatch`).
     watched: HashMap<PathBuf, (vault::Watcher, Task<()>)>,
@@ -301,6 +303,7 @@ impl MenuNote {
             vault_at: Rc::default(),
             landing: Default::default(),
             reads: Default::default(),
+            faces: Default::default(),
             title_at: Rc::default(),
             watched: HashMap::new(),
             alpha_set: std::cell::Cell::new(None),
@@ -1439,8 +1442,9 @@ impl MenuNote {
 
     /// A folder's menu: what is made in it, and its icon and color.
     fn show_folder_menu(&mut self, folder: PathBuf, at: Point<Pixels>, cx: &mut Context<Self>) {
+        let cover = crate::folder_look::cover_choice(self.browse.vault.as_deref(), &folder, cx);
         self.pressed = Some(folder);
-        let items = vec![Entry::choice("new-note", "icons/file-plus.svg", t("New Note")), Entry::choice("new-folder", "icons/folder-plus.svg", t("New Folder")), Entry::choice("folder-look", "icons/palette.svg", t("Icon and Color…"))];
+        let items = vec![Entry::choice("new-note", "icons/file-plus.svg", t("New Note")), Entry::choice("new-folder", "icons/folder-plus.svg", t("New Folder")), Entry::choice("folder-look", "icons/palette.svg", t("Icon and Color…")), cover];
         self.menus.show("folder", at, items);
         cx.notify();
     }
@@ -1633,6 +1637,11 @@ impl MenuNote {
                     "new-note" => self.start_note(folder, cx),
                     "new-folder" => self.start_folder(folder, cx),
                     "folder-look" => self.open_folder_look(folder, window, cx),
+                    "cover" | "uncover" => {
+                        if let Some(root) = self.browse.vault.clone() {
+                            crate::folder_look::cover(&root, &folder, id == "cover", cx);
+                        }
+                    }
                     _ => {}
                 }
             }
@@ -1759,6 +1768,7 @@ impl MenuNote {
     /// When the vault's notes were written, for its page: read while that shows.
     fn read_notes(&mut self, cx: &mut Context<Self>) {
         if let Some(tree) = self.browse.tree.clone().filter(|_| self.tabs.is_empty()) {
+            self.faces.get_mut().again();
             self.reads.read(&tree, None, |s| &mut s.reads, cx);
         }
     }
@@ -1770,6 +1780,9 @@ impl MenuNote {
     /// not, so nothing on it changes as the tree slides.
     fn render_landing(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         use crate::shell::contents::{Ask, Col, Front, SMALL};
+        if let Some(root) = &self.browse.vault {
+            crate::folder_look::ensure(root, cx);
+        }
         let theme = cx.theme().clone();
         const PILL: f32 = 28.;
         const FOOT: f32 = 12.;
@@ -1801,7 +1814,8 @@ impl MenuNote {
             stands: None,
             coming: None,
             naming: Default::default(),
-            faces: None,
+            faces: Some(&self.faces),
+            covers: self.browse.vault.as_deref().map(|r| crate::folder_look::Covers::of(r, cx)).unwrap_or_default(),
             tools: 0.,
             drags: None,
             title_at: self.title_at.clone(),
@@ -1854,6 +1868,7 @@ impl MenuNote {
             return front.before(words, go, window, cx);
         }
         let page = front.render(window, cx);
+        contents::read_faces(&self.faces, self.browse.vault.as_deref(), || None, |s: &mut Self| s.faces.get_mut(), cx);
         let ground = contents::card_ground(&theme);
         let by = crate::widgets::lit("disc-menu-home-new");
         let new = disc_pill("menu-home-new", "icons/file-plus.svg", t("New Note"), Some("⌘N"), PILL, true, &theme).occlude().bg(crate::widgets::mix(ground, ground.blend(theme.foreground.opacity(0.05)), by)).on_click(cx.listener(|this, _, window, cx| {

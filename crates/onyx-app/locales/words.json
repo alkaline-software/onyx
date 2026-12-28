@@ -3211,5 +3211,23 @@
     "fr": "Le disque est en lecture seule",
     "de": "Das Volume ist schreibgeschützt",
     "es": "El disco es de solo lectura"
+  },
+  "Hide Contents on Front Page": {
+    "zh-Hans": "首页不显示内容",
+    "zh-Hant": "首頁不顯示內容",
+    "ja": "フロントページに内容を表示しない",
+    "ko": "첫 페이지에서 내용 가리기",
+    "fr": "Masquer le contenu sur la page d’accueil",
+    "de": "Inhalt auf der Startseite verbergen",
+    "es": "Ocultar el contenido en la portada"
+  },
+  "Show Contents on Front Page": {
+    "zh-Hans": "首页显示内容",
+    "zh-Hant": "首頁顯示內容",
+    "ja": "フロントページに内容を表示",
+    "ko": "첫 페이지에 내용 표시",
+    "fr": "Afficher le contenu sur la page d’accueil",
+    "de": "Inhalt auf der Startseite zeigen",
+    "es": "Mostrar el contenido en la portada"
   }
 }

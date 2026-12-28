@@ -14,40 +14,116 @@
 
 use std::collections::HashSet;
 
+use onyx_core::sheet::Block;
+
+use super::paper::Hand;
 use super::*;
 
-/// The title's top; the middle of its name, on which what stands at the other
-/// end of its line is set (`home.rs`); and the room under it.
-const TOP: f32 = 10.;
-pub(in crate::shell) const MIDDLE: f32 = TOP + 7. + 17. + 5. + 17.;
-const UNDER_TITLE: f32 = 22.;
-/// The least a pile is wide, the most, the room between two, and how tall a
-/// sheet stands by its width.
-const LEAST: f32 = 164.;
-const MOST: f32 = 244.;
-const APART: f32 = 30.;
+/// What a page of piles is measured by.
+#[derive(Clone, Copy)]
+pub(crate) struct Pile {
+    /// The title's top, and the room under it.
+    top: f32,
+    under_title: f32,
+    /// The least a pile is wide, the most, the room between two, and between
+    /// two rows.
+    least: f32,
+    most: f32,
+    apart: f32,
+    rows: f32,
+    /// From a sheet to its folder's name, that name's line, and its icon.
+    down: f32,
+    name: Line,
+    icon: f32,
+    /// A sheet: its corners, its own room at the sides and over its title, its
+    /// title, its words, and its day's line at its foot.
+    round: f32,
+    pad: f32,
+    over: f32,
+    title: Line,
+    words: Line,
+    day: (f32, f32),
+    /// The shape of its picture.
+    cut: Cut,
+    /// A slip: how tall, the least it is wide, the room between two, its own
+    /// room at the sides and over its title, and its picture.
+    slip: (f32, f32),
+    slip_gap: f32,
+    slip_in: (f32, f32),
+    slip_picture: f32,
+}
+
+impl Pile {
+    /// The size a folder's name is written in under its pile.
+    pub fn name_px(&self) -> f32 {
+        self.name.0
+    }
+}
+
+/// The main window's.
+pub(crate) const WIDE: Pile = Pile {
+    top: 10.,
+    under_title: 22.,
+    least: 164.,
+    most: 244.,
+    apart: 30.,
+    rows: 26.,
+    down: 15.,
+    name: Line(14., 20.),
+    icon: 16.,
+    round: 7.,
+    pad: 13.,
+    over: 11.,
+    title: Line(14., 19.),
+    words: Line(12., 19.),
+    day: (11., 31.),
+    cut: Cut::Sheet,
+    slip: (104., 296.),
+    slip_gap: 16.,
+    slip_in: (16., 13.),
+    slip_picture: 76.,
+};
+
+/// The menu bar note's, whose page is small.
+pub(crate) const LITTLE: Pile = Pile {
+    top: 6.,
+    under_title: 12.,
+    least: 112.,
+    most: 170.,
+    apart: 18.,
+    rows: 16.,
+    down: 9.,
+    name: Line(12., 17.),
+    icon: 14.,
+    round: 6.,
+    pad: 10.,
+    over: 8.,
+    title: Line(12., 16.),
+    words: Line(10., 15.),
+    day: (9.5, 23.),
+    cut: Cut::Low,
+    slip: (78., 260.),
+    slip_gap: 10.,
+    slip_in: (12., 9.),
+    slip_picture: 58.,
+};
+
+/// The middle of the title's name on the main window's page, on which what
+/// stands at the other end of its line is set (`home.rs`).
+pub(in crate::shell) const MIDDLE: f32 = WIDE.top + 7. + 17. + 5. + 17.;
+/// How tall a sheet stands by its width.
 const TALL: f32 = 1.24;
-/// From a sheet to its folder's name, that name's line, and the room between
-/// two rows.
-const DOWN: f32 = 15.;
-pub(crate) const NAME: Line = Line(14., 20.);
-const ROWS: f32 = 26.;
-const ROUND: f32 = 7.;
-const PAD: f32 = 13.;
-const TITLE: Line = Line(14., 19.);
-const WORDS: Line = Line(12., 19.);
-const DAY: f32 = 31.;
-/// Under a title, and round a sheet's picture.
-const UNDER_NAME: f32 = 5.;
+/// Over a sheet's picture.
 const PICTURE_OVER: f32 = 8.;
 /// The covers kept: past the most, those seen longest ago go.
 const KEPT: (usize, usize) = (90, 60);
 
 /// The shape a picture is cut to, for where it is drawn: a sheet's, three wide
-/// to two tall; a square; or none, all of it there.
+/// to two tall, or on a small one lower, for words to have their room; a square; or none, all of it there.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub(in crate::shell) enum Cut {
+enum Cut {
     Sheet,
+    Low,
     Square,
     Whole,
 }
@@ -57,6 +133,7 @@ impl Cut {
     fn px(self) -> (u32, u32) {
         match self {
             Cut::Sheet => (456, 304),
+            Cut::Low => (320, 160),
             Cut::Square => (168, 168),
             Cut::Whole => (420, 420),
         }
@@ -65,18 +142,49 @@ impl Cut {
 
 // -- what a sheet shows -------------------------------------------------------
 
-/// A note's first words and its first picture, as it was when written `at`.
+/// A note's first words on one line, the top of it as it is set, and its first
+/// picture with how many of those blocks stand over it, as it was when written
+/// `at`.
 #[derive(Clone)]
 struct Face {
     at: SystemTime,
-    /// On one line, and with the note's own lines.
     words: SharedString,
-    lines: SharedString,
-    picture: Option<PathBuf>,
+    blocks: Arc<Vec<Block>>,
+    picture: Option<(usize, PathBuf)>,
+}
+
+/// What was read of a note, off the window's thread.
+pub(crate) struct Leaf {
+    path: PathBuf,
+    at: SystemTime,
+    words: String,
+    blocks: Vec<Block>,
+    picture: Option<(usize, PathBuf)>,
+}
+
+impl Leaf {
+    fn read(root: &Path, path: PathBuf, at: SystemTime, files: &Arc<Vec<PathBuf>>) -> Option<Self> {
+        let text = vault::at_hand(&path).then(|| vault::read(&path).ok()).flatten()?;
+        let name = vault::title(&path);
+        let mut picture = None;
+        let mut blocks = Vec::new();
+        for block in onyx_core::sheet::blocks(&text, &name) {
+            let Block::Picture(link) = &block else {
+                blocks.push(block);
+                continue;
+            };
+            if picture.is_none() {
+                picture = onyx_core::first::picture_at(root, &path, link, files).filter(|p| stands_for(p)).map(|p| (blocks.len(), p));
+            }
+        }
+        // One further down than a sheet goes stands at its foot all the same.
+        let picture = picture.or_else(|| onyx_core::first::picture(root, &path, &text, files).filter(|p| stands_for(p)).map(|p| (blocks.len(), p)));
+        Some(Self { words: onyx_core::first::words(&text, &name), path, at, blocks, picture })
+    }
 }
 
 /// What a frame has not and asks for.
-pub(in crate::shell) enum Want {
+enum Want {
     Note(PathBuf, SystemTime),
     Picture(PathBuf, Cut),
 }
@@ -114,7 +222,7 @@ impl Faces {
 
     /// A file's cover, cut to a shape; none until it is drawn, and none ever
     /// for what cannot be.
-    pub(super) fn cover(&mut self, path: &Path, cut: Cut) -> Option<Arc<RenderImage>> {
+    fn cover(&mut self, path: &Path, cut: Cut) -> Option<Arc<RenderImage>> {
         let key = (path.to_path_buf(), cut);
         if let Some(cover) = self.covers.get_mut(&key) {
             cover.seen = self.frame;
@@ -127,19 +235,19 @@ impl Faces {
     }
 
     /// Whether there is no cover to wait for: it was tried and there is none.
-    pub(super) fn bare(&self, path: &Path, cut: Cut) -> bool {
+    fn bare(&self, path: &Path, cut: Cut) -> bool {
         self.covers.get(&(path.to_path_buf(), cut)).is_some_and(|c| c.drawn.is_none())
     }
 
     /// The frame is built: what it asked for.
-    pub(in crate::shell) fn wanted(&mut self) -> Vec<Want> {
+    fn wanted(&mut self) -> Vec<Want> {
         self.frame += 1;
         std::mem::take(&mut self.wants)
     }
 
     /// Something in the vault changed: what could not be read before, a note on
     /// its way from iCloud, is asked for again.
-    pub(in crate::shell) fn again(&mut self) {
+    pub(crate) fn again(&mut self) {
         let Self { notes, notes_asked, covers, covers_asked, .. } = self;
         notes_asked.retain(|(path, at)| notes.get(path).is_some_and(|f| f.at == *at));
         covers.retain(|_, c| c.drawn.is_some());
@@ -157,12 +265,12 @@ impl Faces {
         self.covers.extract_if(|(p, _), _| paths.contains(p)).filter_map(|(_, c)| c.drawn).collect()
     }
 
-    pub(in crate::shell) fn read(&mut self, path: PathBuf, at: SystemTime, [words, lines]: [String; 2], picture: Option<PathBuf>) {
-        self.notes.insert(path, Face { at, words: words.into(), lines: lines.into(), picture });
+    fn read(&mut self, leaf: Leaf) {
+        self.notes.insert(leaf.path, Face { at: leaf.at, words: leaf.words.into(), blocks: Arc::new(leaf.blocks), picture: leaf.picture });
     }
 
     /// A cover drawn, and those let go of for it.
-    pub(in crate::shell) fn drew(&mut self, key: (PathBuf, Cut), at: Option<SystemTime>, drawn: Option<Arc<RenderImage>>) -> Vec<Arc<RenderImage>> {
+    fn drew(&mut self, key: (PathBuf, Cut), at: Option<SystemTime>, drawn: Option<Arc<RenderImage>>) -> Vec<Arc<RenderImage>> {
         self.covers.insert(key, Cover { seen: self.frame, at, drawn });
         if self.covers.len() <= KEPT.0 {
             return Vec::new();
@@ -184,13 +292,13 @@ const SPECK: u32 = 48;
 
 /// Whether a picture can stand on a note's sheet: it is on its way from iCloud,
 /// or can be read and is no speck. A photo only the system reads has no size here.
-pub(in crate::shell) fn stands_for(path: &Path) -> bool {
+fn stands_for(path: &Path) -> bool {
     !vault::at_hand(path) || crate::sys::picture_size(path).map_or_else(|| path.extension().is_some_and(|e| e.eq_ignore_ascii_case("heic") || e.eq_ignore_ascii_case("heif")), |(w, h)| w.min(h) >= SPECK)
 }
 
 /// A file's cover small enough for where it is drawn, and cut to its shape: a
 /// picture itself, and of any other file its first page.
-pub(in crate::shell) fn small(path: &Path, cut: Cut) -> Option<Arc<RenderImage>> {
+fn small(path: &Path, cut: Cut) -> Option<Arc<RenderImage>> {
     let picture = FileType::of(path) == FileType::Picture;
     let (bw, bh) = cut.px();
     let most = if cut == Cut::Whole { bw } else {
@@ -218,6 +326,55 @@ fn cut_of((w, h): (u32, u32), (bw, bh): (u32, u32), picture: bool) -> (u32, u32,
     ((w - cw) / 2, if picture { (h - ch) / 4 } else { 0 }, cw, ch)
 }
 
+/// What the frame just built asked for: notes' tops and pictures drawn small,
+/// off the window's thread, each shown as it comes. `mine` is where the view
+/// keeps them, `files` the vault's own where the view has them listed.
+pub(crate) fn read_faces<V: 'static>(faces: &RefCell<Faces>, root: Option<&Path>, files: impl FnOnce() -> Option<Vec<PathBuf>>, mine: fn(&mut V) -> &mut Faces, cx: &mut Context<V>) {
+    let wants = faces.borrow_mut().wanted();
+    let Some(root) = root.filter(|_| !wants.is_empty()).map(Path::to_path_buf) else { return };
+    let mut notes = Vec::new();
+    for want in wants {
+        match want {
+            Want::Note(path, at) => notes.push((path, at)),
+            Want::Picture(path, cut) => {
+                let task = cx.background_spawn({
+                    let path = path.clone();
+                    async move {
+                        let _turn = crate::pictures::DECODING.acquire().await;
+                        let at = std::fs::metadata(&path).and_then(|m| m.modified()).ok();
+                        (at, vault::at_hand(&path).then(|| small(&path, cut)).flatten())
+                    }
+                });
+                cx.spawn(async move |this, cx| {
+                    let (at, drawn) = task.await;
+                    let _ = this.update(cx, |v, cx| {
+                        let old = mine(v).drew((path, cut), at, drawn);
+                        old.into_iter().for_each(|image| cx.drop_image(image, None));
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
+        }
+    }
+    if notes.is_empty() {
+        return;
+    }
+    let files = files();
+    let task = cx.background_spawn(async move {
+        let files = Arc::new(files.unwrap_or_else(|| vault::asset_files(&root)));
+        notes.into_iter().filter_map(|(path, at)| Leaf::read(&root, path, at, &files)).collect::<Vec<_>>()
+    });
+    cx.spawn(async move |this, cx| {
+        let read = task.await;
+        let _ = this.update(cx, |v, cx| {
+            read.into_iter().for_each(|leaf| mine(v).read(leaf));
+            cx.notify();
+        });
+    })
+    .detach();
+}
+
 // -- where they stand ---------------------------------------------------------
 
 /// What stands in a place of the page.
@@ -240,34 +397,26 @@ struct Grid {
     count: usize,
 }
 
-/// A slip: how tall, the least it is wide, the room between two, its own room
-/// at the sides and over its words, and its picture.
-const SLIP: f32 = 104.;
-const SLIP_LEAST: f32 = 296.;
-const SLIP_GAP: f32 = 16.;
-const SLIP_IN: (f32, f32) = (16., 13.);
-const SLIP_PICTURE: f32 = 76.;
-
 impl Grid {
     /// Piles with their names under them, or a folder's notes, a sheet each.
-    fn of(col: &Col, y: f32, named: bool, count: usize) -> Self {
-        let holds = (((col.wide + APART) / (LEAST + APART)) as usize).max(1);
-        let each = |across: usize| ((col.wide - (across - 1) as f32 * APART) / across as f32).floor();
+    fn of(m: &Pile, col: &Col, y: f32, named: bool, count: usize) -> Self {
+        let holds = (((col.wide + m.apart) / (m.least + m.apart)) as usize).max(1);
+        let each = |across: usize| ((col.wide - (across - 1) as f32 * m.apart) / across as f32).floor();
         // A few that would leave a line short are wider, where they fill it so.
-        let across = if count > 0 && count < holds && each(count) <= MOST { count } else { holds };
-        let each = each(across).min(MOST);
+        let across = if count > 0 && count < holds && each(count) <= m.most { count } else { holds };
+        let each = each(across).min(m.most);
         // What whole points leave over is between them, so the last ends where the column does.
         let apart = if across > 1 { (col.wide - across as f32 * each) / (across - 1) as f32 } else { 0. };
         let sheet = (each * TALL).round();
-        Self { y, x: col.left, each, apart, across, sheet, tall: sheet + ROWS + if named { DOWN + NAME.1 } else { 0. }, count }
+        Self { y, x: col.left, each, apart, across, sheet, tall: sheet + m.rows + if named { m.down + m.name.1 } else { 0. }, count }
     }
 
     /// Notes beside folders, a slip each.
-    fn slips(col: &Col, y: f32, count: usize) -> Self {
-        let across = (((col.wide + SLIP_GAP) / (SLIP_LEAST + SLIP_GAP)) as usize).max(1);
-        let each = ((col.wide - (across - 1) as f32 * SLIP_GAP) / across as f32).floor();
+    fn slips(m: &Pile, col: &Col, y: f32, count: usize) -> Self {
+        let across = (((col.wide + m.slip_gap) / (m.slip.1 + m.slip_gap)) as usize).max(1);
+        let each = ((col.wide - (across - 1) as f32 * m.slip_gap) / across as f32).floor();
         let apart = if across > 1 { (col.wide - across as f32 * each) / (across - 1) as f32 } else { 0. };
-        Self { y, x: col.left, each, apart, across, sheet: SLIP, tall: SLIP + SLIP_GAP, count }
+        Self { y, x: col.left, each, apart, across, sheet: m.slip.0, tall: m.slip.0 + m.slip_gap, count }
     }
 
     fn place(&self, ix: usize) -> (f32, f32) {
@@ -296,13 +445,13 @@ const SHELF_NAME: f32 = 150.;
 /// Where a page's parts stand: its piles, and its notes after them, slips where
 /// there are folders to tell them from and sheets where there are none. And how
 /// far down it goes.
-fn parts(col: &Col, from: f32, piles: usize, notes: usize) -> (Grid, Grid, f32) {
-    let heaps = Grid::of(col, from, true, piles);
+fn parts(m: &Pile, col: &Col, from: f32, piles: usize, notes: usize) -> (Grid, Grid, f32) {
+    let heaps = Grid::of(m, col, from, true, piles);
     if piles == 0 {
-        let sheets = Grid::of(col, from, false, notes);
+        let sheets = Grid::of(m, col, from, false, notes);
         return (heaps, sheets, sheets.end());
     }
-    let slips = Grid::slips(col, heaps.end() + if notes > 0 { 10. } else { 0. }, notes);
+    let slips = Grid::slips(m, col, heaps.end() + if notes > 0 { 10. } else { 0. }, notes);
     (heaps, slips, slips.end())
 }
 
@@ -337,6 +486,11 @@ fn has_cover(of: FileType) -> bool {
 // -- drawing them -------------------------------------------------------------
 
 impl Front<'_> {
+    /// The measures of a page of piles.
+    fn pile_of(&self) -> &Pile {
+        self.s.piles.as_ref().unwrap_or(&WIDE)
+    }
+
     /// What a page has: its piles, and its notes by themselves, those written
     /// last first. Set in order once for what was read of the vault.
     fn things(&self, at: &Option<PathBuf>) -> (Vec<Thing<'_>>, Vec<Thing<'_>>) {
@@ -349,7 +503,7 @@ impl Front<'_> {
 
     /// Where a page's piles and sheets begin.
     fn below_title(&self) -> f32 {
-        TOP + self.s.title_h() + UNDER_TITLE
+        self.pile_of().top + self.s.title_h() + self.pile_of().under_title
     }
 
     /// The assets' shelf on this page: the vault's own, where it has any. None is
@@ -367,7 +521,7 @@ impl Front<'_> {
             self.scrollers.name(&scroll);
         }
         let (piles, notes) = self.things(at);
-        let (heaps, sheets, end) = parts(&self.col, self.below_title(), piles.len(), notes.len());
+        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, self.below_title(), piles.len(), notes.len());
         if shows {
             self.keep_pile_named(&piles, &notes, &heaps, &sheets);
         }
@@ -375,11 +529,13 @@ impl Front<'_> {
         let mut out: Vec<AnyElement> = Vec::new();
         if sight.sees(0., self.below_title()) {
             let head = match at {
-                None => div().absolute().left_0().w_full().top(px(TOP)).h(px(self.s.title_h())).child(self.title(shows, window, cx)),
+                None => div().absolute().left_0().w_full().top(px(self.pile_of().top)).h(px(self.s.title_h())).child(self.title(shows, window, cx)),
                 Some(path) => {
                     let (icon, name) = (folder_icon(path, self.s.head_icon, &theme, cx), vault_name(path));
                     let tall = self.s.head.1;
-                    div().absolute().left_0().w_full().top(px(MIDDLE - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, true, shows, &theme))
+                    // On the line the title's name has.
+                    let middle = self.pile_of().top + self.s.title_h() - self.s.title[2] - self.s.name.1 / 2.;
+                    div().absolute().left_0().w_full().top(px(middle - tall / 2.)).h(px(tall)).child(self.head(path, icon, name, true, shows, &theme))
                 }
             };
             out.push(head.into_any_element());
@@ -424,11 +580,12 @@ impl Front<'_> {
     /// A pile with its folder's name under it, or a note's sheet by itself.
     #[allow(clippy::too_many_arguments)]
     fn pile(&self, thing: Thing, ix: usize, g: &Grid, read: &Read, shows: bool, theme: &Theme, cx: &mut App) -> AnyElement {
+        let m = *self.pile_of();
         let (x, y) = g.place(ix);
         let muted = theme.muted_foreground;
         // What it is, the note on top, what its name wears, and how many it holds.
         let (path, top, icon, name, count) = match thing {
-            Thing::Folder(e) => (e.path.as_path(), read.newest.get(&e.path).map(PathBuf::as_path), Some(folder_icon(&e.path, 16., theme, cx)), e.name.clone(), self.page.holds(e)),
+            Thing::Folder(e) => (e.path.as_path(), read.newest.get(&e.path).map(PathBuf::as_path), Some(folder_icon(&e.path, self.pile_of().icon, theme, cx)), e.name.clone(), self.page.holds(e)),
             Thing::Note(e) => (e.path.as_path(), Some(e.path.as_path()), None, String::new(), 1),
         };
         let alone = matches!(thing, Thing::Note(_));
@@ -455,19 +612,19 @@ impl Front<'_> {
             .left_0()
             .w(px(g.each))
             .h(px(g.sheet))
-            .rounded(px(ROUND))
+            .rounded(px(m.round))
             .border_1()
             .border_color(edge)
             // A folder with nothing in it is a place for paper, and no paper.
             .when(alone || count > 0, |d| d.bg(ground).shadow(vec![shadow(9., 22., -9., if dark { 0.5 } else { 0.13 }), shadow(1., 2., 0., if dark { 0.25 } else { 0.05 })]))
-            .children(top.map(|note| self.sheet(note, read, title, g, ground, theme)));
+            .children(top.map(|note| self.sheet(note, read, title, g, ground, theme, cx)));
         let el = div()
             .id(ElementId::Name(light.clone().into()))
             .absolute()
             .left(px(x))
             .top(px(y))
             .w(px(g.each))
-            .h(px(g.tall - ROWS))
+            .h(px(g.tall - m.rows))
             .cursor_pointer()
             .child(hover_layer(light))
             .on_click(move |_, window, cx| {
@@ -489,10 +646,10 @@ impl Front<'_> {
                         .left(px(3.))
                         .right(px(3.))
                         .bottom_0()
-                        .h(px(NAME.1))
+                        .h(px(m.name.1))
                         .gap(px(7.))
                         .children(icon)
-                        .child(self.written(name, field, NAME, theme))
+                        .child(self.written(name, field, m.name, theme))
                         .child(div().flex_shrink_0().text_size(px(self.s.small)).text_color(muted).child(count.to_string())),
                 )
             });
@@ -508,52 +665,82 @@ impl Front<'_> {
         }
     }
 
-    /// What of a note is read for it: its first lines, the same on one line, and
-    /// its first picture with its cover, once each is here.
-    fn face(&self, note: &Path, read: &Read, cut: Cut) -> (Option<SystemTime>, Option<Face>, Option<Option<Arc<RenderImage>>>) {
+    /// What of a note is read for it, and its first picture's cover with how many
+    /// of its blocks stand over that, once each is here: of one whose contents
+    /// are hidden nothing but its day.
+    fn face(&self, note: &Path, read: &Read, cut: Cut) -> (Option<SystemTime>, Option<Face>, Option<(usize, Option<Arc<RenderImage>>)>) {
         let at = read.times.get(note).copied();
+        if self.covers.hides(note) {
+            return (at, None, None);
+        }
         let face = self.faces.zip(at).and_then(|(faces, at)| faces.borrow_mut().note(note, at));
-        let picture = face.as_ref().and_then(|f| f.picture.as_deref()).zip(self.faces).and_then(|(p, faces)| {
+        let picture = face.as_ref().and_then(|f| f.picture.as_ref()).filter(|(_, p)| !self.covers.hides(p)).zip(self.faces).and_then(|((over, p), faces)| {
             let drawn = faces.borrow_mut().cover(p, cut);
             // One that cannot be drawn leaves no empty box.
-            (drawn.is_some() || !faces.borrow().bare(p, cut)).then_some(drawn)
+            (drawn.is_some() || !faces.borrow().bare(p, cut)).then_some((*over, drawn))
         });
         (at, face, picture)
     }
 
-    /// What of a note its sheet shows.
-    fn sheet(&self, note: &Path, read: &Read, title: Option<AnyElement>, g: &Grid, ground: Hsla, theme: &Theme) -> AnyElement {
-        let (at, face, picture) = self.face(note, read, Cut::Sheet);
-        let coming = self.coming.as_deref() == Some(note);
-        let words = face.map(|f| f.lines).filter(|w| !w.is_empty());
+    /// What stands for contents that are hidden.
+    pub(super) fn hidden(&self, size: f32, theme: &Theme) -> Icon {
+        Icon::default().path("icons/eye-off.svg").with_size(px(size)).flex_shrink_0().text_color(theme.muted_foreground.opacity(0.65))
+    }
+
+    /// Words cut where their room ends, the last of them going where there is
+    /// more: `most` is that room.
+    pub(super) fn cut_off(&self, inside: Div, most: f32, line: f32, ground: Hsla) -> Div {
         let fade = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.85));
+        inside.relative().max_h(px(most)).overflow_hidden().child(div().absolute().left_0().right_0().top(px(most - 1.5 * line)).h(px(1.5 * line)).bg(fade))
+    }
+
+    /// A note's sheet: its title, and the top of it set as the note is, its first
+    /// picture among the rest where it stands there.
+    #[allow(clippy::too_many_arguments)]
+    fn sheet(&self, note: &Path, read: &Read, title: Option<AnyElement>, g: &Grid, ground: Hsla, theme: &Theme, cx: &mut App) -> AnyElement {
+        let m = *self.pile_of();
+        let (at, face, picture) = self.face(note, read, m.cut);
+        let coming = self.coming.as_deref() == Some(note);
         // Every part has its room by the sheet's own size, so nothing in it
         // can push another out of it.
-        let wide = g.each - 2. - 2. * PAD;
-        let box_h = (wide / 1.5).round();
-        let foot = DAY + if picture.is_some() { box_h + PICTURE_OVER } else { 0. };
-        let most = g.sheet - 2. - foot;
+        let wide = g.each - 2. - 2. * m.pad;
+        let box_h = { let (w, h) = m.cut.px(); (wide * h as f32 / w as f32).round() };
+        let room = g.sheet - 2. - m.day.1;
+        let most = room - if picture.is_some() { box_h + PICTURE_OVER } else { 0. };
+        let hand = Hand { look: self.look, theme, words: m.words };
+        let blocks = face.map(|f| f.blocks).unwrap_or_default();
+        let (over, under) = blocks.split_at(picture.as_ref().map_or(blocks.len(), |(over, _)| (*over).min(blocks.len())));
+        let head = v_flex()
+            .w(px(wide))
+            .flex_shrink_0()
+            .pt(px(m.over))
+            .child(match title {
+                Some(field) => self.written(String::new(), Some(field), m.title, theme).flex_none().w_full(),
+                None => div().flex_shrink_0().text_size(px(m.title.0)).line_height(px(m.title.1)).font(Font { weight: FontWeight::BOLD, ..self.look.words() }).overflow_hidden().text_ellipsis().line_clamp(2).child(self.look.styled_at(vault::title(note), theme.foreground, FontWeight::BOLD)),
+            })
+            .children(hand.blocks(over, cx));
+        let hidden = self.covers.hides(note);
         div()
             .size_full()
             .relative()
-            .px(px(PAD))
             .child(
                 v_flex()
-                    .relative()
+                    .absolute()
+                    .top_0()
+                    .left(px(m.pad))
                     .w(px(wide))
-                    .max_h(px(most))
-                    .pt(px(11.))
+                    .h(px(room))
                     .overflow_hidden()
-                    .child(match title {
-                        Some(field) => self.written(String::new(), Some(field), TITLE, theme).flex_none().w_full(),
-                        None => div().flex_shrink_0().text_size(px(TITLE.0)).line_height(px(TITLE.1)).font(Font { weight: FontWeight::BOLD, ..self.look.words() }).overflow_hidden().text_ellipsis().line_clamp(2).child(self.look.styled_at(vault::title(note), theme.foreground, FontWeight::BOLD)),
-                    })
-                    .children(words.map(|words| div().flex_shrink_0().mt(px(UNDER_NAME)).text_size(px(WORDS.0)).line_height(px(WORDS.1)).child(self.look.styled(words, theme.muted_foreground))))
-                    // Where the words have more to say than there is room for.
-                    .child(div().absolute().left_0().right_0().top(px(most - 1.5 * WORDS.1)).h(px(1.5 * WORDS.1)).bg(fade)),
+                    .child(self.cut_off(head, most, m.words.1, ground))
+                    .children(picture.map(|(_, drawn)| self.cut(format!("sheet-{}", note.display()), drawn, (wide, box_h), 4., theme).mt(px(PICTURE_OVER))))
+                    // What goes on past the foot goes out there, in the room under the picture alone.
+                    .when(!under.is_empty(), |d| {
+                        let fade = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.85));
+                        d.child(v_flex().relative().w_full().flex_1().min_h_0().overflow_hidden().children(hand.blocks(under, cx)).child(div().absolute().left_0().right_0().bottom_0().h(px(1.5 * m.words.1)).bg(fade)))
+                    }),
             )
-            .children(picture.map(|drawn| self.cut(format!("sheet-{}", note.display()), drawn, (wide, box_h), 4., theme).mt(px(PICTURE_OVER))))
-            .child(h_flex().absolute().left(px(PAD)).w(px(wide)).bottom_0().h(px(DAY)).text_size(px(11.)).text_color(theme.muted_foreground).child(div().flex_1().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground))))
+            .when(hidden, |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(self.hidden(m.title.0 * 1.4, theme))))
+            .child(h_flex().absolute().left(px(m.pad)).w(px(wide)).bottom_0().h(px(m.day.1)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().flex_1().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground))))
             .into_any_element()
     }
 
@@ -574,6 +761,7 @@ impl Front<'_> {
     /// A note in no folder: a slip lying on the page, its title, its first words
     /// on two lines, its day, and its first picture at its right.
     fn slip(&self, e: &Entry, (x, y): (f32, f32), wide: f32, read: &Read, shows: bool, theme: &Theme) -> AnyElement {
+        let m = *self.pile_of();
         let path = e.path.as_path();
         let (at, face, picture) = self.face(path, read, Cut::Square);
         let coming = self.coming.as_deref() == Some(path);
@@ -592,9 +780,9 @@ impl Front<'_> {
             .left(px(x))
             .top(px(y))
             .w(px(wide))
-            .h(px(SLIP))
-            .pl(px(SLIP_IN.0 - 1.))
-            .pr(px((SLIP - SLIP_PICTURE) / 2. - 1.))
+            .h(px(m.slip.0))
+            .pl(px(m.slip_in.0 - 1.))
+            .pr(px((m.slip.0 - m.slip_picture) / 2. - 1.))
             .gap(px(14.))
             .rounded(px(12.))
             .border_1()
@@ -616,12 +804,12 @@ impl Front<'_> {
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .pt(px(SLIP_IN.1 - 1.))
-                    .child(self.written(vault::title(path), field, TITLE, theme).flex_none().w_full())
-                    .child(div().mt(px(3.)).h(px(2. * WORDS.1)).overflow_hidden().text_size(px(WORDS.0)).line_height(px(WORDS.1)).text_ellipsis().line_clamp(2).children(words.map(|words| self.look.styled(words, theme.muted_foreground))))
-                    .child(h_flex().mt(px(5.)).h(px(16.)).gap(px(6.)).text_size(px(11.)).text_color(theme.muted_foreground).child(div().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground)))),
+                    .pt(px(m.slip_in.1 - 1.))
+                    .child(self.written(vault::title(path), field, m.title, theme).flex_none().w_full())
+                    .child(div().mt(px(3.)).h(px(2. * m.words.1)).overflow_hidden().text_size(px(m.words.0)).line_height(px(m.words.1)).text_ellipsis().line_clamp(2).children(words.map(|words| self.look.styled(words, theme.muted_foreground))).when(self.covers.hides(path), |d| d.child(h_flex().h(px(m.words.1)).child(self.hidden(m.words.0 * 1.2, theme)))))
+                    .child(h_flex().mt(px((m.words.1 / 4.).round())).h(px(m.day.0 + 5.)).gap(px(6.)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground)))),
             )
-            .children(picture.map(|drawn| self.cut(format!("slip-{}", path.display()), drawn, (SLIP_PICTURE, SLIP_PICTURE), 7., theme)))
+            .children(picture.map(|(_, drawn)| self.cut(format!("slip-{}", path.display()), drawn, (m.slip_picture, m.slip_picture), 7., theme)))
             .into_any_element()
     }
 
@@ -722,10 +910,10 @@ impl Front<'_> {
     #[allow(clippy::too_many_arguments)]
     fn cover(&self, path: &Path, of: FileType, (w, h): (f32, f32), cut: Cut, round: f32, dark: bool, theme: &Theme) -> Div {
         let icon = || div().w(px(w)).h(px(h)).rounded(px(round)).bg(theme.foreground.opacity(0.05)).flex().items_center().justify_center().child(crate::file_icons::of_file(&vault_name(path), dark, (h * 0.4).clamp(16., 40.)));
-        if let Some(drawing) = self.drawing.filter(|_| of == FileType::Picture && is_drawing(path)) {
+        if let Some(drawing) = self.drawing.filter(|_| of == FileType::Picture && is_drawing(path) && !self.covers.hides(path)) {
             return div().w(px(w)).h(px(h)).overflow_hidden().rounded(px(round)).bg(theme.foreground.opacity(0.05)).p(px(6.)).child(drawing(path, w - 12., h - 12.));
         }
-        let Some(faces) = self.faces.filter(|_| has_cover(of)) else { return icon() };
+        let Some(faces) = self.faces.filter(|_| has_cover(of) && !self.covers.hides(path)) else { return icon() };
         let drawn = faces.borrow_mut().cover(path, cut);
         match drawn {
             Some(drawn) => self.cut(format!("cover-{}", path.display()), Some(drawn), (w, h), round, theme),
@@ -752,11 +940,12 @@ impl Front<'_> {
         let inset = (mh * 0.09).round();
         let most = (mw - 2. * inset, mh - 2. * inset);
         let icon = || crate::file_icons::of_file(&vault_name(path), dark, (mh * 0.36).clamp(22., 44.)).into_any_element();
-        let shown: AnyElement = if let Some(drawing) = self.drawing.filter(|_| of == FileType::Picture && is_drawing(path)) {
+        let shown: AnyElement = if let Some(drawing) = self.drawing.filter(|_| of == FileType::Picture && is_drawing(path) && !self.covers.hides(path)) {
             drawing(path, most.0, most.1)
         } else {
-            let drawn = self.faces.filter(|_| has_cover(of)).and_then(|f| f.borrow_mut().cover(path, Cut::Whole));
-            match (drawn, self.faces) {
+            let faces = self.faces.filter(|_| has_cover(of) && !self.covers.hides(path));
+            let drawn = faces.and_then(|f| f.borrow_mut().cover(path, Cut::Whole));
+            match (drawn, faces) {
                 (Some(drawn), _) => {
                     let size = drawn.size(0);
                     let (pw, ph) = (size.width.0.max(1) as f32, size.height.0.max(1) as f32);
@@ -800,7 +989,7 @@ impl Front<'_> {
     /// Everywhere the keys can stand on a page of piles.
     pub(super) fn pile_stops(&self, at: &Option<PathBuf>) -> Vec<Stop> {
         let (piles, notes) = self.things(at);
-        let (heaps, sheets, end) = parts(&self.col, self.below_title(), piles.len(), notes.len());
+        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, self.below_title(), piles.len(), notes.len());
         let mut out: Vec<Stop> = Vec::new();
         for (grid, all) in [(heaps, piles), (sheets, notes)] {
             out.extend(all.iter().enumerate().map(|(ix, thing)| {
@@ -818,20 +1007,20 @@ impl Front<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::{cut_of, parts, Cut, Faces, KEPT};
-    use crate::shell::contents::{Col, PILES};
+    use super::{cut_of, parts, Cut, Faces, Leaf, KEPT, LITTLE, WIDE};
+    use crate::shell::contents::{Col, PILES, SMALL};
     use std::path::Path;
     use std::time::{Duration, SystemTime};
 
     #[test]
     fn piles_and_slips_fill_the_column_at_every_width() {
-        for page in (360..2600).step_by(23) {
-            let col = Col::of(page as f32, false, &PILES);
+        for (page, m, s) in (360..2600).step_by(23).map(|w| (w, &WIDE, &PILES)).chain((300..640).step_by(11).map(|w| (w, &LITTLE, &SMALL))) {
+            let col = Col::of(page as f32, false, s);
             for (piles, notes) in [(7, 5), (5, 1), (1, 9), (0, 4), (3, 0)] {
-                let (heaps, sheets, end) = parts(&col, 90., piles, notes);
-                assert!(sheets.y >= heaps.end() && end >= sheets.end() && heaps.each >= 120., "{page}: {heaps:?}");
+                let (heaps, sheets, end) = parts(m, &col, 90., piles, notes);
+                assert!(sheets.y >= heaps.end() && end >= sheets.end() && heaps.each >= 110., "{page}: {heaps:?}");
                 // Told from a folder at a glance: lower, and wider than it is tall.
-                assert!(piles == 0 || sheets.sheet < heaps.sheet * 0.75 && (sheets.each > 2. * sheets.sheet || col.wide < 240.), "{page}: {sheets:?}");
+                assert!(piles == 0 || sheets.sheet < heaps.sheet * 0.75 && (sheets.each > 2. * sheets.sheet || col.wide < 260.), "{page}: {sheets:?}");
                 for grid in [heaps, sheets] {
                     for ix in 0..grid.count {
                         let (x, y) = grid.place(ix);
@@ -849,7 +1038,7 @@ mod tests {
     #[test]
     fn a_picture_of_any_shape_is_cut_to_the_box_it_is_in() {
         for size in [(120, 2400), (3000, 160), (900, 1600), (9, 9), (1, 4000), (1200, 900)] {
-            for cut in [Cut::Sheet, Cut::Square] {
+            for cut in [Cut::Sheet, Cut::Low, Cut::Square] {
                 let (bw, bh) = cut.px();
                 let (x, y, w, h) = cut_of(size, (bw, bh), true);
                 assert!(w >= 1 && h >= 1 && x + w <= size.0 && y + h <= size.1, "{size:?}");
@@ -867,7 +1056,7 @@ mod tests {
         let (note, at) = (Path::new("/v/n.md"), SystemTime::UNIX_EPOCH);
         assert!(faces.note(note, at).is_none() && faces.note(note, at).is_none());
         assert_eq!(faces.wanted().len(), 1, "asked for once");
-        faces.read(note.into(), at, ["words".into(), "words".into()], None);
+        faces.read(Leaf { path: note.into(), at, words: "words".into(), blocks: Vec::new(), picture: None });
         let later = at + Duration::from_secs(1);
         assert_eq!(faces.note(note, later).unwrap().words.as_ref(), "words");
         assert_eq!(faces.wanted().len(), 1);

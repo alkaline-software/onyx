@@ -29,12 +29,15 @@ use gpui_component::tooltip::ManagedTooltipExt as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _, StyledExt as _, Theme};
 
 use onyx_core::preview::FileType;
+use onyx_core::sheet::Block;
 use onyx_core::shelves::Shelf;
 use onyx_core::vault::{self, Entry};
 
+mod paper;
 mod piles;
 
-pub(super) use piles::{small, stands_for, Faces, Want, MIDDLE, NAME as PILE_NAME};
+pub(super) use piles::MIDDLE;
+pub(crate) use piles::{read_faces, Faces, Pile, LITTLE, WIDE};
 
 use super::library::{shelf_icon, shelf_title, vault_badge, vault_name, Folds, Listed};
 use super::{edge_fade, garden, TreeDrag};
@@ -67,8 +70,9 @@ pub(crate) struct Sizes {
     /// Whether the page is a low one, whose garden stands less tall; the room
     /// under it, and the greeting where that has a line.
     low: bool,
-    /// Whether the folders are piles of paper (`piles.rs`): a Mac's window's.
-    pub piles: bool,
+    /// What the folders are measured by where they are piles of paper
+    /// (`piles.rs`): on a Mac, in both its windows.
+    pub piles: Option<Pile>,
     under: f32,
     greet: Line,
     /// The title: the room over its two lines, between them and under them,
@@ -124,7 +128,7 @@ pub(crate) const FINGER: Sizes = Sizes {
     widest: 1000.,
     two: 560.,
     low: false,
-    piles: false,
+    piles: None,
     under: 8.,
     greet: Line(24., 42.),
     title: [9., 7., 11.],
@@ -166,7 +170,7 @@ pub(crate) const POINTER: Sizes = Sizes {
     widest: 920.,
     two: 520.,
     low: false,
-    piles: false,
+    piles: None,
     under: 6.,
     greet: Line(20., 34.),
     title: [7., 5., 8.],
@@ -202,7 +206,7 @@ pub(crate) const POINTER: Sizes = Sizes {
 
 /// A pointer's, in the main window.
 /// A folder's heading, and the assets', stands on the line of the title's name.
-pub(crate) const PILES: Sizes = Sizes { widest: 1320., piles: true, head_room: [MIDDLE - POINTER.head.1 / 2., 16.], ..POINTER };
+pub(crate) const PILES: Sizes = Sizes { widest: 1320., piles: Some(WIDE), head_room: [MIDDLE - POINTER.head.1 / 2., 16.], ..POINTER };
 
 /// The menu bar note's, whose card is small.
 pub(crate) const SMALL: Sizes = Sizes {
@@ -210,6 +214,7 @@ pub(crate) const SMALL: Sizes = Sizes {
     out: 8.,
     round: 7.,
     low: true,
+    piles: Some(LITTLE),
     under: 4.,
     greet: Line(17., 28.),
     title: [5., 3., 6.],
@@ -333,7 +338,7 @@ impl Col {
 struct Last {
     path: PathBuf,
     at: SystemTime,
-    words: Option<SharedString>,
+    words: Option<Arc<Vec<Block>>>,
 }
 
 /// What the disk says of a vault's notes: when each was last written, and the
@@ -375,7 +380,7 @@ impl Read {
             .into_iter()
             .map(|(path, at)| {
                 let kept = was.and_then(|w| w.last.iter().find(|l| l.path == *path && l.at == at)).and_then(|l| l.words.clone());
-                let words = kept.or_else(|| vault::at_hand(path).then(|| vault::read(path).ok()).flatten().map(|text| onyx_core::first::words(&text, &vault::title(path)).into()));
+                let words = kept.or_else(|| vault::at_hand(path).then(|| vault::read(path).ok()).flatten().map(|text| Arc::new(onyx_core::sheet::blocks(&text, &vault::title(path)))));
                 Last { path: path.clone(), at, words }
             })
             .collect();
@@ -854,6 +859,8 @@ pub(crate) struct Front<'a> {
     /// the page's fade behind that is.
     pub foot: f32,
     pub fade: f32,
+    /// What of the vault shows nothing of its contents here.
+    pub covers: crate::folder_look::Covers,
     /// What a menu is open on, where the keys stand (a card, or a row), and
     /// the note on its way from iCloud.
     pub pressed: Option<PathBuf>,
@@ -919,7 +926,7 @@ impl Front<'_> {
     /// slide past them: what they hold is cut square.
     fn feet(&self, theme: &Theme) -> Option<AnyElement> {
         let r = f32::from(self.round.bottom_left.max(self.round.bottom_right));
-        (r > 0. && self.s.piles).then(|| div().absolute().left_0().right_0().bottom_0().h(px(r)).overflow_hidden().child(div().absolute().left_0().right_0().bottom_0().h(px(4. * r)).child(crate::widgets::round_corners(theme.title_bar, r))).into_any_element())
+        (r > 0. && self.s.piles.is_some()).then(|| div().absolute().left_0().right_0().bottom_0().h(px(r)).overflow_hidden().child(div().absolute().left_0().right_0().bottom_0().h(px(4. * r)).child(crate::widgets::round_corners(theme.title_bar, r))).into_any_element())
     }
 
     /// Files from another app let go on the page, and rows from the sidebar, go
@@ -948,7 +955,7 @@ impl Front<'_> {
     /// The vault's own page, or a folder's.
     fn notes_page(&self, at: &Option<PathBuf>, shows: bool, window: &mut Window, cx: &mut App) -> AnyElement {
         let Some(tree) = self.tree else { return div().into_any_element() };
-        if self.s.piles {
+        if self.s.piles.is_some() {
             return self.piles_page(at, shows, window, cx);
         }
         let theme = cx.theme().clone();
@@ -1127,7 +1134,7 @@ impl Front<'_> {
         let place = self.title_at.clone();
         let light = format!("{}-title", self.key);
         let full = col.compact || writing;
-        let greets = self.greeting.clone().filter(|_| !s.piles && col.rows(s).0 == 2).map(|words| {
+        let greets = self.greeting.clone().filter(|_| s.piles.is_none() && col.rows(s).0 == 2).map(|words| {
             let room = col.wide * 0.45;
             let long = words_w(self.look, &words, s.greet.0, window);
             let size = (s.greet.0 * (room / long).min(1.)).max(13.);
@@ -1191,7 +1198,7 @@ impl Front<'_> {
         let (Some(read), Some(tree), Some(run)) = (self.read.as_ref(), self.tree, laid.runs.iter().find(|r| r.of == Kind::Card)) else { return div().into_any_element() };
         let theme = cx.theme().clone();
         let (s, col) = (&self.s, &self.col);
-        let cards = read.last.iter().take(run.count).map(|l| self.card(l, run.each, shows, &theme)).collect::<Vec<_>>();
+        let cards = read.last.iter().take(run.count).map(|l| self.card(l, run.each, shows, &theme, cx)).collect::<Vec<_>>();
         let row = div().absolute().top(px(s.cards[0])).h(px(run.tall));
         let row = if col.compact {
             let scroll = self.page.cards.clone();
@@ -1208,7 +1215,7 @@ impl Front<'_> {
         crate::widgets::page_in(format!("{}-cards-{}", self.key, tree.path.display()), row)
     }
 
-    fn card(&self, l: &Last, w: f32, shows: bool, theme: &Theme) -> AnyElement {
+    fn card(&self, l: &Last, w: f32, shows: bool, theme: &Theme, cx: &mut App) -> AnyElement {
         let s = &self.s;
         let light = format!("{}-card-{}", self.key, l.path.display());
         let held = self.pressed.as_ref() == Some(&l.path) || self.stands_on(true, &l.path) && shows;
@@ -1220,6 +1227,8 @@ impl Front<'_> {
         let fade = linear_gradient(180., linear_color_stop(ground.opacity(0.), 0.), linear_color_stop(ground, 0.88));
         let (open, menu, to, asked) = (self.on.clone(), self.on.clone(), l.path.clone(), l.path.clone());
         let coming = self.coming.as_ref() == Some(&l.path);
+        let hidden = self.covers.hides(&l.path);
+        let blocks = l.words.as_ref().filter(|_| !hidden).map(|b| paper::Hand { look: self.look, theme, words: s.card_words }.blocks(b, cx)).unwrap_or_default();
         let small = |d: Div| d.text_size(px(s.card_day.0)).text_color(theme.muted_foreground);
         v_flex()
             .id(ElementId::Name(light.clone().into()))
@@ -1251,12 +1260,10 @@ impl Front<'_> {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .mt(px((s.card_name.1 * 0.32).round()))
                     .overflow_hidden()
-                    .text_size(px(s.card_words.0))
-                    .line_height(px(s.card_words.1))
-                    .children(l.words.clone().map(|words| self.look.styled(words, theme.muted_foreground)))
-                    .child(div().absolute().left_0().right_0().bottom_0().h(relative(0.45)).bg(fade)),
+                    .children(blocks)
+                    .when(hidden, |d| d.child(div().size_full().flex().items_center().justify_center().child(self.hidden(s.card_name.0 * 1.3, theme))))
+                    .child(div().absolute().left_0().right_0().bottom_0().h(relative(0.3)).bg(fade)),
             )
             .child(small(h_flex()).flex_shrink_0().h(px(s.card_day.1)).mt(px(4.)).child(div().min_w_0().truncate().child(day_and_time(l.at))).when(coming, |d| d.child(div().flex_1()).child(super::library::coming(s.card_day.0 + 2., theme.foreground))))
             .children(press_light(s.card_round - 1.))
@@ -1339,7 +1346,7 @@ impl Front<'_> {
             .children(back)
             .child(icon)
             .child(div().flex_1().min_w_0().flex().child(self.words(self.look.styled_at(name, theme.foreground, FontWeight::BOLD), field, s.head)))
-            .when(folder && !s.piles, |d| d.child(self.new_folder(theme)))
+            .when(folder && s.piles.is_none(), |d| d.child(self.new_folder(theme)))
             .into_any_element()
     }
 
@@ -1566,7 +1573,7 @@ impl Front<'_> {
             return out;
         }
         let at = standing(tree, asked);
-        if s.piles {
+        if s.piles.is_some() {
             return self.pile_stops(&at);
         }
         let (folds, files) = parted(at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree));
@@ -1587,7 +1594,7 @@ impl Front<'_> {
     /// The page moved as little as has the keys' place in sight.
     pub fn show(&self, stop: &Stop) {
         // The assets' shelf stands still at the window's foot.
-        if self.s.piles && self.assets_dir().as_ref() == Some(&stop.path) {
+        if self.s.piles.is_some() && self.assets_dir().as_ref() == Some(&stop.path) {
             return;
         }
         let at = if self.page.folder().is_some() && self.page.folder() == self.assets_dir() { self.assets_dir() } else { self.tree.and_then(|t| standing(t, self.page.folder())) };
@@ -1718,7 +1725,8 @@ mod tests {
         let read = Read::of(&notes, None, None);
         let names = |r: &Read| r.last.iter().map(|l| vault::title(&l.path)).collect::<Vec<_>>();
         assert_eq!(names(&read), ["n8", "n7", "n6", "n5", "n4", "n3"]);
-        assert_eq!(read.last[0].words.as_deref(), Some("words 8"));
+        let said = |r: &Read| format!("{:?}", r.last[0].words);
+        assert!(said(&read).contains("words 8"));
         assert_eq!(read.times.len(), 9);
         // One written since, by itself: it comes first, the rest as they were.
         note(&dir, "n0.md", "new words", 0);
@@ -1726,7 +1734,7 @@ mod tests {
         std::fs::remove_file(&gone).unwrap();
         let again = Read::of(&[], Some(&read), Some(&[notes[0].clone(), gone]));
         assert_eq!(names(&again), ["n0", "n7", "n6", "n5", "n4", "n3"]);
-        assert_eq!(again.last[0].words.as_deref(), Some("new words"));
+        assert!(said(&again).contains("new words"));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

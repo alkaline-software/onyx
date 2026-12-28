@@ -9674,6 +9674,7 @@ dependencies = [
  "opener",
  "raw-window-handle",
  "resvg 0.49.0",
+ "ropey",
  "rust-embed",
  "serde",
  "serde_json",
