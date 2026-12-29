@@ -13,6 +13,9 @@ AND
 • Folders with icons and colors of their own, kept with the vault so they travel with it
 • Tabs grouped by folder on an iPad
 • Search across your notes
+• One note open on several devices at once, with every device's words kept
+• Vaults shared with others through iCloud Drive
+• Links that follow when a note is renamed or moved
 • Spelling and grammar for English, checked on your device
 • Light and dark, seven accents and a choice of typefaces
 • Eight languages: English, 简体中文, 繁體中文, 日本語, 한국어, Français, Deutsch, Español

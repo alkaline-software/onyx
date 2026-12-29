@@ -1,6 +1,9 @@
-• A new front page: your vaults as tabs, with the open vault's folders, notes and files
-• Insert a table, a picture or a file at the caret
-• Keep your vaults in any folder in Files, chosen from the front page
-• Files sorted by type, with the ones no note uses listed together
-• Show in Note goes to the note that uses a file
-• A button cancels a name you are writing
+• A new front page in three pages, Recent, Folders and Assets, that turn under your finger, each as a list or a grid
+• Write in one note on several devices at once, or with someone you share the vault with
+• Share a vault through iCloud Drive
+• Links follow when a note, a folder or a file is renamed or moved
+• Swipe left on a row to delete, and undo it with one press
+• Paste pictures, and words with their looks
+• Word documents, decks and workbooks stand in a note
+• Export and print, with a preview
+• A new look in champagne gold

@@ -4,16 +4,16 @@ Onyx is a note-taking app for people who want to keep their notes as plain markd
 SETUP AND MAIN FEATURES
 No account, sign-in, demo credentials or sample files are needed.
 1. Launch the app. The first page says "Create a vault to start." Tap New Vault…, keep the name "Notes" or type another, and tap Return.
-2. The vault opens. Tap New Note, keep or type its name, tap Return and write. Markdown such as # Heading, **bold**, - [ ] task or a table is drawn as it reads; the marks show only on the line being written.
+2. The vault opens on its front page. On an iPhone it has three pages, Recent, Folders and Assets, turned by a swipe or by their names. Tap the new note button at the lower right, keep or type its name, tap Return and write. Markdown such as # Heading, **bold**, - [ ] task or a table is drawn as it reads; the marks show only on the line being written.
 3. Tap the sidebar button at the top left for the vault's files. Folders and notes can be added, renamed, moved and deleted, and a folder can have its own icon and color.
-4. Search across the vault from the search button.
+4. Search across the vault in "Search your notes" on the front page, or from the search button. In a list, a swipe to the left on a row deletes it, and Undo brings it back.
 5. Settings (the gear): light or dark, accent color, typefaces (an extra typeface is downloaded when chosen), text size, language, and spelling and grammar.
 6. With iCloud Drive on, the vault is in Onyx's iCloud folder and a note changed on another device updates in place. Without iCloud it is kept on the device, in Files under On My iPhone, Onyx. The button at the first page's lower left (iCloud, or On My iPhone) lists both places, and Choose Container… there picks any other folder in Files with the system's picker.
 
 EXTERNAL SERVICES
 - Apple iCloud Drive (the app's own iCloud container), to keep vaults on the user's devices.
 - GitHub: an extra typeface chosen in Settings is downloaded from the project's public releases (github.com/alkaline-software/onyx). No data is sent.
-- A web page the user links in a note: when the user shows that link as a card, Onyx reads the page's title and picture.
+- A web page the user links in a note: when the user shows that link as a card, Onyx reads the page's title and picture. A picture a note shows by its web address is fetched from there.
 There is no login service, payment processor, analytics, advertising or AI service. Spelling and grammar are checked on the device. The app collects no data.
 
 REGIONAL DIFFERENCES
@@ -26,4 +26,4 @@ IN-APP PURCHASE
 None. The app is free, with no purchases, subscriptions or ads.
 
 USER-GENERATED CONTENT
-Notes are private files on the user's devices. There is no account, no sharing with other users and no public content.
+Notes are private files on the user's devices. There is no account, no public content and no service of ours where users meet. A user may share a vault's folder with people they choose through Apple's own iCloud Drive sharing (Share… in the vault's menu opens the system's share sheet); iCloud Drive manages who has access.

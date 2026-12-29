@@ -273,7 +273,7 @@ cargo build -p onyx-app --target aarch64-apple-ios-sim
 Rscript scripts/store-shots.R
 ```
 
-`store-shots.R` takes the pictures in two simulators of its own, made the first time (Onyx Shots Phone, an iPhone 17 Pro Max, 1320 by 2868; Onyx Shots Pad, an iPad Pro 13-inch, 2064 by 2752: the two sizes the store asks for, `APP_IPHONE_67` and `APP_IPAD_PRO_3GEN_129`), on the sample vault in `ios/store/vault/`, in English, at 9:41, into `dist/store/`: five of an iPhone (a note, the drawer, dark, writing with the keyboard, Settings) and three of an iPad (a note, the source beside it, Settings). Its taps are places in the window's points, so a change to the sidebar's rows, to the sizes or to the vault's folders moves them: look at every picture before it is sent. They go to the first language, and the other shows the same ones.
+`store-shots.R` takes the pictures in two simulators of its own, made the first time (Onyx Shots Phone, an iPhone 17 Pro Max, 1320 by 2868; Onyx Shots Pad, an iPad Pro 13-inch, 2064 by 2752: the two sizes the store asks for, `APP_IPHONE_67` and `APP_IPAD_PRO_3GEN_129`), on the sample vault in `ios/store/vault/`, its notes given days of their own, in English, at 9:41, into `dist/store/`: six of an iPhone (the front page, its folders, a note, writing with the keyboard, dark, Settings) and four of an iPad (the front page, a note, the source beside it, Settings). Its taps are places in the window's points, so a change to the front page's head, to the sizes or to the sample notes moves them: look at every picture before it is sent. They go to the first language, and the other shows the same ones.
 
 ### 4. The store's page
 

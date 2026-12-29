@@ -10,8 +10,8 @@
 #   Rscript scripts/store-shots.R [a picture's name, as 2-drawer ...]
 #
 # A step's place is in the window's points, so it holds for these two
-# models alone; a change to the sidebar's rows or to the sample vault's
-# folders moves the taps below.
+# models alone; a change to the front page's head or to the sample vault's
+# notes moves the taps below.
 
 args <- commandArgs(FALSE)
 setwd(file.path(dirname(normalizePath(sub("^--file=", "", grep("^--file=", args, value = TRUE)))), ".."))
@@ -20,20 +20,26 @@ only <- commandArgs(TRUE)
 # The simulator's name, and the model it is made from when it is not there.
 sims <- list(iphone = c("Onyx Shots Phone", "iPhone 17 Pro Max"), ipad = c("Onyx Shots Pad", "iPad Pro 13-inch (M5)"))
 
-# Each picture: the device, its name, the appearance, the note, the steps,
-# and the settings' section when the settings are what it shows. On an
-# iPhone a launch shows the note, and the drawer comes out at a tap on its button (26,88).
+# Each picture: the device, its name, the appearance, the note ("" for the
+# vault's front page), the steps, and the settings' section when the settings
+# are what it shows.
 kyoto <- "Travel/Kyoto.md"
 shots <- list(
-  list("iphone", "1-note", "light", kyoto, "sidebar"),
-  list("iphone", "2-drawer", "light", kyoto, "wait=800;tap=26,88;wait=1200;tap=98,404;wait=500;tap=98,365;wait=500;tap=98,285;wait=600;tap=120,642;wait=1200;tap=26,88;wait=1200"),
-  list("iphone", "3-dark", "dark", "Projects/Website.md", "sidebar;wait=800;pan=220,600,220,380"),
+  list("iphone", "1-front", "light", "", "wait=2000"),
+  list("iphone", "2-folders", "light", "", "wait=1500;tap=208,234;wait=1500"),
+  list("iphone", "3-note", "light", kyoto, "sidebar"),
   list("iphone", "4-writing", "light", "Recipes/Sourdough.md", "sidebar;wait=800;tap=40,226"),
-  list("iphone", "5-settings", "light", kyoto, "sidebar", "general"),
-  list("ipad", "1-note", "light", "Recipes/Sourdough.md", "wait=800;tap=83,375;wait=500;tap=83,336;wait=600;tap=100,376;wait=900"),
-  list("ipad", "2-source", "dark", "Projects/Website.md", "source;wait=800;tap=83,255;wait=600;tap=100,336;wait=900;tap=100,376;wait=900"),
-  list("ipad", "3-settings", "light", kyoto, "wait=500", "general")
+  list("iphone", "5-dark", "dark", "Projects/Website.md", "sidebar;wait=800;pan=220,600,220,380"),
+  list("iphone", "6-settings", "light", kyoto, "sidebar", "general"),
+  list("ipad", "1-front", "light", "", "wait=2000"),
+  list("ipad", "2-note", "light", "Recipes/Sourdough.md", "wait=2000"),
+  list("ipad", "3-source", "dark", "Projects/Website.md", "source;wait=2000"),
+  list("ipad", "4-settings", "light", kyoto, "wait=500", "general")
 )
+
+# When each note was written last, in hours before the picture: the front page
+# has days in it, as a vault in use does.
+written <- c("Travel/Kyoto.md" = 0.3, "Travel/Packing list.md" = 0.8, "Recipes/Sourdough.md" = 22, "Projects/Meeting notes.md" = 27, "Projects/Garden shed.md" = 50, "Reading/2026.md" = 74, "Journal/Sunday.md" = 96, "Projects/Website.md" = 120, "Recipes/Tomato soup.md" = 190, "Journal/Saturday.md" = 215, "Travel/Lisbon.md" = 400, "Reading/Quotes.md" = 700, "Ideas.md" = 900)
 
 simctl <- function(..., quiet = TRUE) {
   system2("xcrun", c("simctl", shQuote(c(...))), stdout = if (quiet) FALSE else "", stderr = if (quiet) FALSE else "")
@@ -58,6 +64,7 @@ ready <- function(sim) {
 }
 
 vault <- "crates/onyx-app/ios/store/vault/Notebook"
+if (!length(only)) unlink("dist/store", recursive = TRUE)
 scratch <- tempfile("onyx-store-")
 dir.create(scratch)
 used <- character()
@@ -70,7 +77,9 @@ for (shot in shots) {
   here <- file.path(scratch, paste0(shot[[1]], "-", shot[[2]]))
   dir.create(file.path(here, "home"), recursive = TRUE)
   file.copy(vault, here, recursive = TRUE)
-  Sys.setenv(ONYX_HOME = file.path(here, "home"), ONYX_VAULT = file.path(here, "Notebook"), ONYX_NOTE = file.path(here, "Notebook", shot[[4]]), ONYX_APPEARANCE = shot[[3]], ONYX_LANG = "en", ONYX_GO = shot[[5]])
+  Sys.setFileTime(file.path(here, "Notebook", names(written)), Sys.time() - written * 3600)
+  if (nzchar(shot[[4]])) Sys.setenv(ONYX_NOTE = file.path(here, "Notebook", shot[[4]])) else Sys.unsetenv("ONYX_NOTE")
+  Sys.setenv(ONYX_HOME = file.path(here, "home"), ONYX_VAULT = file.path(here, "Notebook"), ONYX_APPEARANCE = shot[[3]], ONYX_LANG = "en", ONYX_GO = shot[[5]])
   if (length(shot) > 5) Sys.setenv(ONYX_SETTINGS = shot[[6]]) else Sys.unsetenv("ONYX_SETTINGS")
   simctl("ui", sim[1], "appearance", shot[[3]])
   if (system2("scripts/ios-app.sh", shQuote(sim[1]), stdout = FALSE) != 0) stop("store-shots: the app did not start in ", sim[1])
