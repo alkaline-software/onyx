@@ -1,62 +1,35 @@
 # Changelog
 
-## v1.1.1
+## v1.2.0
 
-1. **One editor with Sekai and Emaki,** on the Mac, iPhone and iPad. Notes and the files in them are written and shown by the studio's own editor, with spelling, code in color and formulas among the words.
-2. **More in a note's frames.** Word documents, decks and workbooks stand in a note beside pictures, PDFs and other notes.
-3. **Export and print** as in Sekai: PDF, Word, web page, picture and more, with a preview and the linked files if you want them.
-4. **The file browser** of the family, with pictures of your files in every view and ⌘1 to ⌘3.
-5. **One name and picture** for every Alkaline app on your Mac.
-6. **Champagne gold.** A new icon and accent, seven accents to choose from, and new icons and cursors.
-7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
-8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
-9. **A new front page.** The vault's name is its title: press it for every vault in every container. A stone garden is drawn beside it. On the Mac and iPad each folder is a pile of paper with the note you wrote last on top, its words and its picture showing; on iPhone it is three pages, Recent, Folders and Assets, a swipe apart, each as a list or a grid. Search and New Note are always at hand.
-10. **Assets at a glance.** Every file of a vault as it looks, pictures whole and documents by their first page, on one open page, and some of them on a shelf under the Mac's and the iPad's front page.
-11. **Notes as they read, on the front page.** Lists, tasks, tables and code show as they do in the note, in the menu bar note too.
-12. **Hide what is private.** A folder, note or file can keep its contents off the front page, from its menu.
-13. **Expand All and Collapse All** stand side by side over the sidebar's list, for folders and for the kinds of assets.
-14. **Round corners stay round,** whatever a frame, card or list holds, and a picture's edge no longer lights as the pointer passes over it.
-15. **Files on iPhone and iPad.** Word documents, decks, workbooks, PDFs and HEIC photos show in a note and on a page of their own, with tools a finger's size.
-16. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
-17. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
-18. **Settings in four sections.** General, Fonts, Writing and About, laid out as in every Alkaline app: the size of your words and of code stands at each font, and the login, menu bar and file browser are in General.
-19. **Links follow a rename.** Rename a note or a folder and every link to it follows, in every note; for one renamed in another app, Onyx offers to update them.
-20. **The iPhone's and iPad's keyboard corrects your words** and offers others in a note, and leaves code and links as you type them.
-21. **Opens on the front page,** with your tabs in the row and the last note a press away.
-22. **Move to Folder** in the menu of a note and a folder, on iPhone and iPad too, with a new folder made on the way.
-23. **Undo at hand** after something goes to the Trash or to another folder, on every device.
-24. **Search where the field is.** Type in Search your notes on the front page and in a folder, with the results under it; it starts with your latest notes, so ⌘K and Return goes back to the last one.
-25. **⌘+ and ⌘- in a note,** and a pinch on a trackpad, make its words larger for as long as it is open, its name with them.
-26. **Spelling follows the language you write in.** Automatic is the new choice in Settings, and the first.
-27. **Words keep their looks** when you copy them into a note from a web page or a document and out of one, on every device. ⇧⌘V pastes them plain.
-28. **One find in a note,** with what you selected already in it, and Replace, in the menu bar note too.
-29. **⌃Tab and ⌘⇧[ ] go from tab to tab.**
-30. **The sidebar shows where a note is,** however you opened it.
-31. **Slashes in names.** A note can be called 9/12, and a name that cannot be used stays in its field to be mended.
-32. **New Note and New Folder are one button of two halves** on the Mac and iPad, as on iPhone.
-33. **Paste a picture into a note** on iPhone and iPad, and copy one out of a note into another app.
+1. **One editor with Sekai and Emaki.** Notes are written and shown by the studio's own editor, with spelling, code in color and formulas among the words, and Word documents, decks and workbooks stand in a note beside pictures and PDFs.
+2. **A new front page.** Each folder is a pile of paper with the note you wrote last on top, under a stone garden. On iPhone it is three pages, Recent, Folders and Assets, that turn under your finger, each as a list or a grid.
+3. **One note on every device at once.** Write in it on your Mac, iPhone and iPad together, or with someone you share the vault with: both texts are kept, word by word, and undo takes back only what you typed.
+4. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
+5. **Search and find.** Type in Search your notes where it stands, starting from your latest notes, and find and replace in a note from one card.
+6. **Links follow a rename** of a note, a folder or a file, in every note, and Move to Folder puts a note elsewhere, on every device.
+7. **Undo at hand.** Something put in the Trash comes back with one press, a swipe to the left on a list's row deletes it on iPhone and iPad, and a note or folder you leave while naming it is not made.
+8. **Words keep their looks** when you copy them into a note from a web page or a document, and out of one. Pictures can be pasted on iPhone and iPad too, and the keyboard there corrects your words.
+9. **Export and print** as in Sekai: PDF, Word, web page, picture and more, with a preview.
+10. **A new look.** Champagne gold, icons and cursors of the studio's own, a file browser of the family, and settings in four sections. A folder, note or file can keep its contents off the front page.
 
 **Fixes**
 
-- A menu stays under its button, and a label goes, as the window is resized.
-- A press anywhere under a note's words puts the caret at its end, on the Mac, iPhone and iPad.
-- ⌘⌫, ⌘← and the other keys for a line go by the line you see, in a table's cell with several lines and where a paragraph wraps.
+- Onyx opens sooner, on its front page, with your tabs in the row, and keeps up in a vault of thousands of notes.
+- The sidebar shows where a note is, however you opened it, and ⌃Tab goes from tab to tab.
 - Words are no longer lost when two devices write a note before either has the other's, or while offline.
-- A note, folder or vault renamed on another device stays open here under its new name.
-- A callout with a title of its own (`> [!note] Title`) reads as one, and is exported as one.
-- A note with Windows line ends keeps them.
+- A press anywhere under a note's words puts the caret at its end.
+- ⌘+ and ⌘- size a note's words for as long as it is open, and spelling follows the language you write in.
+- A note can be called 9/12, and a name that cannot be used stays in its field to be mended.
+- Reading and the Markdown source stay as you set them, and a new note is always ready to write in.
+- Paste in the edit menu on iPhone and iPad no longer asks for leave.
+- ⌘ works in a note with a keyboard joined to an iPad.
+- Onyx follows Reduce Motion.
+- Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
+- A menu stays under its button as the window is resized, round corners stay round, and every list that goes on shows its scroll bar.
 - Quitting from the Dock, logging out and shutting down ask about a note that could not be written, and say why.
-- One note open in the main window and the menu bar keeps every letter typed in either.
-- A window that stopped redrawing after the system's appearance changed or a panel closed.
-- Renaming or moving a file that many notes show no longer holds the window.
-- A picture's edge no longer flashes as the pointer passes over it, and its corners are clean.
-- The Markdown source and Emaki's panel stay open after the last tab closes, and Reading on iPhone stays on when the phone is turned, while a new note is always ready to write in.
-- A file deleted by another app keeps its tab, its name struck through, and one moved in the vault is followed.
-- Settings open at General every time, and Esc closes the menu bar note.
-- Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
-- Onyx opens sooner.
-- On iPhone and iPad, a list with an item indented under a task opens, choosing an icon no longer brings the keyboard over the icons, and a name being written stays clear of the keyboard.
-- One highlight at a time: a button on a lit row or tab brightens, with no second highlight behind it.
+- A note with Windows line ends keeps them, and a callout with a title of its own reads as one.
+- The window no longer stops redrawing after the system's appearance changes or a panel closes.
 
 ## v1.1.0
 
