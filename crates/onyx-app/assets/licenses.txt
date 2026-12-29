@@ -28,6 +28,7 @@ SOFTWARE.
 
 Code and ideas taken from others, with their notices. The crates linked in, the faces and the icons have theirs in `crates/onyx-app/assets/licenses.txt`, which `scripts/licenses.R` gathers, with this page at its head, and the app shows (Settings, About, Licenses).
 
+- **GPUI Kit** (https://github.com/longbridge/gpui-kit, gpui-component before), Apache-2.0, Copyright 2024 - 2026 Longbridge. The controls: a changed copy, with the changes in `vendor/gpui-component/UPSTREAM.md`. Its text view, which draws markdown that is only read, is the one from before 1.1.0 and has gone its own way since.
 - **Kubai Icons** (https://icons.kubai.design), MIT, Copyright (c) 2026 Kubai087 and the Kubai Icons contributors. The window's icons and many of the files' (`crates/icons/`) and the set a folder's icon is chosen from (`assets/folder-icons/`), with the license beside each. The marks of the languages, the letters, the badges and the tools Kubai has none of are the studio's, drawn on its grids. A language's mark is its owner's.
 - **Tabler Icons** (https://tabler.io/icons), MIT, Copyright (c) 2020-2026 Paweł Kuna. The icons a folder chose before Onyx offered Kubai's (`assets/folder-icons/tabler.tsv`), with the license beside them.
 - **Catppuccin for VS Code Icons** (https://github.com/catppuccin/vscode-icons), MIT, Copyright (c) 2023 Catppuccin and thang-nm. Which names of files and folders wear which icon (`crates/icons/assets/files/names.json`, `NAMES-LICENSE`).
