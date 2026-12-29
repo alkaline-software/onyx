@@ -368,6 +368,7 @@ fn many_written_at_once_are_themselves_and_one_renamed_among_them_is_seen() {
 }
 
 /// The list left for the next launch is written where it says something new.
+#[cfg(unix)]
 #[test]
 fn a_list_that_says_the_same_is_not_written_again() {
     use std::os::unix::fs::MetadataExt as _;
