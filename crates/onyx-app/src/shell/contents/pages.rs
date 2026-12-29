@@ -935,7 +935,7 @@ fn days(notes: &[Last], m: &Pile, col: &Col, from: f32, view: View) -> (Vec<(Day
 
 #[cfg(test)]
 mod tests {
-    use super::{days, gallery, Day, Head, Tab, DAY, OVER_TITLE, PINNED};
+    use super::{days, gallery, Day, Head, Tab, DAY, OVER_TITLE};
     use crate::shell::contents::{Col, Last, Page, PHONE};
     use gpui::{point, px};
     use std::path::Path;
