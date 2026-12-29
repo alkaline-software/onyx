@@ -30,6 +30,7 @@ Onyx is held to the bar of the work that wins Awwwards, the Webbys and the FWA (
 
 ## Rules that hold everywhere
 
+- **The person first.** Someone opens, presses, scrolls or closes a thing expecting something, and the product does that. Before building, write the expectation in one sentence; what was done for a moment (a zoom, a find) is not remembered; a fault reported is an expectation broken, looked for everywhere. (`docs/principles.md`, The person first)
 Each is here because breaking it loses data or brings back a fixed bug. The doc named has the story.
 
 - A note is written whole, a temp file and a rename (`onyx_core::vault::write`, and the panes' own), never in place and never in part, and with nothing changed but what the person changed (`scripts/notes-bytes.R`). (`docs/window.md`, `docs/notes.md`)
