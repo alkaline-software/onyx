@@ -10,7 +10,7 @@
 6. **Champagne gold.** A new icon and accent, seven accents to choose from, and new icons and cursors.
 7. **Notes only.** Onyx no longer offers itself in the Finder for markdown files; it works in its own vaults.
 8. **Named where they stand.** A new note, folder or vault is there at once, and every name is written in its own place.
-9. **A new front page.** The vault's name is its title: press it for every vault in every container. A stone garden is drawn beside it. On the Mac and iPad each folder is a pile of paper with the note you wrote last on top, its words and its picture showing; on iPhone it is three pages, Recent, Folders and Assets, a swipe apart. Search and New Note are always at hand.
+9. **A new front page.** The vault's name is its title: press it for every vault in every container. A stone garden is drawn beside it. On the Mac and iPad each folder is a pile of paper with the note you wrote last on top, its words and its picture showing; on iPhone it is three pages, Recent, Folders and Assets, a swipe apart, each as a list or a grid. Search and New Note are always at hand.
 10. **Assets at a glance.** Every file of a vault as it looks, pictures whole and documents by their first page, on one open page, and some of them on a shelf under the Mac's and the iPad's front page.
 11. **Notes as they read, on the front page.** Lists, tasks, tables and code show as they do in the note, in the menu bar note too.
 12. **Hide what is private.** A folder, note or file can keep its contents off the front page, from its menu.
@@ -24,6 +24,7 @@
 
 **Fixes**
 
+- A menu stays under its button, and a label goes, as the window is resized.
 - A press anywhere under a note's words puts the caret at its end, on the Mac, iPhone and iPad.
 - ⌘⌫, ⌘← and the other keys for a line go by the line you see, in a table's cell with several lines and where a paragraph wraps.
 - Words are no longer lost when two devices write a note before either has the other's, or while offline.

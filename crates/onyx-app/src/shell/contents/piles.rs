@@ -45,7 +45,7 @@ pub(crate) struct Pile {
     pad: f32,
     over: f32,
     text: f32,
-    day: (f32, f32),
+    pub(super) day: (f32, f32),
     /// A slip: its title and its words, how tall, the least it is wide, the room
     /// between two, its own room at the sides and over its title, and its
     /// picture.
@@ -54,7 +54,7 @@ pub(crate) struct Pile {
     lines: usize,
     slip: (f32, f32),
     slip_gap: f32,
-    slip_in: (f32, f32),
+    pub(super) slip_in: (f32, f32),
     slip_picture: f32,
     /// On the assets' shelf: the least room their name has, its size and its
     /// icon's.
@@ -545,13 +545,17 @@ pub(crate) fn read_faces<V: 'static>(faces: &RefCell<Faces>, root: Option<&Path>
 #[derive(Clone, Copy)]
 pub(super) enum Thing<'a> {
     Folder(&'a Entry),
-    Note(&'a Entry),
+    Note(&'a Path),
+    /// A note under a heading that says its day, or that it is of several: its foot says what that does not.
+    Dated(&'a Path, bool),
 }
 
 impl<'a> Thing<'a> {
     pub(super) fn path(&self) -> &'a Path {
-        let (Thing::Folder(e) | Thing::Note(e)) = self;
-        &e.path
+        match self {
+            Thing::Folder(e) => &e.path,
+            Thing::Note(path) | Thing::Dated(path, _) => path,
+        }
     }
 }
 
@@ -580,6 +584,18 @@ impl Grid {
         let apart = if across > 1 { (col.wide - across as f32 * each) / (across - 1) as f32 } else { 0. };
         let sheet = (each * TALL).round();
         Self { y, x: col.left, each, apart, across, sheet, tall: sheet + m.rows + if named { m.down + m.name.1 } else { 0. }, count }
+    }
+
+    /// Notes by the day they were written on, a sheet each, every day's as wide as the others'.
+    pub fn sheets(m: &Pile, col: &Col, y: f32, count: usize) -> Self {
+        let holds = (((col.wide + m.apart) / (m.least + m.apart)) as usize).max(1);
+        Self { count, ..Self::of(m, col, y, false, count.max(holds)) }
+    }
+
+    /// Folders in a list, a row each.
+    pub fn rows(m: &Pile, col: &Col, y: f32, count: usize) -> Self {
+        let tall = 2. * (m.slip_in.1 + 1.) + m.name.1 + 18.;
+        Self { y, x: col.left, each: col.wide, apart: 0., across: 1, sheet: tall, tall: tall + m.slip_gap, count }
     }
 
     /// Notes beside folders, a slip each.
@@ -695,7 +711,7 @@ impl Front<'_> {
         let entry = at.as_ref().and_then(|p| entry_at(tree, p)).unwrap_or(tree);
         let (folds, files) = parted(entry);
         let order = self.page.order(at, self.read.as_ref(), folds, files);
-        (order.0.iter().map(|ix| Thing::Folder(&folds[*ix])).collect(), order.1.iter().map(|ix| Thing::Note(&files[*ix])).collect())
+        (order.0.iter().map(|ix| Thing::Folder(&folds[*ix])).collect(), order.1.iter().map(|ix| Thing::Note(&files[*ix].path)).collect())
     }
 
     /// Where the head of the vault's own page stands.
@@ -770,7 +786,7 @@ impl Front<'_> {
         }
         let (piles, notes) = self.things(at);
         let body = self.below_title(at, cx);
-        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, body, piles.len(), notes.len());
+        let (heaps, sheets, end) = self.parts(body, piles.len(), notes.len());
         if shows {
             self.keep_pile_named(&piles, &notes, &heaps, &sheets);
         }
@@ -796,12 +812,13 @@ impl Front<'_> {
             for (grid, all) in [(&heaps, &piles), (&sheets, &notes)] {
                 for ix in grid.seen(&sight) {
                     standing = standing.child(match all[ix] {
-                        Thing::Note(e) if !piles.is_empty() => self.slip(&e.path, grid.place(ix), grid.each, read, None, shows, &theme),
+                        Thing::Note(path) if !piles.is_empty() || self.rows() => self.slip(path, grid.place(ix), grid.each, read, None, shows, &theme),
+                        Thing::Folder(e) if self.rows() => self.folder_row(e, grid, ix, read, shows, &theme, cx),
                         thing => self.pile(thing, ix, grid, read, shows, &theme, cx),
                     });
                 }
             }
-            out.push(crate::widgets::page_in(format!("{}-piles-{}", self.key, tree.path.display()), standing));
+            out.push(crate::widgets::page_in(format!("{}-piles-{}-{}", self.key, self.rows(), tree.path.display()), standing));
         }
         let mut tall = end;
         if piles.is_empty() && notes.is_empty() {
@@ -820,7 +837,7 @@ impl Front<'_> {
         let naming = self.naming.borrow();
         let Some((path, _)) = naming.as_ref() else { return };
         for (all, grid) in [(piles, heaps), (notes, sheets)] {
-            if let Some(ix) = all.iter().position(|(Thing::Folder(e) | Thing::Note(e))| e.path == *path) {
+            if let Some(ix) = all.iter().position(|thing| thing.path() == path) {
                 self.named.set(Some((grid.place(ix).1, grid.tall)));
             }
         }
@@ -835,9 +852,10 @@ impl Front<'_> {
         // What it is, the note on top, what its name wears, and how many it holds.
         let (path, top, icon, name, count) = match thing {
             Thing::Folder(e) => (e.path.as_path(), read.newest.get(&e.path).map(PathBuf::as_path), Some(folder_icon(&e.path, self.pile_of().icon, theme, cx)), e.name.clone(), self.page.holds(e)),
-            Thing::Note(e) => (e.path.as_path(), Some(e.path.as_path()), None, String::new(), 1),
+            Thing::Note(path) | Thing::Dated(path, _) => (path, Some(path), None, String::new(), 1),
         };
-        let alone = matches!(thing, Thing::Note(_));
+        let alone = !matches!(thing, Thing::Folder(_));
+        let foot = if let Thing::Dated(path, several) = thing { read.times.get(path).map(|at| self.when_and_where(path, *at, several)) } else { None };
         let light = format!("{}-pile-{}", self.key, path.display());
         let held = self.pressed.as_deref() == Some(path) || self.stands_on(alone, path) && shows;
         let by = lit(&light).max(crate::widgets::chosen(&light, held));
@@ -866,7 +884,7 @@ impl Front<'_> {
             .border_color(edge)
             // A folder with nothing in it is a place for paper, and no paper.
             .when(alone || count > 0, |d| d.bg(ground).shadow(vec![shadow(9., 22., -9., if dark { 0.5 } else { 0.13 }), shadow(1., 2., 0., if dark { 0.25 } else { 0.05 })]))
-            .children(top.map(|note| self.sheet(note, read, title, g, ground, theme, cx)));
+            .children(top.map(|note| self.sheet(note, read, title, foot, g, ground, theme, cx)));
         let el = div()
             .id(ElementId::Name(light.clone().into()))
             .absolute()
@@ -906,7 +924,7 @@ impl Front<'_> {
     }
 
     /// A name in the words' face, on one line, or the field it is written in.
-    fn written(&self, name: String, field: Option<AnyElement>, Line(size, line): Line, theme: &Theme) -> Div {
+    pub(super) fn written(&self, name: String, field: Option<AnyElement>, Line(size, line): Line, theme: &Theme) -> Div {
         let place = div().flex_1().min_w_0().text_size(px(size)).line_height(px(line)).font(Font { weight: FontWeight::BOLD, ..self.look.words() });
         match field {
             Some(field) => place.flex().child(field),
@@ -966,7 +984,7 @@ impl Front<'_> {
     /// A note's sheet: its title over a line and the top of it, all as the note
     /// itself is drawn, small.
     #[allow(clippy::too_many_arguments)]
-    fn sheet(&self, note: &Path, read: &Read, title: Option<AnyElement>, g: &Grid, ground: Hsla, theme: &Theme, cx: &mut App) -> AnyElement {
+    fn sheet(&self, note: &Path, read: &Read, title: Option<AnyElement>, foot: Option<String>, g: &Grid, ground: Hsla, theme: &Theme, cx: &mut App) -> AnyElement {
         let m = *self.pile_of();
         let at = read.times.get(note).copied();
         let coming = self.coming.as_deref() == Some(note);
@@ -1000,7 +1018,7 @@ impl Front<'_> {
                     .child(div().absolute().left_0().right_0().bottom_0().h(px((1.5 * line).round())).bg(fade)),
             )
             .when(self.covers.hides(note), |d| d.child(div().absolute().inset_0().flex().items_center().justify_center().child(self.hidden(m.title.0 * 1.4, theme))))
-            .child(h_flex().absolute().left(px(m.pad)).w(px(wide)).bottom_0().h(px(m.day.1)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().flex_1().min_w_0().truncate().children(at.map(day_and_time))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground))))
+            .child(h_flex().absolute().left(px(m.pad)).w(px(wide)).bottom_0().h(px(m.day.1)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().flex_1().min_w_0().truncate().children(foot.or_else(|| at.map(day_and_time)))).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground))))
             .into_any_element()
     }
 
@@ -1266,13 +1284,12 @@ impl Front<'_> {
     /// after the piles that hold none, and where they end.
     pub(super) fn stops_of(&self, at: &Option<PathBuf>, from: f32, more: usize) -> (Vec<Stop>, f32) {
         let (piles, notes) = self.things(at);
-        let (heaps, sheets, end) = parts(self.pile_of(), &self.col, from, piles.len() + more, notes.len());
+        let (heaps, sheets, end) = self.parts(from, piles.len() + more, notes.len());
         let mut out: Vec<Stop> = Vec::new();
         for (grid, all) in [(heaps, piles), (sheets, notes)] {
             out.extend(all.iter().enumerate().map(|(ix, thing)| {
-                let (Thing::Folder(e) | Thing::Note(e)) = thing;
                 let (x, y) = grid.place(ix);
-                Stop { path: e.path.clone(), card: matches!(thing, Thing::Note(_)), at: [x, y, grid.each, grid.tall] }
+                Stop { path: thing.path().to_path_buf(), card: !matches!(thing, Thing::Folder(_)), at: [x, y, grid.each, grid.tall] }
             }));
         }
         out.sort_by(|a, b| a.at[1].total_cmp(&b.at[1]).then(a.at[0].total_cmp(&b.at[0])));

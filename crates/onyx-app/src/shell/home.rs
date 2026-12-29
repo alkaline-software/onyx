@@ -20,7 +20,7 @@ use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use onyx_core::vault;
 
-use super::contents::{card_ground, entry_at, keep, notes_in, read_faces, rule, step, tray, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Tab, Way, PHONE, PILES, TABLET};
+use super::contents::{card_ground, entry_at, keep, notes_in, read_faces, rule, step, tray, words_w, Ask, Col, Faces, Front, Reads, Sizes, Stop, Tab, View, Way, PHONE, PILES, TABLET};
 use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
@@ -233,7 +233,8 @@ impl Shell {
             // A folder's under its pile, and a note's on its sheet.
             _ if self.names_on_piles() => match self.rename.as_deref().filter(|p| vault::is_note(p)) {
                 // On its slip where the page has folders, and else on its sheet.
-                Some(note) => pile.title_px(s.tabs && self.home.folder().is_none() || note.parent().is_some_and(|up| self.has_folders(up))),
+                Some(_) if s.tabs && self.home.folder().is_none() => pile.title_px(self.home.tab() != Tab::Recent || self.home.view() == View::List),
+                Some(note) => pile.title_px(s.tabs && self.home.view() == View::List || note.parent().is_some_and(|up| self.has_folders(up))),
                 None => pile.name_px(),
             },
             _ if self.on_assets() => s.tile_px(),
@@ -396,6 +397,13 @@ impl Shell {
             }
             Ask::Menu(path, at) => self.home_menu(path, at, window, cx),
             Ask::NewFolder => self.new_folder(&NewFolder, window, cx),
+            Ask::View => {
+                self.finish_rename(false, window, cx);
+                self.unstand();
+                self.home.turn_view();
+                self.save_ui(window);
+                cx.notify();
+            }
             Ask::Moved(drag, into) => self.tree_drop(&drag, into, window, cx),
             Ask::Brought(paths, into) => self.bring_files(paths, into, window, cx),
         }

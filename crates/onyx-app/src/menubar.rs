@@ -1854,7 +1854,7 @@ impl MenuNote {
                                 s.start_folder(dir, cx);
                             }
                         }
-                        Ask::Menu(..) | Ask::Fold(_) | Ask::Moved(..) | Ask::Brought(..) => {}
+                        Ask::Menu(..) | Ask::Fold(_) | Ask::View | Ask::Moved(..) | Ask::Brought(..) => {}
                     }
                     cx.notify();
                 });

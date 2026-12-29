@@ -6,7 +6,7 @@
 //! piles and notes slips, as on a Mac (`piles.rs`), and the assets a gallery
 //! of two columns, each picture in its own shape.
 
-use super::piles::{Cut, Grid};
+use super::piles::{Cut, Grid, Thing};
 use super::*;
 
 /// One of the three.
@@ -56,6 +56,48 @@ impl Tab {
     }
 }
 
+/// How one of the three shows what is in it.
+#[derive(Clone, Copy, PartialEq, Eq, Default, Debug)]
+pub(crate) enum View {
+    /// A row a thing: a note's slip, a folder with the note written in it last, a file with its picture small.
+    List,
+    /// Side by side: sheets, piles, pictures.
+    #[default]
+    Grid,
+}
+
+impl View {
+    /// Its name between two launches (`ui_state.rs`).
+    pub fn key(self) -> &'static str {
+        match self {
+            View::List => "list",
+            View::Grid => "grid",
+        }
+    }
+
+    /// The other one, which is what its button leads to.
+    pub fn other(self) -> Self {
+        match self {
+            View::List => View::Grid,
+            View::Grid => View::List,
+        }
+    }
+
+    pub fn icon(self) -> &'static str {
+        match self {
+            View::List => "icons/view-list.svg",
+            View::Grid => "icons/view-icons.svg",
+        }
+    }
+}
+
+impl Tab {
+    /// How it shows before anyone has said.
+    pub fn view(self) -> View {
+        if self == Tab::Recent { View::List } else { View::Grid }
+    }
+}
+
 /// The garden beside the title: how wide it is drawn, how much of its near end
 /// fades into the page, and the least of it worth drawing.
 const BESIDE: f32 = 252.;
@@ -75,6 +117,8 @@ const DAY: f32 = 34.;
 const APART: f32 = 12.;
 const ROUND: f32 = 12.;
 const NAME: Line = Line(13., 18.);
+/// A file in a list: how tall its row is, the room between two, and its picture.
+const FILE: (f32, f32, f32) = (56., 8., 40.);
 const TO_NAME: f32 = 6.;
 
 /// Where the head's parts stand.
@@ -120,6 +164,12 @@ fn gallery(shapes: impl Iterator<Item = f32>, col: &Col) -> (Vec<[f32; 4]>, f32)
     (out, ends.into_iter().fold(0., f32::max))
 }
 
+/// The same as rows, one under another.
+fn listed(count: usize, col: &Col) -> (Vec<[f32; 4]>, f32) {
+    let step = FILE.0 + FILE.1;
+    ((0..count).map(|ix| [0., ix as f32 * step, col.wide, FILE.0]).collect(), count as f32 * step)
+}
+
 /// A category of the assets on their page: its row's top, whether it is open,
 /// how far its files are out, where they stand from under the row, and how
 /// tall they are together.
@@ -132,7 +182,7 @@ pub(super) struct Section {
 }
 
 /// The galleries as last laid, for a list of files and a width.
-pub(super) type Laid = Option<((usize, u32), Vec<(Rc<Vec<[f32; 4]>>, f32)>)>;
+pub(super) type Laid = Option<((usize, u32, View), Vec<(Rc<Vec<[f32; 4]>>, f32)>)>;
 
 impl Page {
     pub fn tab(&self) -> Tab {
@@ -151,6 +201,30 @@ impl Page {
         let own = -f32::from(self.tabs[tab as usize].offset().y);
         let y = if y < pinned { y } else { own.max(pinned) };
         self.tabs[tab as usize].set_offset(point(px(0.), px(-y)));
+    }
+
+    /// How a page of the vault shows: one of the three by its own, and a folder's as the folders do.
+    pub fn view(&self) -> View {
+        self.views[self.viewed() as usize].get()
+    }
+
+    pub fn view_of(&self, tab: Tab) -> View {
+        self.views[tab as usize].get()
+    }
+
+    fn viewed(&self) -> Tab {
+        if self.at.borrow().is_some() { Tab::Folders } else { self.tab.get() }
+    }
+
+    /// The other way, from its top where the head had gone up.
+    pub fn turn_view(&self) {
+        let tab = self.viewed();
+        self.views[tab as usize].set(self.view().other());
+        let at = self.at.borrow().clone();
+        let scroll = self.scroll(&at);
+        let y = -f32::from(scroll.offset().y);
+        let pinned = if at.is_some() { 0. } else { self.head_tall.get() };
+        scroll.set_offset(point(px(0.), px(-y.min(pinned))));
     }
 
     /// A page with the three has the assets for one of them, and no page of
@@ -210,14 +284,14 @@ impl Front<'_> {
                 // Until the disk has said when each was written there is no
                 // order to stand them in.
                 if let Some(read) = &self.read {
-                    let (els, end) = if tab == Tab::Recent { self.recent(read, head.body, &sight, shows, &theme) } else { self.folders(read, head.body, &sight, shows, &theme, cx) };
+                    let (els, end) = if tab == Tab::Recent { self.recent(read, head.body, &sight, shows, &theme, cx) } else { self.folders(read, head.body, &sight, shows, &theme, cx) };
                     tall = end;
                     under = under.children(els);
                 }
             }
         }
         // As the last of the three gives way to this one, and as a vault comes.
-        let mut out = vec![crate::widgets::page_in(format!("{}-{}-{}", self.key, tab.key(), tree.path.display()), under)];
+        let mut out = vec![crate::widgets::page_in(format!("{}-{}-{}-{}", self.key, tab.key(), self.page.view().key(), tree.path.display()), under)];
         if sight.sees(0., head.tabs) {
             if head.over {
                 out.push(div().absolute().left_0().top_0().w_full().child(garden::garden(self.fig, self.col.page, true, self.ground, &theme, self.view)).into_any_element());
@@ -231,7 +305,7 @@ impl Front<'_> {
         let at = head.tabs_at(y);
         // What goes up under the names goes out of sight there.
         out.extend(pinned.then(|| div().absolute().left_0().w_full().top(px(y)).h(px(PINNED + TABS + 6.)).bg(self.ground).block_mouse_except_scroll().into_any_element()));
-        out.extend(self.tabs.borrow_mut().take().map(|tabs| div().absolute().left(px(self.col.left)).w(px(self.col.wide)).top(px(at)).h(px(TABS)).child(tabs).into_any_element()));
+        out.extend(self.tabs.borrow_mut().take().map(|tabs| div().absolute().left(px(self.col.left)).w(px(self.col.wide)).top(px(at)).h(px(TABS)).flex().items_center().gap(px(2.)).child(div().flex_1().min_w_0().child(tabs)).child(div().flex_shrink_0().mr(px(-(self.s.tool.0 - self.s.tool.1) / 2.)).child(self.view_button(&theme))).into_any_element()));
         // A page with less in it than the last keeps the head where it was.
         let view = f32::from(scroll.bounds().size.height);
         let room = self.foot + self.s.row / 2.;
@@ -269,12 +343,13 @@ impl Front<'_> {
 
     /// The vault's notes, those written last first, under the days they were
     /// written on.
-    fn recent(&self, read: &Read, from: f32, sight: &Sight, shows: bool, theme: &Theme) -> (Vec<AnyElement>, f32) {
+    fn recent(&self, read: &Read, from: f32, sight: &Sight, shows: bool, theme: &Theme, cx: &mut App) -> (Vec<AnyElement>, f32) {
         if read.last.is_empty() {
             let (el, end) = self.nothing(from, t("Folders and notes go here…"), theme);
             return (vec![el], end);
         }
-        let (days, end) = days(&read.last, self.pile_of(), &self.col, from);
+        let view = self.page.view();
+        let (days, end) = days(&read.last, self.pile_of(), &self.col, from, view);
         let mut out = Vec::new();
         for (day, first, grid) in days {
             if sight.sees(grid.y - DAY, DAY) {
@@ -285,28 +360,30 @@ impl Front<'_> {
                 if shows && self.naming.borrow().as_ref().is_some_and(|(p, _)| *p == last.path) {
                     self.named.set(Some((grid.place(ix).1, grid.tall)));
                 }
-                // The heading says the day: the time, or the day where it holds several, and the folder it is in.
-                let when: chrono::DateTime<chrono::Local> = last.at.into();
-                let when = if day.several() { crate::i18n::day(last.at) } else { when.format("%-H:%M").to_string() };
-                let within = last.path.parent().filter(|p| Some(*p) != self.root()).map(vault_name);
-                let under = within.map_or(when.clone(), |folder| format!("{when} · {folder}"));
+                if view == View::Grid {
+                    out.push(self.pile(Thing::Dated(&last.path, day.several()), ix, &grid, read, shows, theme, cx));
+                    continue;
+                }
+                let under = self.when_and_where(&last.path, last.at, day.several());
                 out.push(self.slip(&last.path, grid.place(ix), grid.each, read, Some(under), shows, theme));
             }
         }
         (out, end)
     }
 
-    /// The folders as piles, New Folder after the last, and the notes in none.
+    /// The folders as piles or as rows, New Folder after the last, and the notes in none.
     fn folders(&self, read: &Read, from: f32, sight: &Sight, shows: bool, theme: &Theme, cx: &mut App) -> (Vec<AnyElement>, f32) {
         let (piles, notes) = self.things(&None);
-        let (heaps, slips, end) = piles::parts(self.pile_of(), &self.col, from, piles.len() + 1, notes.len());
+        let (heaps, slips, end) = self.parts(from, piles.len() + 1, notes.len());
         if shows {
             self.keep_pile_named(&piles, &notes, &heaps, &slips);
         }
         let mut out = Vec::new();
         for ix in heaps.seen(sight) {
             out.push(match piles.get(ix) {
+                Some(Thing::Folder(e)) if self.rows() => self.folder_row(e, &heaps, ix, read, shows, theme, cx),
                 Some(thing) => self.pile(*thing, ix, &heaps, read, shows, theme, cx),
+                None if self.rows() => self.new_row(ix, &heaps, theme),
                 None => self.new_pile(ix, &heaps, theme),
             });
         }
@@ -359,13 +436,17 @@ impl Front<'_> {
     /// Where the assets stand on their page.
     fn sections(&self, root: &Path, from: f32) -> Vec<Section> {
         let Some((shelves, ..)) = self.assets else { return Vec::new() };
-        let key = (self.shapes.1, self.col.wide.to_bits());
+        let view = self.page.view_of(Tab::Assets);
+        let key = (self.shapes.1, self.col.wide.to_bits(), view);
         let mut kept = self.page.gallery.borrow_mut();
         if kept.as_ref().is_none_or(|(of, _)| *of != key) {
             let laid = shelves
                 .iter()
                 .map(|(_, files)| {
-                    let (at, tall) = gallery(files.iter().map(|(p, of)| piles::shape(*of, self.shapes.0.get(p).copied())), &self.col);
+                    let (at, tall) = match view {
+                        View::List => listed(files.len(), &self.col),
+                        View::Grid => gallery(files.iter().map(|(p, of)| piles::shape(*of, self.shapes.0.get(p).copied())), &self.col),
+                    };
                     (Rc::new(at), tall)
                 })
                 .collect();
@@ -410,7 +491,7 @@ impl Front<'_> {
                 continue;
             }
             let seen = files.iter().zip(at.at.iter()).filter(|(_, [_, y, _, h])| *y < tall && sight.sees(top + y, *h));
-            let els: Vec<AnyElement> = seen.map(|((path, of), place)| self.exhibit(path, *of, *place, shows, theme)).collect();
+            let els: Vec<AnyElement> = seen.map(|((path, of), place)| if self.page.view_of(Tab::Assets) == View::List { self.file_row(path, *of, *place, shows, theme) } else { self.exhibit(path, *of, *place, shows, theme) }).collect();
             out.push(div().absolute().left(px(col.left)).w(px(col.wide)).top(px(top)).h(px(tall)).when(at.out < 1., |d| d.overflow_hidden()).children(els).into_any_element());
         }
         if listed && shelves.is_empty() {
@@ -471,12 +552,153 @@ impl Front<'_> {
             .into_any_element()
     }
 
+    /// A note's under a heading that says its day: the time, or the day where the heading holds several, and the folder it is in.
+    pub(super) fn when_and_where(&self, path: &Path, at: SystemTime, several: bool) -> String {
+        let when: chrono::DateTime<chrono::Local> = at.into();
+        let when = if several { crate::i18n::day(at) } else { when.format("%-H:%M").to_string() };
+        let within = path.parent().filter(|p| Some(*p) != self.root()).map(vault_name);
+        within.map_or(when.clone(), |folder| format!("{when} · {folder}"))
+    }
+
+    /// Whether folders and notes stand in rows: on an iPhone, where that was chosen.
+    pub(super) fn rows(&self) -> bool {
+        self.s.tabs && self.page.view_of(Tab::Folders) == View::List
+    }
+
+    /// Where the piles and the notes of a page stand, or their rows, and where they end.
+    pub(super) fn parts(&self, from: f32, piles: usize, notes: usize) -> (Grid, Grid, f32) {
+        let m = self.pile_of();
+        if !self.rows() {
+            return piles::parts(m, &self.col, from, piles, notes);
+        }
+        let heaps = Grid::rows(m, &self.col, from, piles);
+        let slips = Grid::slips(m, &self.col, heaps.end() + if piles > 0 && notes > 0 { 8. } else { 0. }, notes);
+        (heaps, slips, slips.end())
+    }
+
+    /// The button at the end of the three's names, and of a folder's: its icon is of the view it leads to.
+    pub(super) fn view_button(&self, theme: &Theme) -> AnyElement {
+        let on = self.on.clone();
+        self.tool("view", self.page.view().other().icon(), theme.muted_foreground, theme).on_click(move |_, window, cx| {
+            swallow_click(window, cx);
+            on(Ask::View, window, cx);
+        }).into_any_element()
+    }
+
+    /// A row on its own card: what is pressed, and what it lights as.
+    fn bar(&self, id: String, path: &Path, by: f32, [x, y, w, h]: [f32; 4], press: Ask, theme: &Theme) -> Stateful<Div> {
+        let dark = theme.mode.is_dark();
+        let ground = card_ground(theme);
+        let ground = mix(ground, ground.blend(theme.primary.opacity(if dark { 0.08 } else { 0.05 })), by);
+        let (open, menu, asked) = (self.on.clone(), self.on.clone(), path.to_path_buf());
+        h_flex()
+            .id(ElementId::Name(id.clone().into()))
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(12.))
+            .border_1()
+            .border_color(mix(theme.border, theme.primary.opacity(if dark { 0.7 } else { 0.75 }), by))
+            .bg(ground)
+            .cursor_pointer()
+            .child(hover_layer(id))
+            .on_click(move |_, window, cx| {
+                swallow_click(window, cx);
+                open(press.clone(), window, cx);
+            })
+            .on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
+                swallow_click(window, cx);
+                menu(Ask::Menu(asked.clone(), ev.position), window, cx);
+            })
+    }
+
+    /// A folder in a list: its icon and its name, the note written in it last and when, and how many it holds.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn folder_row(&self, e: &Entry, g: &Grid, ix: usize, read: &Read, shows: bool, theme: &Theme, cx: &App) -> AnyElement {
+        let m = self.pile_of();
+        let ((x, y), muted) = (g.place(ix), theme.muted_foreground);
+        let light = format!("{}-folder-{}", self.key, e.path.display());
+        let held = self.pressed.as_ref() == Some(&e.path) || self.stands_on(false, &e.path) && shows;
+        let by = lit(&light).max(crate::widgets::chosen(&light, held));
+        let field = if shows { self.field(&e.path) } else { None };
+        let last = read.newest.get(&e.path).filter(|note| !self.covers.hides(note));
+        let under = last.map(|note| {
+            let when = read.times.get(note).copied().map(day_and_time);
+            when.map_or_else(|| vault::title(note), |when| format!("{when} · {}", vault::title(note)))
+        });
+        self.bar(light, &e.path, by, [x, y, g.each, g.sheet], Ask::Go(Some(e.path.clone())), theme)
+            .px(px(m.slip_in.0 - 1.))
+            .gap(px(13.))
+            .child(folder_icon(&e.path, 24., theme, cx))
+            .child(
+                v_flex()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.written(e.name.clone(), field, m.name, theme).flex_none().w_full())
+                    .children(under.map(|under| div().h(px(18.)).truncate().text_size(px(m.day.0)).line_height(px(18.)).text_color(muted).child(under))),
+            )
+            .child(div().flex_shrink_0().text_size(px(self.s.small)).text_color(muted).child(self.page.holds(e).to_string()))
+            .child(Icon::default().path("icons/chevron-right.svg").with_size(px(14.)).flex_shrink_0().text_color(muted).ml(px(-6.)))
+            .into_any_element()
+    }
+
+    /// The place of a folder that is not there yet, after the others' rows.
+    fn new_row(&self, ix: usize, g: &Grid, theme: &Theme) -> AnyElement {
+        let ((x, y), m) = (g.place(ix), self.pile_of());
+        let light = format!("{}-new-row", self.key);
+        let by = lit(&light);
+        let on = self.on.clone();
+        let ink = mix(theme.muted_foreground, theme.foreground, by);
+        h_flex()
+            .id(ElementId::Name(light.clone().into()))
+            .absolute()
+            .left(px(x))
+            .top(px(y))
+            .w(px(g.each))
+            .h(px(g.sheet))
+            .px(px(m.slip_in.0 - 1.))
+            .gap(px(13.))
+            .rounded(px(12.))
+            .border_1()
+            .border_dashed()
+            .border_color(theme.foreground.opacity(0.2 + 0.2 * by))
+            .cursor_pointer()
+            .child(hover_layer(light))
+            .children(press_light(12.))
+            .on_click(move |_, window, cx| {
+                swallow_click(window, cx);
+                on(Ask::NewFolder, window, cx);
+            })
+            .child(Icon::default().path("icons/folder-plus.svg").with_size(px(24.)).flex_shrink_0().text_color(ink))
+            .child(div().min_w_0().truncate().text_size(px(m.name.0)).line_height(px(m.name.1)).text_color(ink).child(t("New Folder")))
+            .into_any_element()
+    }
+
+    /// A file in a list: small as it looks, and its name.
+    fn file_row(&self, path: &Path, of: FileType, [x, y, w, h]: [f32; 4], shows: bool, theme: &Theme) -> AnyElement {
+        let light = format!("{}-file-{}", self.key, path.display());
+        let held = self.pressed.as_deref() == Some(path) || self.stands_on(false, path) && shows;
+        let by = lit(&light).max(crate::widgets::chosen(&light, held));
+        let field = if shows { self.field(path) } else { None };
+        let coming = self.coming.as_deref() == Some(path);
+        self.bar(light, path, by, [x, y, w, h], Ask::Open(path.to_path_buf()), theme)
+            .pl(px((h - FILE.2) / 2. - 1.))
+            .pr(px(13.))
+            .gap(px(12.))
+            .child(self.cover(path, of, (FILE.2, FILE.2), Cut::Square, 7., theme.mode.is_dark(), theme).flex_shrink_0())
+            .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(self.s.tile_px().max(14.))).text_color(theme.foreground), vault_name(path), field))
+            .when(coming, |d| d.child(super::super::library::coming(NAME.0, theme.foreground)))
+            .into_any_element()
+    }
+
     /// Everywhere the keys can stand on the one of the three that shows.
     pub(super) fn tab_stops(&self, cx: &App) -> Vec<Stop> {
         let (Some(tree), from) = (self.tree, self.head_of(cx).body) else { return Vec::new() };
         let note = |path: &Path, grid: &Grid, ix: usize| { let (x, y) = grid.place(ix); Stop { path: path.to_path_buf(), card: true, at: [x, y, grid.each, grid.tall] } };
         match (self.page.tab(), &self.read) {
-            (Tab::Recent, Some(read)) => days(&read.last, self.pile_of(), &self.col, from).0.into_iter().flat_map(|(_, first, grid)| (0..grid.count).map(move |ix| note(&read.last[first + ix].path, &grid, ix))).collect(),
+            (Tab::Recent, Some(read)) => days(&read.last, self.pile_of(), &self.col, from, self.page.view()).0.into_iter().flat_map(|(_, first, grid)| (0..grid.count).map(move |ix| note(&read.last[first + ix].path, &grid, ix))).collect(),
             (Tab::Folders, _) => self.stops_of(&None, from, 1).0,
             (Tab::Assets, _) => {
                 let shelves = self.assets.map_or(&[][..], |a| a.0);
@@ -531,15 +753,18 @@ impl Day {
 /// Notes under their days, those written last first: each day there is one of,
 /// the place of its first among them all, and where its slips stand under its
 /// heading. And how far down they go.
-fn days(notes: &[Last], m: &Pile, col: &Col, from: f32) -> (Vec<(Day, usize, Grid)>, f32) {
+fn days(notes: &[Last], m: &Pile, col: &Col, from: f32, view: View) -> (Vec<(Day, usize, Grid)>, f32) {
     let today = chrono::Local::now().date_naive();
     let day = |at: SystemTime| Day::of((today - chrono::DateTime::<chrono::Local>::from(at).date_naive()).num_days());
     let (mut out, mut first, mut y) = (Vec::new(), 0, from - 8.);
     while let Some(last) = notes.get(first) {
         let of = day(last.at);
         let count = notes[first..].partition_point(|n| day(n.at) == of);
-        let grid = Grid::slips(m, col, y + DAY, count);
-        y = grid.end() + 4.;
+        let grid = match view {
+            View::List => Grid::slips(m, col, y + DAY, count),
+            View::Grid => Grid::sheets(m, col, y + DAY, count),
+        };
+        y = grid.end() + if view == View::List { 4. } else { -4. };
         out.push((of, first, grid));
         first += count;
     }
@@ -552,6 +777,8 @@ mod tests {
     use crate::shell::contents::{Col, Last, Page, PHONE};
     use gpui::{point, px};
     use std::path::Path;
+    use super::{listed, View};
+    use std::collections::HashMap;
     use std::time::{Duration, SystemTime};
 
     #[test]
@@ -581,9 +808,40 @@ mod tests {
         let day = Duration::from_secs(86_400);
         let notes: Vec<Last> = [0, 0, 1, 3, 5, 40, 400].iter().enumerate().map(|(i, ago)| Last { path: format!("/v/{i}.md").into(), at: SystemTime::now() - day * *ago }).collect();
         let col = Col::of(402., true, &PHONE);
-        let (days, end) = days(&notes, &PHONE.piles, &col, 100.);
-        assert_eq!(days.iter().map(|(d, first, g)| (*d, *first, g.count)).collect::<Vec<_>>(), [(Day::Today, 0, 2), (Day::Yesterday, 2, 1), (Day::Week, 3, 2), (Day::Earlier, 5, 2)]);
-        assert!(days.windows(2).all(|w| w[1].2.y - DAY >= w[0].2.end()) && end >= days[3].2.end());
+        for view in [View::List, View::Grid] {
+            let (days, end) = days(&notes, &PHONE.piles, &col, 100., view);
+            assert_eq!(days.iter().map(|(d, first, g)| (*d, *first, g.count)).collect::<Vec<_>>(), [(Day::Today, 0, 2), (Day::Yesterday, 2, 1), (Day::Week, 3, 2), (Day::Earlier, 5, 2)]);
+            // Under a sheet is room of its own, which the next heading may take some of.
+            assert!(days.windows(2).all(|w| w[1].2.y - DAY >= w[0].2.end() - 8.) && end >= days[3].2.end() - 8.);
+            // A day with one note has it as wide as the others.
+            assert!(days.iter().all(|(_, _, g)| g.each == days[0].2.each));
+        }
+    }
+
+    #[test]
+    fn each_of_the_three_shows_its_own_way() {
+        let page = Page::left_at(Tab::Recent, &HashMap::new());
+        page.tabbed.set(true);
+        assert_eq!(Tab::ALL.map(|t| page.view_of(t)), [View::List, View::Grid, View::Grid]);
+        page.head_tall.set(100.);
+        page.scroll(&None).set_offset(point(px(0.), px(-700.)));
+        page.turn_view();
+        assert_eq!((page.view(), -f32::from(page.scroll(&None).offset().y)), (View::Grid, 100.));
+        assert_eq!(page.view_of(Tab::Folders), View::Grid);
+        // In a folder it is the folders' that turns.
+        page.go(Some("/v/a".into()));
+        page.turn_view();
+        assert_eq!(Tab::ALL.map(|t| page.view_of(t)), [View::Grid, View::List, View::Grid]);
+        // As it was left.
+        let kept = [("recent", "grid"), ("assets", "list")].map(|(a, b)| (a.to_string(), b.to_string())).into();
+        assert_eq!(Tab::ALL.map(|t| Page::left_at(Tab::Recent, &kept).view_of(t)), [View::Grid, View::Grid, View::List]);
+        // Another vault opened is seen the same way.
+        page.turn_to(Tab::Assets);
+        let other = page.another();
+        assert_eq!((other.tab(), Tab::ALL.map(|t| other.view_of(t))), (page.tab(), Tab::ALL.map(|t| page.view_of(t))));
+        let col = Col::of(402., true, &PHONE);
+        let (at, tall) = listed(5, &col);
+        assert!(at.windows(2).all(|w| w[0][1] + w[0][3] < w[1][1]) && at[4][1] + at[4][3] <= tall);
     }
 
     #[test]

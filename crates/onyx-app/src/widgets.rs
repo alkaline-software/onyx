@@ -1352,7 +1352,9 @@ pub type Anchors = Rc<RefCell<HashMap<&'static str, Bounds<Pixels>>>>;
 /// Laid in a control, keeps its bounds in `anchors` under `id` as it is drawn.
 pub fn anchor(anchors: &Anchors, id: &'static str) -> AnyElement {
     let anchors = anchors.clone();
-    canvas(move |b, _, _| { anchors.borrow_mut().insert(id, b); }, |_, _, _, _| ()).absolute().top_0().left_0().size_full().into_any_element()
+    let kept = canvas(move |b, _, _| { anchors.borrow_mut().insert(id, b); }, |_, _, _, _| ()).absolute().top_0().left_0().size_full();
+    // What drops from it goes where it goes (`gpui::Hung`).
+    div().absolute().top_0().left_0().size_full().child(kept).child(gpui::mark(id)).into_any_element()
 }
 
 /// The layer over the whole window under a sheet's, a menu's or a list's

@@ -1117,7 +1117,7 @@ impl Shell {
             side_w_anim: None,
             side_drag: false,
             side_scroll: ScrollHandle::new(),
-            home: Rc::new(contents::Page::left_at(contents::Tab::of(ui.front_tab.as_deref().unwrap_or_default()))),
+            home: Rc::new(contents::Page::left_at(contents::Tab::of(ui.front_tab.as_deref().unwrap_or_default()), &ui.front_views)),
             vault: None,
             tabs: Vec::new(),
             shown: None,
@@ -1261,6 +1261,7 @@ impl Shell {
         ui.sidebar_open = Some(self.sidebar_open);
         ui.side_view = Some(self.side_view.key().to_string());
         ui.front_tab = Some(self.home.tab().key().to_string());
+        ui.front_views = contents::Tab::ALL.iter().map(|tab| (tab.key().to_string(), self.home.view_of(*tab).key().to_string())).collect();
         ui.sidebar_w = Some(f32::from(self.sidebar_w));
         ui.settings_section = Some(self.settings_section.to_string());
         ui.reading = self.reading;
@@ -1424,7 +1425,7 @@ impl Shell {
         ui.save_later();
         self.watch_changes(changes, cx);
         self.library = Library::default();
-        self.home = Default::default();
+        self.home = Rc::new(self.home.another());
         self.hand.serial += 1;
         self.forget_question();
         self.reread_assets(cx);

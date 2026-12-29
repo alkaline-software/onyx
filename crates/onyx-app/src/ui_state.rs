@@ -110,6 +110,9 @@ pub struct UiState {
     /// or `assets`.
     #[serde(default)]
     pub front_tab: Option<String>,
+    /// How each of them shows, `list` or `grid`, by its name.
+    #[serde(default)]
+    pub front_views: std::collections::HashMap<String, String>,
 }
 
 fn file() -> std::path::PathBuf {

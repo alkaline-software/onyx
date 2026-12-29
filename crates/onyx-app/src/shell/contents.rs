@@ -35,7 +35,7 @@ use onyx_core::vault::{self, Entry};
 mod pages;
 mod piles;
 
-pub(crate) use pages::Tab;
+pub(crate) use pages::{Tab, View};
 pub(in crate::shell) use piles::upright;
 pub(crate) use piles::{read_faces, tray, Faces, Pile, LITTLE, WIDE};
 
@@ -411,6 +411,8 @@ pub(crate) struct Page {
     tab: Cell<Tab>,
     tabbed: Cell<bool>,
     tabs: [ScrollHandle; 3],
+    /// How each of the three shows, a folder's page as the folders do.
+    views: [Cell<View>; 3],
     title_y: Cell<f32>,
     /// Where the greeting's line stands on a Mac's page (`piles.rs`).
     row_y: Cell<f32>,
@@ -429,8 +431,18 @@ type Order = Rc<(Vec<usize>, Vec<usize>)>;
 
 impl Page {
     /// As it was left: which of an iPhone's three pages showed.
-    pub fn left_at(tab: Tab) -> Self {
-        Self { tab: Cell::new(tab), ..Self::default() }
+    pub fn left_at(tab: Tab, views: &HashMap<String, String>) -> Self {
+        let view = |tab: Tab| match views.get(tab.key()).map(String::as_str) {
+            Some("list") => View::List,
+            Some("grid") => View::Grid,
+            _ => tab.view(),
+        };
+        Self { tab: Cell::new(tab), views: Tab::ALL.map(|tab| Cell::new(view(tab))), ..Self::default() }
+    }
+
+    /// Another vault's, seen as this one was: the same of the three, each in rows or side by side as it was.
+    pub fn another(&self) -> Self {
+        Self { tab: Cell::new(self.tab.get()), views: Tab::ALL.map(|tab| Cell::new(self.view_of(tab))), ..Self::default() }
     }
 
     /// A folder's page, or the vault's own.
@@ -656,6 +668,8 @@ pub(crate) enum Ask {
     /// The menu of a note, a folder or a file.
     Menu(PathBuf, Point<Pixels>),
     NewFolder,
+    /// The page's things in rows, or side by side.
+    View,
     /// Rows let go on a folder, and files from another app.
     Moved(TreeDrag, PathBuf),
     Brought(Vec<PathBuf>, PathBuf),
@@ -850,7 +864,7 @@ impl Front<'_> {
         div()
             .size_full()
             .relative()
-            .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).child(div().relative().w_full().h(px(tall + self.foot + self.s.row / 2.)).children(out)))
+            .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).when(!folder && self.col.compact, |d| d.scrolls_bare()).child(div().relative().w_full().h(px(tall + self.foot + self.s.row / 2.)).children(out)))
             .child(div().absolute().left_0().right_0().top(px(top)).h(px(0.)).child(edge_fade(scroll, self.ground, true, px(0.))))
             .child(self.fades())
             // With nothing over the foot (the keyboard out) what is cut there fades
@@ -1019,7 +1033,7 @@ impl Front<'_> {
             .children(back)
             .child(icon)
             .child(div().flex_1().min_w_0().flex().child(self.words(self.look.styled_at(name, theme.foreground, FontWeight::BOLD), field, s.head)))
-            .when(folder && s.tabs, |d| d.child(self.new_folder(theme)))
+            .when(folder && s.tabs, |d| d.child(h_flex().flex_shrink_0().child(self.view_button(theme)).child(self.new_folder(theme))))
             .into_any_element()
     }
 

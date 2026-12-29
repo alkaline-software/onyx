@@ -22,7 +22,7 @@ Onyx is held to the bar of the work that wins Awwwards, the Webbys and the FWA (
 - A press moves nothing. (`docs/design.md`)
 - No sharp corners. (`docs/design.md`)
 - Nothing meets the Mac's traffic lights, at any width, in any state. (`docs/design.md`)
-- A pass of optimization follows every round of changes (`docs/optimize.md`, its log first).
+- A pass of optimization follows every round of changes (`docs/optimize.md`, its record first).
 - What a person sees is looked at on an iPhone and an iPad too (`docs/ios.md`, Checking). (`docs/ios.md`, `docs/window.md`)
 - Look before saying it is done: in both appearances, in a long language, in a narrow window, and in every state the thing can be in, the empty one first (no container, no vault, no notes, nothing chosen). (`docs/probing.md`)
 
@@ -80,7 +80,7 @@ Each is here because breaking it loses data or brings back a fixed bug. The doc 
 | `sys.rs`, `sys/`, `csd.rs`, `update.rs`, `process.rs`, `vendor/`, `Cargo.toml`, `.github/workflows/`, any `cfg` for an OS | `docs/platform.md` |
 | An iPhone and an iPad: `ios/`, `glass.rs`, `export_touch.rs`, `crates/file-view/src/touch.rs`, `live/editor/touch.rs`, `onyx-core/src/watch.rs`, `vendor/gpui/crates/gpui_platform_ios/`, `scripts/ios-app.sh`, `ios-bundle.sh`, `release-ios.sh`, `store-ios.R`, `store-shots.R`, `touch.R`, `activity.R`, anything a finger presses or drags, a `cfg` for iOS; building for them, a simulator, a device, the App Store | `docs/ios.md`, and `crates/file-view/docs/touch.md` for a note |
 | `export.rs`, `export_touch.rs`: a note made into another file, printed, shared | `docs/export.md`, then `crates/file-view/docs/export.md` |
-| An optimization pass, or anything that runs at every frame, in a row, on a timer or in a loop, or that decodes or keeps a picture | `docs/optimize.md`, its log first |
+| An optimization pass, or anything that runs at every frame, in a row, on a timer or in a loop, or that decodes or keeps a picture | `docs/optimize.md`, and what its record has of the part |
 | Checking a change in the window from a script | `docs/probing.md` |
 | Bumping the version and cutting a release | `docs/release.md` |
 | Where a file is, what a script does | `docs/layout.md` |

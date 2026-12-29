@@ -161,6 +161,8 @@ pub struct Menu {
     /// Which menu it is, for the view that answers its choices.
     pub what: &'static str,
     pub at: Point<Pixels>,
+    /// What keeps it by the control it dropped from, wherever that goes.
+    hung: Hung,
     /// The menu's corner that stands at `at`: its top left, or a bottom
     /// corner for a menu that rises from what opened it.
     pub corner: Anchor,
@@ -313,7 +315,7 @@ fn here(entries: Vec<Entry>) -> Vec<Entry> {
 
 impl Menus {
     pub fn show(&mut self, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
-        self.open = Some(Menu { what, at, corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), born: Default::default(), second: Default::default(), lit: Default::default(), deep: Default::default(), keys: Default::default(), rows: ScrollHandle::new() });
+        self.open = Some(Menu { what, at, hung: Hung::default(), corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), born: Default::default(), second: Default::default(), lit: Default::default(), deep: Default::default(), keys: Default::default(), rows: ScrollHandle::new() });
     }
 
     /// A line of the menu open said anew, when what it was to say is
@@ -700,7 +702,7 @@ fn second<V: 'static>(m: &Menu, of: Option<(usize, SharedString, SharedString, V
         .child(crate::shell::edge_fade(&scroll, theme.popover, true, px(0.)))
         .child(crate::shell::edge_fade(&scroll, theme.popover, false, px(hand(9.))))
         .vertical_scrollbar(&scroll);
-    Some(anchored().position(point(x, px(top))).anchor(corner).snap_to_window_with_margin(crate::widgets::float_margin(8.)).child(more).into_any_element())
+    Some(anchored().position(point(x, px(top))).anchor(corner).hangs_on(&m.hung, m.at).snap_to_window_with_margin(crate::widgets::float_margin(8.)).child(more).into_any_element())
 }
 
 fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
@@ -829,6 +831,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
     // left where the window ends. One card for whichever line's it is: it
     // slides to the next line's place as what is in it changes.
     let beside = (!compact).then(|| second(m, opened.filter(|_| going.is_none() || t > 0.), solid, shadow, &pick, window, cx)).flatten();
+    let loose = close.clone();
     let sheet = div().absolute().inset_0();
     let sheet = match going {
         // A press anywhere off the card puts it away; the pointer's hover
@@ -840,16 +843,17 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
         .into_any_element(),
         Some(_) => sheet.into_any_element(),
     };
+    let at = m.hung.moved(m.at);
     let at = match m.corner {
-        Anchor::TopLeft | Anchor::TopRight => file_view::touch::over_the_keys(m.at, whole_lines(&m.entries, most) + 12.),
-        _ => m.at,
+        Anchor::TopLeft | Anchor::TopRight => file_view::touch::over_the_keys(at, whole_lines(&m.entries, most) + 12.),
+        _ => at,
     };
     div()
         .absolute()
         .inset_0()
         .child(sheet)
         // Kept inside the window, so the room at its right is the room at its left.
-        .child(anchored().position(at).anchor(m.corner).snap_to_window_with_margin(margin).child(body))
+        .child(anchored().position(at).anchor(m.corner).hangs(&m.hung, m.at, file_view::widgets::told(cx, move |this, _, cx| loose(this, cx))).snap_to_window_with_margin(margin).child(body))
         .children(beside)
         .into_any_element()
 }
