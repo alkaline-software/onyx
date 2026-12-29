@@ -25,6 +25,7 @@
 **Fixes**
 
 - A press anywhere under a note's words puts the caret at its end, on the Mac, iPhone and iPad.
+- ⌘⌫, ⌘← and the other keys for a line go by the line you see, in a table's cell with several lines and where a paragraph wraps.
 - Words are no longer lost when two devices write a note before either has the other's, or while offline.
 - A note, folder or vault renamed on another device stays open here under its new name.
 - A callout with a title of its own (`> [!note] Title`) reads as one, and is exported as one.
