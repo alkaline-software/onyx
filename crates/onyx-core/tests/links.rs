@@ -109,6 +109,8 @@ fn paths_through_a_folder_renamed_follow_in_and_out_of_it() {
     assert_eq!(read(r, "Travel log/Japan/Kyoto.md"), "[[Travel log/Japan/Osaka]] [[Osaka]] [o](Osaka.md) [home](../../Home.md) [[Home]] ![m](../../.onyx/assets/pictures/map.png)\n");
 }
 
+// Windows has no name with a quote in it.
+#[cfg(not(windows))]
 #[test]
 fn a_link_in_a_notes_properties_follows() {
     let text = "---\ntitle: it's [[Old]]\nrelated: \"[[Old]]\"\nup: '[[Trips/Old|Old]]'\nall:\n  - \"[[Old#Part|part]]\"\n  - [[Home]]\n# [[Old]]\n---\n\n[[Old]]\n";
@@ -159,6 +161,10 @@ fn a_name_no_wikilink_can_hold_makes_a_markdown_link() {
     let r = dir.path();
     rename(r, "Old.md", "C# [notes]");
     assert_eq!(read(r, "Home.md"), "[C# \\[notes\\]](C%23%20%5Bnotes%5D.md) [part](C%23%20%5Bnotes%5D.md#Part%20one) ![C# \\[notes\\]|300](C%23%20%5Bnotes%5D.md) [x](C%23%20%5Bnotes%5D.md)\n");
+    // Windows has no name with a question mark in it.
+    if cfg!(windows) {
+        return;
+    }
     // A dot in a name is no extension, and a question mark no end of it.
     let dir = a_vault(&[("v1.2.md", ""), ("Home.md", "[[v1.2]]\n")]);
     rename(dir.path(), "v1.2.md", "Why v1.3?");
@@ -344,6 +350,7 @@ fn a_name_given_while_onyx_did_not_run_is_known_at_the_next_launch() {
 
 /// Many notes heard at once are looked for among each other's numbers: written
 /// anew each is itself, and one that took another's name is seen.
+#[cfg(unix)]
 #[test]
 fn many_written_at_once_are_themselves_and_one_renamed_among_them_is_seen() {
     let notes: Vec<(String, String)> = (0..40).map(|i| (format!("Note {i}.md"), format!("words {i}"))).collect();
