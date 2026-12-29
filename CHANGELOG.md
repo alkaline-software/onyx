@@ -21,6 +21,7 @@
 17. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
 18. **Settings in four sections.** General, Fonts, Writing and About, laid out as in every Alkaline app: the size of your words and of code stands at each font, and the login, menu bar and file browser are in General.
 19. **Links follow a rename.** Rename a note or a folder and every link to it follows, in every note; for one renamed in another app, Onyx offers to update them.
+20. **The iPhone's and iPad's keyboard corrects your words** and offers others in a note, and leaves code and links as you type them.
 
 **Fixes**
 
