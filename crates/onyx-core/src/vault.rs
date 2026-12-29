@@ -36,7 +36,26 @@ impl Entry {
         if self.path == path {
             return true;
         }
-        self.children.iter().any(|c| path.starts_with(&c.path) && c.holds(path))
+        // A note is compared letter by letter, and a path in its parts only with a
+        // folder: a folder of thousands of notes is asked about at every key of the
+        // search.
+        self.children.iter().any(|c| if c.dir { path.starts_with(&c.path) && c.holds(path) } else { c.path.as_os_str() == path.as_os_str() })
+    }
+
+    /// How many rows down the entry at `path` is, with the folders of `open`
+    /// open: none where it has no row.
+    pub fn row(&self, open: &std::collections::HashSet<PathBuf>, path: &Path) -> Option<usize> {
+        fn walk(entries: &[Entry], open: &std::collections::HashSet<PathBuf>, path: &Path, row: &mut usize) -> bool {
+            entries.iter().any(|e| {
+                if e.path.as_os_str() == path.as_os_str() {
+                    return true;
+                }
+                *row += 1;
+                e.dir && open.contains(&e.path) && walk(&e.children, open, path, row)
+            })
+        }
+        let mut row = 0;
+        walk(&self.children, open, path, &mut row).then_some(row)
     }
 
     /// The notes under it, in the tree's order.
@@ -619,7 +638,7 @@ fn linked_as_typed(root: &Path, target: &str, notes_of: &mut dyn FnMut() -> std:
 
 /// Which of two paths the tree has first, so of two notes of one name as deep
 /// as each other every list gives the same one.
-fn tree_cmp(a: &Path, b: &Path) -> Ordering {
+pub fn tree_cmp(a: &Path, b: &Path) -> Ordering {
     let (a, b): (Vec<_>, Vec<_>) = (a.components().collect(), b.components().collect());
     let same = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
     let (Some(x), Some(y)) = (a.get(same), b.get(same)) else { return a.len().cmp(&b.len()) };

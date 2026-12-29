@@ -1466,15 +1466,6 @@
     "de": "Die Prüfung ist fehlgeschlagen: {why}",
     "es": "La comprobación no se completó: {why}"
   },
-  "The folder could not be made: {why}": {
-    "zh-Hans": "无法新建文件夹：{why}",
-    "zh-Hant": "無法新增檔案夾：{why}",
-    "ja": "フォルダを作れませんでした：{why}",
-    "ko": "폴더를 만들 수 없습니다: {why}",
-    "fr": "Le dossier n’a pas pu être créé : {why}",
-    "de": "Der Ordner konnte nicht angelegt werden: {why}",
-    "es": "No se pudo crear la carpeta: {why}"
-  },
   "The name was not changed: {why}": {
     "zh-Hans": "名称未更改：{why}",
     "zh-Hant": "名稱未更改：{why}",
@@ -2320,6 +2311,15 @@
     "fr": "{name} est dans la corbeille.",
     "de": "{name} liegt im Papierkorb.",
     "es": "{name} está en la papelera."
+  },
+  "{name} is in the Trash with everything in it.": {
+    "zh-Hans": "{name} 和里面的内容已移到废纸篓。",
+    "zh-Hant": "{name} 和裡面的內容已移到垃圾桶。",
+    "ja": "{name} を中身ごとゴミ箱に入れました。",
+    "ko": "{name}을(를) 안의 내용과 함께 휴지통으로 옮겼습니다.",
+    "fr": "{name} est dans la corbeille avec tout son contenu.",
+    "de": "{name} liegt mit allem Inhalt im Papierkorb.",
+    "es": "{name} está en la papelera con todo su contenido."
   },
   "{name} is no longer where it was.": {
     "zh-Hans": "{name} 已不在原来的位置。",

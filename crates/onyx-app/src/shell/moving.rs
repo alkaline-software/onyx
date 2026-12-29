@@ -50,9 +50,9 @@ fn sizes() -> &'static Sizes {
 
 /// Where a thing may go: the vault and every folder in it with how deep it is,
 /// but the folders that are moved and what is in them.
-fn places(tree: &vault::Entry, items: &[PathBuf]) -> Vec<(PathBuf, usize)> {
-    fn walk(of: &vault::Entry, deep: usize, items: &[PathBuf], out: &mut Vec<(PathBuf, usize)>) {
-        out.push((of.path.clone(), deep));
+fn places<'a>(tree: &'a vault::Entry, items: &[PathBuf]) -> Vec<(&'a Path, usize)> {
+    fn walk<'a>(of: &'a vault::Entry, deep: usize, items: &[PathBuf], out: &mut Vec<(&'a Path, usize)>) {
+        out.push((&of.path, deep));
         for c in of.children.iter().filter(|c| c.dir && !items.contains(&c.path)) {
             walk(c, deep + 1, items, out);
         }
@@ -69,9 +69,9 @@ fn is_there(items: &[PathBuf], folder: &Path) -> bool {
 
 /// The place `by` rows on from the one the keys stand on, passing by the one
 /// they are in, round from the end to the start.
-fn next_place(places: &[(PathBuf, usize)], items: &[PathBuf], on: Option<&Path>, by: isize) -> Option<PathBuf> {
-    let open: Vec<&PathBuf> = places.iter().map(|(p, _)| p).filter(|p| !is_there(items, p)).collect();
-    beside(on.and_then(|on| open.iter().position(|p| p.as_path() == on)), open.len(), by).map(|ix| open[ix].clone())
+fn next_place(places: &[(&Path, usize)], items: &[PathBuf], on: Option<&Path>, by: isize) -> Option<PathBuf> {
+    let open: Vec<&Path> = places.iter().map(|(p, _)| *p).filter(|p| !is_there(items, p)).collect();
+    beside(on.and_then(|on| open.iter().position(|p| *p == on)), open.len(), by).map(|ix| open[ix].to_path_buf())
 }
 
 impl Shell {
@@ -168,7 +168,7 @@ impl Shell {
     pub(super) fn name_in_sight(&mut self, cx: &mut Context<Self>) {
         let Some(m) = self.moving.as_ref() else { return };
         let (Some(folder), Some(v)) = (m.making.as_ref(), self.vault.as_ref()) else { return };
-        let Some(ix) = places(&v.tree, &m.items).iter().position(|(p, _)| p == folder) else { return };
+        let Some(ix) = places(&v.tree, &m.items).iter().position(|(p, _)| *p == folder) else { return };
         self.move_row_in_sight(ix + 1, cx);
     }
 
@@ -189,7 +189,7 @@ impl Shell {
             "up" | "down" => {
                 let all = places(&v.tree, &m.items);
                 m.on = next_place(&all, &m.items, m.on.as_deref(), if key == "down" { 1 } else { -1 });
-                let at = m.on.as_ref().and_then(|on| all.iter().position(|(p, _)| p == on));
+                let at = m.on.as_ref().and_then(|on| all.iter().position(|(p, _)| *p == on));
                 if let Some(ix) = at {
                     self.move_row_in_sight(ix, cx);
                 }
@@ -214,14 +214,19 @@ impl Shell {
             [one] => tf("Move “{name}”", &[("name", &crate::file_undo::named(one, one))]),
             many => crate::i18n::count(many.len(), "Move {n} Item", "Move {n} Items"),
         };
+        // The rows in sight alone, and the field wherever it is, since it has the
+        // keyboard: thousands of folders are a vault's own to have.
+        let all = places(&v.tree, &m.items);
         let mut rows = Vec::new();
-        for (path, deep) in places(&v.tree, &m.items) {
-            rows.push(self.move_row(&path, deep, m, &theme, cx));
-            if m.making.as_ref() == Some(&path) {
-                rows.push(self.move_name(deep + 1, m, &theme, cx));
+        let mut seen = crate::scroll::Seen::of(&m.scroll, 0., s.row);
+        for (path, deep) in &all {
+            seen.row(s.row, &mut rows, || self.move_row(path, *deep, m, &theme, cx));
+            if m.making.as_deref() == Some(*path) {
+                seen.always(s.row, &mut rows, self.move_name(deep + 1, m, &theme, cx));
             }
         }
-        let tall = rows.len() as f32 * s.row + 8.;
+        seen.end(&mut rows);
+        let tall = (all.len() + m.making.is_some() as usize) as f32 * s.row + 8.;
         let top = if self.compact { if self.keys_out { 12. } else { 72. } } else { (f32::from(self.room.height) * 0.14).clamp(24., 120.) };
         let most = (f32::from(self.room.height) - top - s.head - 24.).max(s.row * 2.);
         let round = hand(18.);

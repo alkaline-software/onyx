@@ -17,6 +17,7 @@ use std::collections::HashSet;
 use crate::note::still::{self, Picture, Sheet, Top};
 use file_core::notes::Width;
 
+use crate::shell::swipe::Left;
 use super::*;
 
 /// What a page of piles is measured by.
@@ -606,6 +607,10 @@ impl Grid {
         Self { y, x: col.left, each, apart, across, sheet: m.slip.0, tall: m.slip.0 + m.slip_gap, count }
     }
 
+    pub fn across(&self) -> usize {
+        self.across
+    }
+
     pub fn place(&self, ix: usize) -> (f32, f32) {
         (self.x + ((ix % self.across) as f32 * (self.each + self.apart)).round(), self.y + (ix / self.across) as f32 * self.tall)
     }
@@ -809,11 +814,16 @@ impl Front<'_> {
         // stand them in.
         if let Some(read) = &self.read {
             let mut standing = div().absolute().inset_0();
+            let left = self.room_of(&piles, &notes, &heaps, &sheets, end);
+            let down = |grid: &Grid, ix: usize| {
+                let (x, y) = grid.place(ix);
+                (x, y + Left::of(&left, y))
+            };
             for (grid, all) in [(&heaps, &piles), (&sheets, &notes)] {
                 for ix in grid.seen(&sight) {
                     standing = standing.child(match all[ix] {
-                        Thing::Note(path) if !piles.is_empty() || self.rows() => self.slip(path, grid.place(ix), grid.each, read, None, shows, &theme),
-                        Thing::Folder(e) if self.rows() => self.folder_row(e, grid, ix, read, shows, &theme, cx),
+                        Thing::Note(path) if !piles.is_empty() || self.rows() => self.slip(path, down(grid, ix), grid.each, read, None, shows, &theme, cx),
+                        Thing::Folder(e) if self.rows() => self.folder_row(e, down(grid, ix), grid, read, shows, &theme, cx),
                         thing => self.pile(thing, ix, grid, read, shows, &theme, cx),
                     });
                 }
@@ -956,7 +966,7 @@ impl Front<'_> {
         let face = self.face(note, read).1?;
         let picture = face.picture.as_ref().and_then(|p| Some((p.clone(), self.covered(&p.path, Cut::Sheet)?))).map(|(shown, drawn)| {
             let k = size / 16.;
-            let (id, ink) = (format!("{}-sheet-{}", self.key, note.display()), theme.foreground.opacity(0.05));
+            let ink = theme.foreground.opacity(0.05);
             // The column it stands in, told as it is measured, before it is drawn.
             let column = Rc::new(Cell::new(0.));
             let (told, at) = (column.clone(), shown.clone());
@@ -967,7 +977,7 @@ impl Front<'_> {
                 }),
                 draw: Rc::new(move |_, _| {
                     let (w, h) = shown.at(column.get(), k);
-                    let drawn = drawn.clone().map(|drawn| super::super::library::fade_keyed(id.clone(), img(drawn).w(px(w)).h(px(h)).aspect_ratio(w / h).rounded(px(4.)).object_fit(ObjectFit::Fill)));
+                    let drawn = drawn.clone().map(|drawn| super::super::library::fade_drawn(&drawn.clone(), img(drawn).w(px(w)).h(px(h)).aspect_ratio(w / h).rounded(px(4.)).object_fit(ObjectFit::Fill)));
                     div().w(px(w)).h(px(h)).overflow_hidden().rounded(px(4.)).bg(ink).children(drawn).into_any_element()
                 }),
             }
@@ -1025,7 +1035,7 @@ impl Front<'_> {
     /// A picture cut to the box it fills, and the box before it is there. Its
     /// shape is given with its size: gpui takes one from its pixels else, and
     /// makes it as tall as that says.
-    fn cut(&self, id: String, drawn: Option<Arc<RenderImage>>, (w, h): (f32, f32), round: f32, theme: &Theme) -> Div {
+    fn cut(&self, drawn: Option<Arc<RenderImage>>, (w, h): (f32, f32), round: f32, theme: &Theme) -> Div {
         div()
             .w(px(w))
             .h(px(h))
@@ -1033,14 +1043,14 @@ impl Front<'_> {
             .overflow_hidden()
             .rounded(px(round))
             .bg(theme.foreground.opacity(0.05))
-            .children(drawn.map(|drawn| super::super::library::fade_keyed(format!("{}-{id}", self.key), img(drawn).w(px(w)).h(px(h)).aspect_ratio(w / h).rounded(px(round)).object_fit(ObjectFit::Fill))))
+            .children(drawn.map(|drawn| super::super::library::fade_drawn(&drawn.clone(), img(drawn).w(px(w)).h(px(h)).aspect_ratio(w / h).rounded(px(round)).object_fit(ObjectFit::Fill))))
     }
 
     /// A note in no folder: a slip lying on the page, its title, its first words
     /// on two lines, its day, and its first picture at its right.
     /// `under` is what is said of it under its words, where that is not its day.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn slip(&self, path: &Path, (x, y): (f32, f32), wide: f32, read: &Read, under: Option<String>, shows: bool, theme: &Theme) -> AnyElement {
+    pub(super) fn slip(&self, path: &Path, (x, y): (f32, f32), wide: f32, read: &Read, under: Option<String>, shows: bool, theme: &Theme, cx: &App) -> AnyElement {
         let m = *self.pile_of();
         let (at, face) = self.face(path, read);
         let picture = face.as_ref().and_then(|f| f.first.as_deref()).and_then(|p| self.covered(p, Cut::Square));
@@ -1052,14 +1062,14 @@ impl Front<'_> {
         let ground = card_ground(theme);
         let ground = mix(ground, ground.blend(theme.primary.opacity(if dark { 0.08 } else { 0.05 })), by);
         let field = if shows { self.field(path) } else { None };
+        let named = field.is_some();
         let words = face.map(|f| f.words).filter(|w| !w.is_empty());
         let under = under.or_else(|| at.map(day_and_time));
         let (open, menu, to, asked) = (self.on.clone(), self.on.clone(), path.to_path_buf(), path.to_path_buf());
-        h_flex()
+        let card = h_flex()
             .id(ElementId::Name(light.clone().into()))
             .absolute()
-            .left(px(x))
-            .top(px(y))
+            .top_0()
             .w(px(wide))
             .h(px(m.slip.0))
             .pl(px(m.slip_in.0 - 1.))
@@ -1090,8 +1100,8 @@ impl Front<'_> {
                     .child(div().mt(px(3.)).h(px(m.lines as f32 * m.words.1)).overflow_hidden().text_size(px(m.words.0)).line_height(px(m.words.1)).map(|d| if m.lines == 1 { d.truncate() } else { d.text_ellipsis().line_clamp(m.lines) }).children(words.map(|words| self.look.styled(words, theme.muted_foreground))).when(self.covers.hides(path), |d| d.child(h_flex().h(px(m.words.1)).child(self.hidden(m.words.0 * 1.2, theme)))))
                     .child(h_flex().mt(px((m.words.1 / 4.).round())).h(px(m.day.0 + 5.)).gap(px(6.)).text_size(px(m.day.0)).text_color(theme.muted_foreground).child(div().min_w_0().truncate().children(under)).when(coming, |d| d.child(super::super::library::coming(13., theme.foreground)))),
             )
-            .children(picture.map(|drawn| self.cut(format!("slip-{}", path.display()), drawn, (m.slip_picture, m.slip_picture), 7., theme)))
-            .into_any_element()
+            .children(picture.map(|drawn| self.cut(drawn, (m.slip_picture, m.slip_picture), 7., theme)));
+        self.swept(path, [x, y, wide, m.slip.0], named, cx, card)
     }
 
     /// The assets' shelf: a band across the window's foot, a step off the page,
@@ -1202,8 +1212,8 @@ impl Front<'_> {
         let Some(faces) = self.faces.filter(|_| has_cover(of) && !self.covers.hides(path)) else { return icon() };
         let drawn = faces.borrow_mut().cover(path, cut);
         match drawn {
-            Some(drawn) => self.cut(format!("cover-{}", path.display()), Some(drawn), (w, h), round, theme),
-            None if of == FileType::Picture && !faces.borrow().bare(path, cut) => self.cut(String::new(), None, (w, h), round, theme),
+            Some(drawn) => self.cut(Some(drawn), (w, h), round, theme),
+            None if of == FileType::Picture && !faces.borrow().bare(path, cut) => self.cut(None, (w, h), round, theme),
             None => icon(),
         }
     }
@@ -1240,7 +1250,7 @@ impl Front<'_> {
                     let (iw, ih) = ((pw * k).round().max(2.), (ph * k).round().max(2.));
                     let shade = BoxShadow { color: black().opacity(if dark { 0.4 } else { 0.14 }), offset: point(px(0.), px(1.)), blur_radius: px(4.), spread_radius: px(0.), inset: false };
                     let round = px(3f32.min(ih / 2.).min(iw / 2.));
-                    div().w(px(iw)).h(px(ih)).rounded(round).shadow(vec![shade]).child(super::super::library::fade_keyed(format!("{}-whole-{}", self.key, path.display()), img(drawn).w(px(iw)).h(px(ih)).aspect_ratio(iw / ih).rounded(round).object_fit(ObjectFit::Fill))).into_any_element()
+                    div().w(px(iw)).h(px(ih)).rounded(round).shadow(vec![shade]).child(super::super::library::fade_drawn(&drawn.clone(), img(drawn).w(px(iw)).h(px(ih)).aspect_ratio(iw / ih).rounded(round).object_fit(ObjectFit::Fill))).into_any_element()
                 }
                 (None, Some(f)) if of == FileType::Picture && !f.borrow().bare(path, Cut::Whole) => div().into_any_element(),
                 _ => icon(),

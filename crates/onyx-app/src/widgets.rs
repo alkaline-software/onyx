@@ -378,6 +378,13 @@ pub fn strength(key: &str, to: f32) -> f32 {
     })
 }
 
+/// The same where something else moves it (a finger): it stands there now, and
+/// plays nothing as it is let go of.
+pub fn stands(key: &str, at: f32) -> f32 {
+    with_light(key, |l| l.on = Some(Glide::rest(at, HOVER).soft()));
+    at
+}
+
 /// The ground of what lights: `wash` under the pointer and `held` while it
 /// is on, each as far as it has come.
 pub fn ground(key: &str, on: bool, wash: Hsla, held: Hsla) -> Hsla {
@@ -734,6 +741,24 @@ pub fn passed(at: Instant, len: Duration) -> f32 {
 pub fn run(at: Instant, len: Duration) -> (f32, bool) {
     let r = since(at).as_secs_f32() / len.as_secs_f32();
     (eased(r.min(1.)), r < 1.)
+}
+
+/// How long what a finger let go of takes to settle, UIKit's own for a page.
+const SPRING: f32 = 0.38;
+
+/// A critically damped spring from `from` to `to`, going at `speed` as it is let
+/// go: where it is after `t` seconds, and whether it has come.
+pub fn spring(from: f32, to: f32, speed: f32, t: f32) -> (f32, bool) {
+    let w = std::f32::consts::TAU / SPRING;
+    let (a, b) = (from - to, speed + w * (from - to));
+    let fade = (-w * t).exp();
+    let off = (a + b * t) * fade;
+    let going = (b - w * (a + b * t)) * fade;
+    // A quick finger would have it past where it goes for a moment, where there is
+    // nothing to show.
+    let passed = a != 0. && off.signum() != a.signum();
+    let done = passed || off.abs() < 0.0012 && going.abs() < 0.05;
+    (if done { to } else { to + off }, done)
 }
 
 /// The dot on the gear while a newer version waits, at its top right, so
@@ -1186,6 +1211,13 @@ impl Motion {
     /// the width it is given among the choices.
     #[allow(clippy::type_complexity)]
     pub fn segmented<V: 'static>(&self, control: &'static str, options: Vec<(&'static str, &'static str, SharedString)>, current: &'static str, fill: bool, on: Rc<dyn Fn(&mut V, &'static str, &mut Window, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
+        self.segmented_between(control, options, current, None, fill, on, cx)
+    }
+
+    /// The same with the plate where something else has it, so far on its way from
+    /// one choice to another (`between`): a page under a finger.
+    #[allow(clippy::type_complexity, clippy::too_many_arguments)]
+    pub fn segmented_between<V: 'static>(&self, control: &'static str, options: Vec<(&'static str, &'static str, SharedString)>, current: &'static str, between: Option<(&'static str, &'static str, f32)>, fill: bool, on: Rc<dyn Fn(&mut V, &'static str, &mut Window, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
         let (pad, seg_h, seg_px, seg_text, round) = (px(3.), px(hand(22.)), px(hand(11.)), px(hand(12.5)), px(hand(6.)));
         let theme = cx.theme().clone();
         let dark = theme.mode.is_dark();
@@ -1196,11 +1228,18 @@ impl Motion {
             let place = |key: &str| segments.get(&format!("{control}-{key}")).copied();
             let mut plates = self.plates.borrow_mut();
             let plate = plates.entry(control).or_insert(Plate { on: current, from: None, run: Glide::rest(1., SLIDE) });
+            let held = between.and_then(|(a, b, share)| {
+                *plate = Plate { on: current, from: None, run: Glide::rest(1., SLIDE) };
+                let (a, b) = (place(a)?, place(b)?);
+                // Past an end it leans a little, as its page does.
+                let share = if share < 0. { share * 0.12 } else if share > 1. { 1. + (share - 1.) * 0.12 } else { share };
+                Some(((a.origin.x + (b.origin.x - a.origin.x) * share, a.size.width + (b.size.width - a.size.width) * share.clamp(0., 1.)), a))
+            });
             if plate.on != current {
                 let from = place(plate.on).map(|b| plate.seen(b));
                 *plate = Plate { on: current, from, run: Glide::going(0., 1., SLIDE).soft() };
             }
-            (place(current).map(|b| (plate.seen(b), b)), !plate.run.done())
+            (held.or_else(|| place(current).map(|b| (plate.seen(b), b))), !plate.run.done())
         };
         let plate = seen.map(|((x, w), b)| div().absolute().left(x).top(b.origin.y).w(w).h(b.size.height).rounded(round).bg(plate_bg).shadow_sm().when(moving, |d| d.child(next_frame())));
         let measured = plate.is_some();
@@ -1232,8 +1271,12 @@ impl Motion {
                 let active = key == current;
                 let on = on.clone();
                 let light = format!("seg-{control}-{key}");
-                let there = chosen(&light, active);
+                let there = match between {
+                    Some((a, b, share)) => stands(&light, if key == a { 1. - share } else if key == b { share } else { 0. }.clamp(0., 1.)),
+                    None => chosen(&light, active),
+                };
                 // The one come to moves; the one left does not.
+                let active = if between.is_some() { there > 0.5 } else { active };
                 let turning = turned(&light, icon, active);
                 let icon = if active { turning } else { icon.into() };
                 let quiet = mix(theme.muted_foreground, theme.foreground, lit(&light));

@@ -1348,6 +1348,69 @@ thread_local! {
     static LANDED: std::cell::RefCell<Option<futures::channel::mpsc::UnboundedSender<Landed>>> = const { std::cell::RefCell::new(None) };
 }
 
+/// Whether the system is set to move less, taken over by the whole app now and
+/// each time it is changed (Reduce Motion, in Accessibility).
+pub fn follow_less_motion(cx: &mut gpui::App) {
+    #[cfg(any(target_os = "macos", target_os = "ios"))]
+    {
+        use futures::StreamExt as _;
+        cx.set_reduce_motion(less_motion::now());
+        let (tx, mut rx) = futures::channel::mpsc::unbounded();
+        less_motion::watch(tx);
+        cx.spawn(async move |cx| {
+            while rx.next().await.is_some() {
+                cx.update(|cx| cx.set_reduce_motion(less_motion::now()));
+            }
+        })
+        .detach();
+    }
+    #[cfg(not(any(target_os = "macos", target_os = "ios")))]
+    let _ = cx;
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+mod less_motion {
+    use std::cell::RefCell;
+    use std::ptr::NonNull;
+
+    use objc2::rc::Retained;
+    use objc2::runtime::{NSObjectProtocol, ProtocolObject};
+    use objc2_foundation::{NSNotification, NSNotificationCenter, NSString};
+
+    thread_local! {
+        static KEPT: RefCell<Option<Retained<ProtocolObject<dyn NSObjectProtocol>>>> = const { RefCell::new(None) };
+    }
+
+    #[cfg(target_os = "macos")]
+    pub fn now() -> bool {
+        objc2_app_kit::NSWorkspace::sharedWorkspace().accessibilityDisplayShouldReduceMotion()
+    }
+
+    #[cfg(target_os = "ios")]
+    pub fn now() -> bool {
+        #[link(name = "UIKit", kind = "framework")]
+        unsafe extern "C" {
+            fn UIAccessibilityIsReduceMotionEnabled() -> objc2::runtime::Bool;
+        }
+        // SAFETY: UIKit's own, which takes nothing; asked on the main thread.
+        unsafe { UIAccessibilityIsReduceMotionEnabled() }.as_bool()
+    }
+
+    /// The system's word that it was changed, for as long as the app runs.
+    pub fn watch(tx: futures::channel::mpsc::UnboundedSender<()>) {
+        #[cfg(target_os = "macos")]
+        let (center, name): (Retained<NSNotificationCenter>, _) = (objc2_app_kit::NSWorkspace::sharedWorkspace().notificationCenter(), "NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification");
+        #[cfg(target_os = "ios")]
+        let (center, name): (Retained<NSNotificationCenter>, _) = (NSNotificationCenter::defaultCenter(), "UIAccessibilityReduceMotionStatusDidChangeNotification");
+        let block = block2::RcBlock::new(move |_: NonNull<NSNotification>| {
+            let _ = tx.unbounded_send(());
+        });
+        // SAFETY: the block takes the notification the center gives, on the thread it is posted on, the main one.
+        let token = unsafe { center.addObserverForName_object_queue_usingBlock(Some(&NSString::from_str(name)), None, None, &block) };
+        KEPT.with(|k| *k.borrow_mut() = Some(token));
+    }
+}
+
 #[cfg(target_os = "ios")]
 mod follow {
     use std::cell::RefCell;

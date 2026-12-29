@@ -32,7 +32,8 @@ use onyx_core::preview::FileType;
 use onyx_core::shelves::Shelf;
 use onyx_core::vault::{self, Entry};
 
-mod pages;
+pub(super) mod pages;
+mod slide;
 mod piles;
 
 pub(crate) use pages::{Tab, View};
@@ -416,12 +417,26 @@ pub(crate) struct Page {
     tab: Cell<Tab>,
     tabbed: Cell<bool>,
     tabs: [ScrollHandle; 3],
+    /// The three on their way under a finger, or after it (`slide.rs`).
+    slide: Cell<Option<slide::Slide>>,
+    /// How far the head over the three has gone up, which is one head for them
+    /// all; how far down each page's own is scrolled under it; and where the
+    /// scroller of the one showing stood in the frame before.
+    gone: Cell<f32>,
+    under: [Cell<f32>; 3],
+    stood: Cell<f32>,
+    /// The other two are drawn out of sight for as many frames, their pictures
+    /// asked for before a finger brings them in, and what was read of the vault
+    /// as they were.
+    ahead: Cell<u8>,
+    readied: Cell<(usize, usize)>,
+    /// When the page showing came, as rows for cards or as another vault's.
+    came: Cell<Option<Instant>>,
     /// How each of the three shows, a folder's page as the folders do.
     views: [Cell<View>; 3],
     title_y: Cell<f32>,
     /// Where the greeting's line stands on a Mac's page (`piles.rs`).
     row_y: Cell<f32>,
-    head_tall: Cell<f32>,
     gallery: RefCell<pages::Laid>,
     /// How many notes each folder drawn holds at any depth, counted once a
     /// tree (`tree_changed`).
@@ -442,12 +457,12 @@ impl Page {
             Some("grid") => View::Grid,
             _ => tab.view(),
         };
-        Self { tab: Cell::new(tab), views: Tab::ALL.map(|tab| Cell::new(view(tab))), ..Self::default() }
+        Self { tab: Cell::new(tab), views: Tab::ALL.map(|tab| Cell::new(view(tab))), came: Cell::new(Some(Instant::now())), ..Self::default() }
     }
 
     /// Another vault's, seen as this one was: the same of the three, each in rows or side by side as it was.
     pub fn another(&self) -> Self {
-        Self { tab: Cell::new(self.tab.get()), views: Tab::ALL.map(|tab| Cell::new(self.view_of(tab))), ..Self::default() }
+        Self { tab: Cell::new(self.tab.get()), views: Tab::ALL.map(|tab| Cell::new(self.view_of(tab))), came: Cell::new(Some(Instant::now())), ..Self::default() }
     }
 
     /// A folder's page, or the vault's own.
@@ -739,6 +754,9 @@ pub(crate) struct Front<'a> {
     pub title_at: Rc<Cell<Bounds<Pixels>>>,
     pub named: &'a Cell<Option<(f32, f32)>>,
     pub scrollers: &'a Scrollers,
+    /// The rows a finger swipes, and which of the page's lists is being drawn.
+    pub swiped: &'a Rc<super::swipe::Swiped>,
+    pub list: Cell<&'static str>,
     pub view: EntityId,
     pub on: Asked,
 }
@@ -858,21 +876,31 @@ impl Front<'_> {
         if moving { div().size_full().child(page).child(crate::widgets::next_frame()).into_any_element() } else { page }
     }
 
+    /// A card of a list in its place, which a finger to the left takes with it.
+    fn swept(&self, path: &Path, [x, y, w, h]: [f32; 4], held: bool, cx: &App, card: Stateful<Div>) -> AnyElement {
+        // One beside another goes no further than its own place, not over that one.
+        let beside = x > self.col.left + 1. && self.list.get() != Tab::Assets.key();
+        let frame = div().absolute().left(px(x)).top(px(y)).w(px(w)).h(px(h)).when(beside && self.swiped.is_out(self.list.get(), path), |d| d.overflow_hidden());
+        self.swiped.row(self.list.get(), path, held, (12., 0.), cx, frame, |dx| card.left(px(dx)).into_any_element())
+    }
+
     /// A page as it stands: its scroller, the fades at its top and its foot,
     /// and its bar, but on an iPhone's own page of a vault, whose cards run to
     /// the screen's edge, where the bar would lie on them.
     fn stand(&self, of: &Path, out: Vec<AnyElement>, tall: f32, scroll: &ScrollHandle, folder: bool) -> AnyElement {
-        self.stand_under(of, out, tall, scroll, folder, 0.)
+        self.stand_under(of, out, tall, scroll, folder, (0., 0.))
     }
 
-    /// The same under something that stays at its top, so tall.
-    fn stand_under(&self, of: &Path, out: Vec<AnyElement>, tall: f32, scroll: &ScrollHandle, folder: bool, top: f32) -> AnyElement {
+    /// The same under something that stays at its top, so tall now, and as far down
+    /// before anything goes under that.
+    fn stand_under(&self, of: &Path, out: Vec<AnyElement>, tall: f32, scroll: &ScrollHandle, folder: bool, (top, free): (f32, f32)) -> AnyElement {
+        let at = scroll.clone();
         let name: SharedString = format!("{}-page-{}", self.key, of.display()).into();
         div()
             .size_full()
             .relative()
             .child(div().id(ElementId::Name(name)).size_full().relative().top(self.scrollers.stretches.of(scroll)).overflow_y_scroll().track_scroll(scroll).when(!folder && self.col.compact, |d| d.scrolls_bare()).child(div().relative().w_full().h(px(tall + self.foot + self.s.row / 2.)).children(out)))
-            .child(div().absolute().left_0().right_0().top(px(top)).h(px(0.)).child(edge_fade(scroll, self.ground, true, px(0.))))
+            .child(div().absolute().left_0().right_0().top(px(top)).h(px(0.)).child(super::edge_fade_by(move |_| (-at.offset().y - px(free), at.max_offset().y), self.ground, true, Corners::default())))
             .child(self.fades())
             // With nothing over the foot (the keyboard out) what is cut there fades
             // as at any edge; an iPhone's page goes on under its keyboard.

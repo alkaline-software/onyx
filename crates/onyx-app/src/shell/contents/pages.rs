@@ -6,6 +6,7 @@
 //! piles and notes slips, as on a Mac (`piles.rs`), and the assets a gallery
 //! of two columns, each picture in its own shape.
 
+use crate::shell::swipe::Left;
 use super::piles::{Cut, Grid, Thing};
 use super::*;
 
@@ -50,10 +51,6 @@ impl Tab {
         }
     }
 
-    /// The one beside it, `by` places on.
-    pub fn beside(self, by: i32) -> Option<Self> {
-        Self::ALL.get(usize::try_from(self as i32 + by).ok()?).copied()
-    }
 }
 
 /// How one of the three shows what is in it.
@@ -139,11 +136,6 @@ impl Head {
         let tabs = title + title_h + OVER_TABS;
         Self { over, title, tabs, body: tabs + TABS + UNDER_TABS }
     }
-
-    /// Where the names stand with the page so far up.
-    fn tabs_at(&self, y: f32) -> f32 {
-        self.tabs.max(y + PINNED)
-    }
 }
 
 /// Files in their own shapes in two columns or more, each put where the page
@@ -184,23 +176,140 @@ pub(super) struct Section {
 /// The galleries as last laid, for a list of files and a width.
 pub(super) type Laid = Option<((usize, u32, View), Vec<(Rc<Vec<[f32; 4]>>, f32)>)>;
 
+/// Which of the three, how far the head has gone up, how far down each is, and
+/// how far the page itself is scrolled.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Place {
+    tab: Tab,
+    gone: f32,
+    under: [f32; 3],
+    y: Point<Pixels>,
+}
+
 impl Page {
     pub fn tab(&self) -> Tab {
         self.tab.get()
     }
 
-    /// Another of the three. Its page stands where it was left, under a head
-    /// that has not moved.
+    /// Another of the three, at once. Its page stands where it was left, under a
+    /// head that has not moved.
     pub fn turn_to(&self, tab: Tab) {
-        if tab == self.tab.get() {
-            return;
+        self.slide.set(None);
+        if tab != self.tab.get() {
+            self.settle(tab);
         }
-        let y = -f32::from(self.tabs[self.tab.get() as usize].offset().y);
+    }
+
+    fn settle(&self, tab: Tab) {
         self.tab.set(tab);
-        let pinned = self.head_tall.get();
-        let own = -f32::from(self.tabs[tab as usize].offset().y);
-        let y = if y < pinned { y } else { own.max(pinned) };
-        self.tabs[tab as usize].set_offset(point(px(0.), px(-y)));
+        self.bring(tab);
+        self.stood.set(-f32::from(self.tabs[tab as usize].offset().y));
+    }
+
+    /// A page's scroller put where its own place is with the head as it is: the
+    /// head never moves for a turn, and what was under the names is still there.
+    fn bring(&self, tab: Tab) {
+        self.tabs[tab as usize].set_offset(point(px(0.), px(-(self.under[tab as usize].get() + self.gone.get()))));
+    }
+
+    /// How far the head has gone up, `most` when its names alone are left: it goes
+    /// before anything under it does, and comes back after, as a head that folds
+    /// away does. Asked once a frame, of the page showing.
+    fn head_gone(&self, most: f32) -> f32 {
+        let tab = self.tab.get() as usize;
+        let y = (-f32::from(self.tabs[tab].offset().y)).max(0.);
+        let on = (y - self.stood.replace(y)).max(0.);
+        let gone = (self.gone.get() + on).min(most).min(y);
+        self.gone.set(gone);
+        self.under[tab].set(y - gone);
+        gone
+    }
+
+    /// Where the page stands, for it to be brought back there.
+    pub fn place(&self) -> Place {
+        let of = self.at.borrow().clone();
+        Place { tab: self.tab.get(), gone: self.gone.get(), under: self.under.each_ref().map(Cell::get), y: self.scroll(&of).offset() }
+    }
+
+    /// Back at a place on the same page (`go`) it was taken of.
+    pub fn stand_at(&self, place: &Place) {
+        self.slide.set(None);
+        if self.tabbed.get() {
+            self.gone.set(place.gone);
+            for (under, was) in self.under.iter().zip(place.under) {
+                under.set(was);
+            }
+            self.settle(place.tab);
+        }
+        let of = self.at.borrow().clone();
+        self.scroll(&of).set_offset(place.y);
+    }
+
+    /// How far the head over the three has gone up.
+    pub fn gone(&self) -> f32 {
+        self.gone.get()
+    }
+
+    // -- a finger on the three ----------------------------------------------
+
+    /// A finger has them: from rest, or from where they were on their way.
+    pub fn slide_begins(&self) {
+        let mut slide = self.slide.get().unwrap_or_else(|| slide::Slide::held(self.tab.get()));
+        slide.catch();
+        self.slide.set(Some(slide));
+    }
+
+    pub fn slides(&self) -> bool {
+        self.slide.get().is_some()
+    }
+
+    /// Whether they are on their way with no finger on them.
+    pub fn slides_free(&self) -> bool {
+        self.slide.get().is_some_and(|s| !s.is_held())
+    }
+
+    pub fn slide_by(&self, share: f32) {
+        if let Some(mut slide) = self.slide.get() {
+            slide.drag(share);
+            self.slide.set(Some(slide));
+        }
+    }
+
+    /// The finger lets them go: the page they come to rest on is the one showing
+    /// from here on.
+    pub fn slide_ends(&self, speed: f32, width: f32) {
+        let Some(mut slide) = self.slide.get() else { return };
+        let to = slide.let_go(speed, width);
+        self.slide.set(Some(slide));
+        if to != self.tab.get() {
+            self.settle(to);
+        }
+    }
+
+    /// A name pressed: the same way there, from wherever they are.
+    pub fn slide_to(&self, tab: Tab) {
+        let slide = match self.slide.get() {
+            Some(mut slide) => {
+                slide.go(tab, 0.);
+                slide
+            }
+            None => slide::Slide::pressed(self.tab.get(), tab),
+        };
+        self.slide.set(Some(slide));
+        if tab != self.tab.get() {
+            self.settle(tab);
+        }
+    }
+
+    /// The two in sight while they move, and how far the second has come; none at
+    /// rest.
+    pub fn sliding(&self) -> Option<slide::Pair> {
+        let slide = self.slide.get()?;
+        if !slide.is_held() && !slide.moving() {
+            self.slide.set(None);
+            return None;
+        }
+        Some(slide.pair())
     }
 
     /// How a page of the vault shows: one of the three by its own, and a folder's as the folders do.
@@ -220,10 +329,11 @@ impl Page {
     pub fn turn_view(&self) {
         let tab = self.viewed();
         self.views[tab as usize].set(self.view().other());
+        self.came.set(Some(Instant::now()));
         let at = self.at.borrow().clone();
         let scroll = self.scroll(&at);
         let y = -f32::from(scroll.offset().y);
-        let pinned = if at.is_some() { 0. } else { self.head_tall.get() };
+        let pinned = if at.is_some() { 0. } else { self.gone.get() };
         scroll.set_offset(point(px(0.), px(-y.min(pinned))));
     }
 
@@ -248,7 +358,6 @@ impl Front<'_> {
     fn head_of(&self, cx: &App) -> Head {
         let head = Head::of(self.col.page, self.name_end(cx), self.s.title_h());
         self.page.title_y.set(head.title);
-        self.page.head_tall.set(head.tabs - PINNED);
         head
     }
 
@@ -261,22 +370,79 @@ impl Front<'_> {
         self.col.left + kept.max(s.mark + words + s.arrow + 2. * (s.mark * 0.32).round())
     }
 
-    /// The vault's own page, with the one of the three that shows.
+    /// The vault's own page: the head, which is one for the three, and under it the
+    /// one of them that shows, or two side by side while a finger turns them. What
+    /// a page scrolls under is laid over it, so nothing of the head goes aside.
     pub(super) fn tabs_page(&self, shows: bool, cx: &mut App) -> AnyElement {
         let Some(tree) = self.tree else { return div().into_any_element() };
         let theme = cx.theme().clone();
-        let scroll = self.page.scroll(&None);
-        if shows {
-            self.scrollers.name(&scroll);
-        }
         let head = self.head_of(cx);
+        let page = self.page;
+        let gone = page.head_gone(head.tabs - PINNED);
+        let tab = page.tab();
+        self.scrollers.name(&page.tabs[tab as usize]);
+        let w = self.col.page;
+        // With less motion asked for, one gives way to the other where it stands.
+        let still = cx.reduce_motion();
+        let slide = page.sliding();
+        let mut out = div().size_full().relative();
+        match slide {
+            None => {
+                out = out.child(self.tab_body(tab, tree, &head, gone, shows, &theme, cx));
+                out = self.ready_others(out, tab, tree, &head, gone, &theme, cx);
+            }
+            Some((a, b, share)) => {
+                for (tab, at, there) in [(a, -share, 1. - share), (b, 1. - share, share)] {
+                    if there <= 0. {
+                        continue;
+                    }
+                    page.bring(tab);
+                    let body = self.tab_body(tab, tree, &head, gone, false, &theme, cx);
+                    let x = if still { 0. } else { at * w };
+                    out = out.child(div().absolute().top_0().left(px(x)).w(px(w)).h_full().when(still, |d| d.opacity(there.min(1.))).child(body));
+                }
+                // Two pages half there have half a foot each.
+                out = out.when(still, |d| d.child(self.fades()));
+                // A thing on its way is not pressed.
+                out = out.child(div().absolute().inset_0().occlude());
+            }
+        }
+        let head = self.head_over(&head, gone, tree, shows, slide, &theme, cx);
+        out.child(head).when(page.slides_free(), |d| d.child(crate::widgets::next_frame())).into_any_element()
+    }
+
+    /// The other two drawn once out of sight when the vault was read, so what they
+    /// show is there as a finger brings them in.
+    #[allow(clippy::too_many_arguments)]
+    fn ready_others(&self, mut out: Div, tab: Tab, tree: &Entry, head: &Head, gone: f32, theme: &Theme, cx: &mut App) -> Div {
+        let read = (self.read.as_ref().map_or(0, |r| Arc::as_ptr(r) as usize), self.shapes.1);
+        if self.page.readied.replace(read) != read {
+            self.page.ahead.set(3);
+        }
+        let left = self.page.ahead.get();
+        if left == 0 {
+            return out;
+        }
+        self.page.ahead.set(left - 1);
+        for other in Tab::ALL.into_iter().filter(|t| *t != tab) {
+            self.page.bring(other);
+            let body = self.tab_body(other, tree, head, gone, false, theme, cx);
+            out = out.child(div().absolute().top_0().left(px(1.5 * self.col.page)).w(px(self.col.page)).h_full().child(body));
+        }
+        out.child(crate::widgets::next_frame())
+    }
+
+    /// One of the three under the head, on its own scroller.
+    #[allow(clippy::too_many_arguments)]
+    fn tab_body(&self, tab: Tab, tree: &Entry, head: &Head, gone: f32, shows: bool, theme: &Theme, cx: &mut App) -> AnyElement {
+        self.list.set(tab.key());
+        let scroll = self.page.tabs[tab as usize].clone();
         let sight = Sight::of(&scroll);
-        let tab = self.page.tab();
         let mut under = div().absolute().inset_0();
         let (mut tall, mut moving) = (head.body, false);
         match tab {
             Tab::Assets => {
-                let (els, end, turns) = self.gallery_page(&tree.path, head.body, &sight, shows, &theme);
+                let (els, end, turns) = self.gallery_page(&tree.path, head.body, &sight, shows, theme, cx);
                 (tall, moving) = (end, turns);
                 under = under.children(els);
             }
@@ -284,34 +450,49 @@ impl Front<'_> {
                 // Until the disk has said when each was written there is no
                 // order to stand them in.
                 if let Some(read) = &self.read {
-                    let (els, end) = if tab == Tab::Recent { self.recent(read, head.body, &sight, shows, &theme, cx) } else { self.folders(read, head.body, &sight, shows, &theme, cx) };
+                    let (els, end) = if tab == Tab::Recent { self.recent(read, head.body, &sight, shows, theme, cx) } else { self.folders(read, head.body, &sight, shows, theme, cx) };
                     tall = end;
                     under = under.children(els);
                 }
             }
         }
-        // As the last of the three gives way to this one, and as a vault comes.
-        let mut out = vec![crate::widgets::page_in(format!("{}-{}-{}-{}", self.key, tab.key(), self.page.view().key(), tree.path.display()), under)];
-        if sight.sees(0., head.tabs) {
-            if head.over {
-                out.push(div().absolute().left_0().top_0().w_full().child(garden::garden(self.fig, self.col.page, true, self.ground, &theme, self.view)).into_any_element());
-            }
-            let writes = self.root().is_some_and(|r| self.naming.borrow().as_ref().is_some_and(|(p, _)| p == r));
-            let beside = (!head.over && !writes).then(|| self.garden_beside(cx, &theme));
-            out.push(div().absolute().left_0().w_full().top(px(head.title)).h(px(self.s.title_h())).children(beside).child(self.title(shows, cx)).into_any_element());
-        }
-        let y = -f32::from(scroll.offset().y);
-        let pinned = y > head.tabs - PINNED;
-        let at = head.tabs_at(y);
-        // What goes up under the names goes out of sight there.
-        out.extend(pinned.then(|| div().absolute().left_0().w_full().top(px(y)).h(px(PINNED + TABS + 6.)).bg(self.ground).block_mouse_except_scroll().into_any_element()));
-        out.extend(self.tabs.borrow_mut().take().map(|tabs| div().absolute().left(px(self.col.left)).w(px(self.col.wide)).top(px(at)).h(px(TABS)).flex().items_center().gap(px(2.)).child(div().flex_1().min_w_0().child(tabs)).child(div().flex_shrink_0().mr(px(-(self.s.tool.0 - self.s.tool.1) / 2.)).child(self.view_button(&theme))).into_any_element()));
-        // A page with less in it than the last keeps the head where it was.
+        // As its rows give way to cards, and as a vault comes.
+        let (came, coming) = self.page.came.get().filter(|_| shows).map_or((1., false), |at| crate::widgets::run(at, crate::widgets::PAGE_IN));
+        moving |= coming;
+        let out = vec![under.opacity(came).into_any_element()];
+        // A page with less in it than another keeps the head where it is.
         let view = f32::from(scroll.bounds().size.height);
         let room = self.foot + self.s.row / 2.;
-        let tall = tall.max(y.min(head.tabs) + view - room);
-        let page = self.stand_under(Path::new("vault"), out, tall, &scroll, false, if pinned { PINNED + TABS + 6. } else { 0. });
+        let tall = tall.max(gone + view - room);
+        let page = self.stand_under(Path::new(tab.key()), out, tall, &scroll, false, (head.tabs - gone + TABS + 6., gone));
         if moving { div().size_full().child(page).child(crate::widgets::next_frame()).into_any_element() } else { page }
+    }
+
+    /// The garden, the title and the three's names, so far up, on the page's ground.
+    #[allow(clippy::too_many_arguments)]
+    fn head_over(&self, head: &Head, gone: f32, tree: &Entry, shows: bool, slide: Option<slide::Pair>, theme: &Theme, cx: &mut App) -> AnyElement {
+        let mut out = Vec::new();
+        if gone < head.tabs - PINNED {
+            if head.over {
+                out.push(div().absolute().left_0().top_0().w_full().child(garden::garden(self.fig, self.col.page, true, self.ground, theme, self.view)).into_any_element());
+            }
+            let writes = self.naming.borrow().as_ref().is_some_and(|(p, _)| *p == tree.path);
+            let beside = (!head.over && !writes).then(|| self.garden_beside(cx, theme));
+            out.push(div().absolute().left_0().w_full().top(px(head.title)).h(px(self.s.title_h())).children(beside).child(self.title(shows, cx)).into_any_element());
+        }
+        out.extend(self.tabs.borrow_mut().take().map(|tabs| div().absolute().left(px(self.col.left)).w(px(self.col.wide)).top(px(head.tabs)).h(px(TABS)).flex().items_center().gap(px(2.)).child(div().flex_1().min_w_0().child(tabs)).child(div().flex_shrink_0().mr(px(-(self.s.tool.0 - self.s.tool.1) / 2.)).child(self.view_button_of(slide, theme))).into_any_element()));
+        // With the page pulled down past its top, the head goes with it.
+        let pulled = self.scrollers.stretches.of(&self.page.tabs[self.page.tab() as usize]).max(px(0.));
+        div()
+            .absolute()
+            .left_0()
+            .w_full()
+            .top(pulled - px(gone))
+            .h(px(head.tabs + TABS + 6.))
+            .bg(self.ground)
+            .block_mouse_except_scroll()
+            .children(out)
+            .into_any_element()
     }
 
     /// The garden at the title's right, gone into the page before the words.
@@ -348,12 +529,17 @@ impl Front<'_> {
             let (el, end) = self.nothing(from, t("Folders and notes go here…"), theme);
             return (vec![el], end);
         }
-        let view = self.page.view();
+        let view = self.page.view_of(Tab::Recent);
         let (days, end) = days(&read.last, self.pile_of(), &self.col, from, view);
         let mut out = Vec::new();
+        let left = self.swiped.room(self.list.get(), end, |p| {
+            let at = read.last.iter().position(|l| l.path == p)?;
+            days.iter().rev().find(|(_, first, _)| *first <= at).map(|(_, first, grid)| grid.place(at - first).1)
+        });
         for (day, first, grid) in days {
             if sight.sees(grid.y - DAY, DAY) {
-                out.push(self.day_heading(grid.y - DAY, day.title(), theme));
+                let y = grid.y - DAY;
+                out.push(self.day_heading(y + Left::of(&left, y), day.title(), theme));
             }
             for ix in grid.seen(sight) {
                 let last = &read.last[first + ix];
@@ -365,7 +551,8 @@ impl Front<'_> {
                     continue;
                 }
                 let under = self.when_and_where(&last.path, last.at, day.several());
-                out.push(self.slip(&last.path, grid.place(ix), grid.each, read, Some(under), shows, theme));
+                let (x, y) = grid.place(ix);
+                out.push(self.slip(&last.path, (x, y + Left::of(&left, y)), grid.each, read, Some(under), shows, theme, cx));
             }
         }
         (out, end)
@@ -383,16 +570,31 @@ impl Front<'_> {
             self.keep_pile_named(&piles, &notes, &heaps, &slips);
         }
         let mut out = Vec::new();
+        let left = self.room_of(&piles, &notes, &heaps, &slips, end);
+        let down = |grid: &Grid, ix: usize| {
+            let (x, y) = grid.place(ix);
+            (x, y + Left::of(&left, y))
+        };
         for ix in heaps.seen(sight) {
             out.push(match piles[ix] {
-                Thing::Folder(e) if self.rows() => self.folder_row(e, &heaps, ix, read, shows, theme, cx),
+                Thing::Folder(e) if self.rows() => self.folder_row(e, down(&heaps, ix), &heaps, read, shows, theme, cx),
                 thing => self.pile(thing, ix, &heaps, read, shows, theme, cx),
             });
         }
         for ix in slips.seen(sight) {
-            out.push(self.slip(notes[ix].path(), slips.place(ix), slips.each, read, None, shows, theme));
+            out.push(self.slip(notes[ix].path(), down(&slips, ix), slips.each, read, None, shows, theme, cx));
         }
         (out, end)
+    }
+
+    /// The room a row swiped away has left on a page of folders and notes.
+    pub(super) fn room_of(&self, piles: &[Thing], notes: &[Thing], heaps: &Grid, slips: &Grid, end: f32) -> Option<Left> {
+        // In one column alone a row's room is a line's.
+        let left = self.swiped.room(self.list.get(), end, |p| {
+            let in_one = |all: &[Thing], grid: &Grid| all.iter().position(|t| t.path() == p).map(|ix| grid.place(ix).1);
+            in_one(piles, heaps).or_else(|| in_one(notes, slips))
+        });
+        left.filter(|_| slips.across() == 1)
     }
 
     /// Where the assets stand on their page.
@@ -431,13 +633,25 @@ impl Front<'_> {
     /// The assets: a category's row, which puts its files away and brings them
     /// back, and its files under it. What is drawn, where it ends, and whether
     /// a category is on its way.
-    fn gallery_page(&self, root: &Path, from: f32, sight: &Sight, shows: bool, theme: &Theme) -> (Vec<AnyElement>, f32, bool) {
+    fn gallery_page(&self, root: &Path, from: f32, sight: &Sight, shows: bool, theme: &Theme, cx: &App) -> (Vec<AnyElement>, f32, bool) {
         let Some((shelves, _, listed)) = self.assets else { return (Vec::new(), from, false) };
         let (s, col) = (&self.s, &self.col);
         let (mut out, mut end, mut moving) = (Vec::new(), from, false);
-        for ((shelf, files), at) in shelves.iter().zip(self.sections(root, from)) {
+        let rows = self.page.view_of(Tab::Assets) == View::List;
+        let sections = self.sections(root, from);
+        let long = sections.last().map_or(0., |at| at.y + s.row + ((at.tall + 8.) * at.out).round());
+        let left = self.swiped.room(self.list.get(), long, |p| {
+            let mut all = shelves.iter().zip(&sections);
+            all.find_map(|((_, files), at)| files.iter().position(|(path, _)| path == p).map(|ix| at.y + s.row + at.at[ix][1]))
+        });
+        for ((shelf, files), mut at) in shelves.iter().zip(sections) {
+            let own = at.y;
+            at.y += Left::of(&left, own);
             let top = at.y + s.row;
             let tall = ((at.tall + 8.) * at.out).round();
+            // Its own files under the one gone come up to it, and what is under them all.
+            let in_it = |y: f32| Left::of(&left, own + s.row + y) - Left::of(&left, own);
+            let tall = tall + in_it(at.tall + 8.);
             end = top + tall;
             if sight.sees(at.y, s.row) {
                 out.push(div().absolute().left_0().w_full().top(px(at.y)).h(px(s.row)).child(self.shelf(root, *shelf, at.open, files.len(), theme)).into_any_element());
@@ -453,7 +667,7 @@ impl Front<'_> {
                 continue;
             }
             let seen = files.iter().zip(at.at.iter()).filter(|(_, [_, y, _, h])| *y < tall && sight.sees(top + y, *h));
-            let els: Vec<AnyElement> = seen.map(|((path, of), place)| if self.page.view_of(Tab::Assets) == View::List { self.file_row(path, *of, *place, shows, theme) } else { self.exhibit(path, *of, *place, shows, theme) }).collect();
+            let els: Vec<AnyElement> = seen.map(|((path, of), place @ [x, y, w, h])| if rows { self.file_row(path, *of, [*x, y + in_it(*y), *w, *h], shows, theme, cx) } else { self.exhibit(path, *of, *place, shows, theme) }).collect();
             out.push(div().absolute().left(px(col.left)).w(px(col.wide)).top(px(top)).h(px(tall)).when(at.out < 1., |d| d.overflow_hidden()).children(els).into_any_element());
         }
         if listed && shelves.is_empty() {
@@ -540,15 +754,29 @@ impl Front<'_> {
 
     /// The button at the end of the three's names, and of a folder's: its icon is of the view it leads to.
     pub(super) fn view_button(&self, theme: &Theme) -> AnyElement {
+        self.view_button_of(None, theme)
+    }
+
+    /// The same between two of the three, one's giving way to the other's.
+    fn view_button_of(&self, slide: Option<slide::Pair>, theme: &Theme) -> AnyElement {
         let on = self.on.clone();
-        self.tool("view", self.page.view().other().icon(), theme.muted_foreground, theme).on_click(move |_, window, cx| {
+        let icon = |tab: Tab| self.page.view_of(tab).other().icon();
+        let turns = slide.map(|(a, b, share)| (icon(a), icon(b), share.clamp(0., 1.))).filter(|(a, b, _)| a != b);
+        let button = match turns {
+            None => self.tool("view", self.page.view().other().icon(), theme.muted_foreground, theme),
+            Some((a, b, share)) => {
+                let over = div().absolute().inset_0().flex().items_center().justify_center().child(Icon::default().path(b).with_size(px(self.s.tool.1)).text_color(theme.muted_foreground.opacity(share)));
+                self.tool("view", a, theme.muted_foreground.opacity(1. - share), theme).child(over)
+            }
+        };
+        button.on_click(move |_, window, cx| {
             swallow_click(window, cx);
             on(Ask::View, window, cx);
         }).into_any_element()
     }
 
     /// A row on its own card: what is pressed, and what it lights as.
-    fn bar(&self, id: String, path: &Path, by: f32, [x, y, w, h]: [f32; 4], press: Ask, theme: &Theme) -> Stateful<Div> {
+    fn bar(&self, id: String, path: &Path, by: f32, (w, h): (f32, f32), press: Ask, theme: &Theme) -> Stateful<Div> {
         let dark = theme.mode.is_dark();
         let ground = card_ground(theme);
         let ground = mix(ground, ground.blend(theme.primary.opacity(if dark { 0.08 } else { 0.05 })), by);
@@ -556,8 +784,7 @@ impl Front<'_> {
         h_flex()
             .id(ElementId::Name(id.clone().into()))
             .absolute()
-            .left(px(x))
-            .top(px(y))
+            .top_0()
             .w(px(w))
             .h(px(h))
             .rounded(px(12.))
@@ -578,9 +805,9 @@ impl Front<'_> {
 
     /// A folder in a list: its icon and its name, the note written in it last and when, and how many it holds.
     #[allow(clippy::too_many_arguments)]
-    pub(super) fn folder_row(&self, e: &Entry, g: &Grid, ix: usize, read: &Read, shows: bool, theme: &Theme, cx: &App) -> AnyElement {
+    pub(super) fn folder_row(&self, e: &Entry, (x, y): (f32, f32), g: &Grid, read: &Read, shows: bool, theme: &Theme, cx: &App) -> AnyElement {
         let m = self.pile_of();
-        let ((x, y), muted) = (g.place(ix), theme.muted_foreground);
+        let muted = theme.muted_foreground;
         let light = format!("{}-folder-{}", self.key, e.path.display());
         let held = self.pressed.as_ref() == Some(&e.path) || self.stands_on(false, &e.path) && shows;
         let by = lit(&light).max(crate::widgets::chosen(&light, held));
@@ -590,7 +817,9 @@ impl Front<'_> {
             let when = read.times.get(note).copied().map(day_and_time);
             when.map_or_else(|| vault::title(note), |when| format!("{when} · {}", vault::title(note)))
         });
-        self.bar(light, &e.path, by, [x, y, g.each, g.sheet], Ask::Go(Some(e.path.clone())), theme)
+        let named = field.is_some();
+        let card = self
+            .bar(light, &e.path, by, (g.each, g.sheet), Ask::Go(Some(e.path.clone())), theme)
             .px(px(m.slip_in.0 - 1.))
             .gap(px(13.))
             .child(folder_icon(&e.path, 24., theme, cx))
@@ -602,25 +831,28 @@ impl Front<'_> {
                     .children(under.map(|under| div().h(px(18.)).truncate().text_size(px(m.day.0)).line_height(px(18.)).text_color(muted).child(under))),
             )
             .child(div().flex_shrink_0().text_size(px(self.s.small)).text_color(muted).child(self.page.holds(e).to_string()))
-            .child(Icon::default().path("icons/chevron-right.svg").with_size(px(14.)).flex_shrink_0().text_color(muted).ml(px(-6.)))
-            .into_any_element()
+            .child(Icon::default().path("icons/chevron-right.svg").with_size(px(14.)).flex_shrink_0().text_color(muted).ml(px(-6.)));
+        self.swept(&e.path, [x, y, g.each, g.sheet], named, cx, card)
     }
 
     /// A file in a list: small as it looks, and its name.
-    fn file_row(&self, path: &Path, of: FileType, [x, y, w, h]: [f32; 4], shows: bool, theme: &Theme) -> AnyElement {
+    fn file_row(&self, path: &Path, of: FileType, at: [f32; 4], shows: bool, theme: &Theme, cx: &App) -> AnyElement {
+        let [_, _, w, h] = at;
         let light = format!("{}-file-{}", self.key, path.display());
         let held = self.pressed.as_deref() == Some(path) || self.stands_on(false, path) && shows;
         let by = lit(&light).max(crate::widgets::chosen(&light, held));
         let field = if shows { self.field(path) } else { None };
         let coming = self.coming.as_deref() == Some(path);
-        self.bar(light, path, by, [x, y, w, h], Ask::Open(path.to_path_buf()), theme)
+        let named = field.is_some();
+        let card = self
+            .bar(light, path, by, (w, h), Ask::Open(path.to_path_buf()), theme)
             .pl(px((h - FILE.2) / 2. - 1.))
             .pr(px(13.))
             .gap(px(12.))
             .child(self.cover(path, of, (FILE.2, FILE.2), Cut::Square, 7., theme.mode.is_dark(), theme).flex_shrink_0())
             .child(crate::widgets::named(div().flex_1().min_w_0().text_size(px(self.s.tile_px().max(14.))).text_color(theme.foreground), vault_name(path), field))
-            .when(coming, |d| d.child(super::super::library::coming(NAME.0, theme.foreground)))
-            .into_any_element()
+            .when(coming, |d| d.child(super::super::library::coming(NAME.0, theme.foreground)));
+        self.swept(path, at, named, cx, card)
     }
 
     /// Everywhere the keys can stand on the one of the three that shows.
@@ -718,7 +950,6 @@ mod tests {
         let long = Head::of(402., 370., 89.);
         assert!(long.over && long.title > 80. && long.title < 110.);
         // Gone up, the names stay at the page's top.
-        assert_eq!((short.tabs_at(0.), short.tabs_at(900.)), (short.tabs, 900. + PINNED));
     }
 
     #[test]
@@ -753,8 +984,8 @@ mod tests {
         let page = Page::left_at(Tab::Recent, &HashMap::new());
         page.tabbed.set(true);
         assert_eq!(Tab::ALL.map(|t| page.view_of(t)), [View::List, View::Grid, View::Grid]);
-        page.head_tall.set(100.);
         page.scroll(&None).set_offset(point(px(0.), px(-700.)));
+        page.head_gone(100.);
         page.turn_view();
         assert_eq!((page.view(), -f32::from(page.scroll(&None).offset().y)), (View::Grid, 100.));
         assert_eq!(page.view_of(Tab::Folders), View::Grid);
@@ -775,22 +1006,45 @@ mod tests {
     }
 
     #[test]
-    fn a_tab_turned_to_leaves_the_head_where_it_was() {
+    fn the_head_is_one_for_the_three_and_each_keeps_its_place() {
         let page = Page::default();
-        page.head_tall.set(100.);
-        let y = |page: &Page| -f32::from(page.scroll(&None).offset().y);
         page.tabbed.set(true);
-        page.scroll(&None).set_offset(point(px(0.), px(-40.)));
+        // A frame drawn with the page showing scrolled so far; the head's own way is 100.
+        let to = |y: f32| {
+            page.scroll(&None).set_offset(point(px(0.), px(-y)));
+            page.head_gone(100.)
+        };
+        let y = || -f32::from(page.scroll(&None).offset().y);
+        assert_eq!(to(40.), 40.);
         page.turn_to(Tab::Folders);
-        assert_eq!(y(&page), 40.);
-        // The names at the page's top stay there, and the way back is to where it was left.
-        page.scroll(&None).set_offset(point(px(0.), px(-700.)));
+        // The head has not moved, and the page under it is at its top.
+        assert_eq!((y(), page.head_gone(100.)), (40., 40.));
+        assert_eq!(to(700.), 100.);
         page.turn_to(Tab::Assets);
-        assert_eq!(y(&page), 100.);
+        assert_eq!((y(), page.head_gone(100.)), (100., 100.));
         page.turn_to(Tab::Folders);
-        assert_eq!(y(&page), 700.);
-        assert_eq!((Tab::Recent.beside(-1), Tab::Recent.beside(1), Tab::Assets.beside(1)), (None, Some(Tab::Folders), None));
+        assert_eq!((y(), page.head_gone(100.)), (700., 100.));
+        // Back down, what is under the head comes first and the head after it.
+        assert_eq!(to(120.), 100.);
+        assert_eq!(to(30.), 30.);
+        page.turn_to(Tab::Recent);
+        assert_eq!((y(), page.head_gone(100.)), (30., 30.));
+        // One far down under a head that has come back out is as far down still.
+        page.turn_to(Tab::Folders);
+        to(700.);
+        page.turn_to(Tab::Recent);
+        to(0.);
+        page.turn_to(Tab::Folders);
+        assert_eq!((y(), page.gone()), (600., 0.));
+        // And the head goes up again with it.
+        assert_eq!((to(650.), y()), (50., 650.));
         assert!(Tab::ALL.into_iter().all(|t| Tab::of(t.key()) == t));
+        // Back to where it was, after a page scrolled for a name now given up.
+        let place = page.place();
+        page.turn_to(Tab::Recent);
+        to(400.);
+        page.stand_at(&place);
+        assert_eq!((page.tab(), y(), page.gone(), page.place()), (Tab::Folders, 650., 50., place));
         page.go(Some("/v/.onyx/assets".into()));
         page.assets_are_a_tab(Path::new("/v/.onyx/assets"));
         assert_eq!((page.folder(), page.tab()), (None, Tab::Assets));

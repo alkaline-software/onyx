@@ -567,6 +567,7 @@ fn main() {
         // Before the toolkit, which asks for its code face as it starts: an iPhone and an iPad have none to give it, and gpui panics with no face at all (`fonts::FACES`).
         fonts::install(cx);
         gpui_component::init(cx);
+        crate::sys::follow_less_motion(cx);
         gpui_component::tooltip::set_label(|text, window, cx| widgets::tip(text, window, cx));
         sys::install_dock_icon();
         sys::hover_only_in_sight();

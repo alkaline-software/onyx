@@ -510,6 +510,13 @@ impl Seen {
         self.y += tall;
     }
 
+    /// One made wherever it is: a field with the keyboard in it.
+    pub fn always(&mut self, tall: f32, out: &mut Vec<AnyElement>, row: AnyElement) {
+        self.end(out);
+        out.push(row);
+        self.y += tall;
+    }
+
     /// The room of what was passed over, after the last row.
     pub fn end(&mut self, out: &mut Vec<AnyElement>) {
         let gap = std::mem::take(&mut self.gap);

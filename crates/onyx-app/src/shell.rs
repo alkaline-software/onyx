@@ -69,6 +69,7 @@ pub(crate) enum NameAt {
 }
 
 pub(crate) mod library;
+pub(crate) mod making;
 mod moving;
 pub(crate) mod places;
 pub(crate) mod contents;
@@ -80,6 +81,7 @@ pub(crate) mod links;
 mod obsidian;
 pub(crate) mod together;
 pub(crate) mod tree;
+mod swipe;
 pub(crate) use tree::{Choice, TreeDrag};
 
 /// The tree's keys, for the window's key map.
@@ -621,8 +623,18 @@ pub struct Shell {
     /// The words the person has settled with the check.
     /// A rename under way: the entry, and the field for its name.
     rename: Option<PathBuf>,
-    /// A note made just now and being named, not open yet (`make_named`).
-    made: Option<PathBuf>,
+    /// What is being made, its name still being written (`making.rs`), and
+    /// whether a press in its words has asked for it.
+    making: Option<making::Making>,
+    /// The rows of the lists a finger swipes to the left, the finger that has one,
+    /// and how far one has gone that landed on a page still gliding, whose way is
+    /// not known until it goes (`turn_known`).
+    swiped: Rc<swipe::Swiped>,
+    row_hand: Option<swipe::Hand>,
+    landed: Option<Point<Pixels>>,
+    /// Where the field of a name being written stood in the frame drawn last.
+    name_at: Rc<Cell<Bounds<Pixels>>>,
+    made_pressed: bool,
     rename_input: Entity<InputState>,
     /// Where the rename under way is written, and where the last menu
     /// that can ask one was opened.
@@ -859,6 +871,8 @@ enum Piece<'a> {
     /// A folder's children on their way in or out, and how far in they
     /// stand, as a share of their height.
     Fold { inside: Vec<Piece<'a>>, at: f32 },
+    /// The room of one swiped away, closing.
+    Left(f32),
 }
 
 impl Piece<'_> {
@@ -866,6 +880,7 @@ impl Piece<'_> {
     fn rows(&self) -> usize {
         match self {
             Piece::Row(..) => 1,
+            Piece::Left(_) => 0,
             Piece::Fold { inside, .. } => inside.iter().map(Piece::rows).sum(),
         }
     }
@@ -874,9 +889,18 @@ impl Piece<'_> {
     fn height(&self) -> f32 {
         match self {
             Piece::Row(..) => tree_row_h(),
+            Piece::Left(tall) => *tall,
             Piece::Fold { at, .. } => self.rows() as f32 * tree_row_h() * at,
         }
     }
+}
+
+/// The search's rows with the room of one swiped away still closing among them.
+fn with_room(mut rows: Vec<AnyElement>, left: Option<swipe::Left>) -> Vec<AnyElement> {
+    if let Some(l) = left {
+        rows.insert((l.at as usize).min(rows.len()), div().flex_shrink_0().h(px(l.tall * l.now)).into_any_element());
+    }
+    rows
 }
 
 /// The key a folder's fold has with `Motion::presence`.
@@ -955,6 +979,7 @@ impl Shell {
                 // Left for somewhere else: a new name is kept, as Emaki
                 // keeps one.
                 InputEvent::Blur if this.rename.is_some() => {
+                    // A new thing's too, but under a finger (`leave_made`).
                     this.finish_rename(false, window, cx);
                 }
                 // A vault's tab is as wide as the name written in it.
@@ -1172,7 +1197,12 @@ impl Shell {
             pending_moves: Vec::new(),
             gone_tabs: Vec::new(),
             rename: None,
-            made: None,
+            making: None,
+            swiped: Default::default(),
+            row_hand: None,
+            landed: None,
+            name_at: Default::default(),
+            made_pressed: false,
             rename_input,
             rename_at: NameAt::Row,
             menu_at: NameAt::Row,
@@ -1253,6 +1283,7 @@ impl Shell {
                 None => {}
             }
         }
+        making::clear();
         shell.check_updates_daily(cx);
         shell.read_at_login(cx);
         shell.fetch_chosen(cx);
@@ -1280,11 +1311,12 @@ impl Shell {
         ui.source_open = Some(self.source_on || self.pane_away == Some(Pane::Source));
         ui.source_share = self.source_share;
         ui.emaki_w = self.emaki_w;
-        if std::env::var_os("ONYX_VAULT").is_none() {
+        // A vault or a note only being named is none to come back to.
+        if std::env::var_os("ONYX_VAULT").is_none() && !self.vault_root().is_some_and(making::is_aside) {
             ui.vault = self.vault.as_ref().map(|v| v.root.clone());
             // On the vault's page it is the one to go back to.
-            ui.note = self.shown.clone().or_else(|| self.last_shown.clone().filter(|p| self.tabs.iter().any(|t| t.path == *p)));
-            ui.tabs = self.tabs.iter().map(|t| t.path.clone()).collect();
+            ui.note = self.shown.clone().or_else(|| self.last_shown.clone().filter(|p| self.tabs.iter().any(|t| t.path == *p))).filter(|p| !self.is_made(p));
+            ui.tabs = self.tabs.iter().map(|t| t.path.clone()).filter(|p| !self.is_made(p)).collect();
             ui.unfolded = self.vault.as_ref().map(|v| v.unfolded.iter().cloned().collect()).unwrap_or_default();
         }
         ui
@@ -1341,7 +1373,7 @@ impl Shell {
     /// to keep.
     fn park_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.save_all(cx);
-        let root = self.vault_root().map(Path::to_path_buf).filter(|_| !crate::sys::one_file());
+        let root = self.vault_root().map(Path::to_path_buf).filter(|r| !crate::sys::one_file() && !making::is_aside(r));
         if let Some(root) = root.clone().filter(|_| std::env::var_os("ONYX_VAULT").is_none()) {
             let mut ui = UiState::load();
             let unfolded = self.vault.as_ref().map(|v| v.unfolded.iter().cloned().collect()).unwrap_or_default();
@@ -1416,9 +1448,12 @@ impl Shell {
     }
 
     fn show_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        if !making::is_aside(&root) {
+            self.leave_making(window, cx);
+        }
         self.park_tabs(window, cx);
         // Nothing of the vault left is asked, found or being named here.
-        (self.rename, self.made, self.last_shown) = (None, None, None);
+        (self.rename, self.last_shown) = (None, None);
         if self.search_open {
             self.close_search(window, cx);
         }
@@ -1438,9 +1473,11 @@ impl Shell {
         self.vault = Some(Vault { root: root.clone(), tree, unfolded: HashSet::new(), _watcher: watcher, held: std::fs::File::open(&root).ok() });
         self.names_heard(&root, Vec::new(), cx);
         self.hear_vault(&root, cx);
-        let mut ui = UiState::load();
-        ui.remember_vault(&root);
-        ui.save_later();
+        if !making::is_aside(&root) {
+            let mut ui = UiState::load();
+            ui.remember_vault(&root);
+            ui.save_later();
+        }
         self.watch_changes(changes, cx);
         self.library = Library::default();
         self.home = Rc::new(self.home.another());
@@ -1508,7 +1545,7 @@ impl Shell {
         self.names_stand_at(&new, cx);
         self.watch_changes(changes, cx);
         self.hear_vault(&new, cx);
-        self.follow_fresh(old, &new);
+        self.follow_counts(old, &new);
         self.follow_moves(&[(old.to_path_buf(), new)], window, cx);
         self.read_notes(None, cx);
         self.reread_assets(cx);
@@ -1522,7 +1559,7 @@ impl Shell {
             Ok(new) => {
                 if new != old {
                     library::vault_renamed(old, &new, cx);
-                    self.follow_fresh(old, &new);
+                    self.follow_counts(old, &new);
                 }
                 true
             }
@@ -1670,8 +1707,10 @@ impl Shell {
         cx.spawn(async move |this, cx| {
             let (tree, texts) = task.await;
             let _ = this.update(cx, |s, cx| {
-                if let (Some(v), Some(tree)) = (s.vault.as_mut(), tree) {
-                    v.tree = tree;
+                if let Some(tree) = tree.map(|t| s.tree_with_made(t)) {
+                    if let Some(v) = s.vault.as_mut() {
+                        v.tree = tree;
+                    }
                     s.read_notes(None, cx);
                 }
                 for (path, text) in texts {
@@ -1751,9 +1790,11 @@ impl Shell {
             self.run_search(cx);
         }
         note::library_changed(cx);
-        if let Some(v) = self.vault.as_mut() {
-            v.tree = vault::tree(&v.root);
-            let root = v.root.clone();
+        if let Some(root) = self.vault_root().map(Path::to_path_buf) {
+            let tree = self.tree_with_made(vault::tree(&root));
+            if let Some(v) = self.vault.as_mut() {
+                v.tree = tree;
+            }
             crate::folder_look::ensure(&root, cx);
             self.read_notes(None, cx);
         }
@@ -1895,10 +1936,9 @@ impl Shell {
 
     // -- a new vault ------------------------------------------------------------
 
-    /// A new vault, made at once under the first free "Notes" and shown on
-    /// the vault's page, which comes forward for it, its name chosen in the
-    /// title to be written over. With no container, the container is asked for
-    /// first.
+    /// A new vault, by the first free "Notes", on a page of its own, which comes
+    /// forward for it, its name chosen in the title to be written over
+    /// (`begin_vault`). With no container, the container is asked for first.
     pub(crate) fn start_new_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(container) = self.container() else {
             return self.choose_container(window, cx);
@@ -1908,17 +1948,7 @@ impl Shell {
         if !self.finish_rename(false, window, cx) {
             return;
         }
-        self.show_home(window, cx);
-        self.page_forward(window, cx);
-        let name = vault::free_stem(&container, t("Notes"), true);
-        library::forget_vaults();
-        match vault::new_vault(&container, &name) {
-            Ok(root) => {
-                self.show_vault(root.clone(), window, cx);
-                self.start_rename(root, NameAt::Vault, window, cx);
-            }
-            Err(e) => self.say(tf("The vault was not made: {why}", &[("why", &e)]), cx),
-        }
+        self.begin_vault(&container, NameAt::Vault, window, cx);
     }
 
     /// The link button's sheet: the link's words and its address, filled
@@ -2044,6 +2074,10 @@ impl Shell {
                 cx.notify();
             }
             // A press in a note's words is work in it: it is the file chosen.
+            Heard::Pressed if making::is_aside(&note.path()) => {
+                this.made_pressed = true;
+                cx.notify();
+            }
             Heard::Pressed => this.choose(&note.path(), cx),
             Heard::AskLink(ask) => this.ask_link(note.downgrade(), ask, cx),
         })
@@ -2064,6 +2098,10 @@ impl Shell {
             field
         });
         let sub = cx.subscribe_in(&title, window, |this, field, ev: &InputEvent, window, cx| match ev {
+            // Of a note only being made it is what makes it, or lets it go.
+            InputEvent::PressEnter { .. } if this.makes_titled(field) => drop(this.keep_made(true, window, cx)),
+            // Where the keyboard went says which (`made_left`).
+            InputEvent::Blur if this.makes_titled(field) => cx.notify(),
             InputEvent::PressEnter { .. } => {
                 // One the file cannot have is mended where it is.
                 if !this.keep_title(field, window, cx) {
@@ -2095,6 +2133,9 @@ impl Shell {
     /// none.
     fn keep_title_at(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let path = self.tabs[ix].path.clone();
+        if self.is_made(&path) {
+            return false;
+        }
         let field = self.tabs[ix].title.clone();
         let typed = field.read(cx).value().to_string();
         let name = one_line(&typed);
@@ -2124,6 +2165,9 @@ impl Shell {
 
     /// Esc in a note's name: what was typed goes, and the keyboard with it.
     fn drop_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.making.as_ref().is_some_and(|m| m.titled) {
+            return self.drop_made(true, window, cx);
+        }
         if let Some(tab) = self.shown_tab() {
             let (field, name) = (tab.title.clone(), vault::title(&tab.path));
             field.update(cx, |f, cx| f.set_value(name, window, cx));
@@ -2329,6 +2373,9 @@ impl Shell {
     /// next tab shows in its place, or with none left the vault's page.
     /// One that could not be written stays, and is asked about.
     pub(crate) fn close_tab(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        if self.is_made(path) {
+            return self.drop_made(true, window, cx);
+        }
         let Some(title) = self.tabs.iter().find(|t| t.path == path).map(|t| t.title.clone()) else { return };
         // A name being typed is kept first; the note's path may move with it.
         if self.title_holds(path, window, cx) {
@@ -2612,10 +2659,10 @@ impl Shell {
         self.start_making(dir, true, name, window, cx);
     }
 
-    /// Made at once under that name, a note open in its tab, and the name
-    /// chosen in its row to be written over: its folder opened, the sidebar
-    /// shown on the notes, and the row kept in sight. Esc and leaving it have
-    /// it by the name it has.
+    /// Begun under that name, a note open in its tab, and the name chosen in its
+    /// row to be written over: its folder opened, the sidebar shown on the notes,
+    /// and the row kept in sight. Nothing is on the disk until the name is kept
+    /// (`making.rs`).
     fn start_making(&mut self, dir: PathBuf, folder: bool, name: String, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(root) = self.vault_root().filter(|r| together::locked(r)) {
             return self.say_quietly(tf("{name} is read only: its owner lets you read it.", &[("name", &library::vault_name(root))]), "icons/lock.svg", cx);
@@ -2626,9 +2673,10 @@ impl Shell {
             self.forget_search();
         }
         // A name still being written is kept, and what it is of may be the
-        // folder, by its new name.
+        // folder, by its new name; one let go is no folder to put it in.
         let mut dir = dir;
-        if let Some(of) = self.rename.clone() {
+        let of = self.making.as_ref().map(|m| m.path.clone()).or_else(|| self.rename.clone());
+        if let Some(of) = of {
             let inside = dir.strip_prefix(&of).map(Path::to_path_buf);
             let name = vault::as_name(&self.rename_input.read(cx).value()).unwrap_or_default();
             if !self.finish_rename(false, window, cx) {
@@ -2637,8 +2685,12 @@ impl Shell {
             if let (false, Ok(inside)) = (dir.is_dir(), inside) {
                 dir = of.with_file_name(name).join(inside);
             }
+            while !dir.is_dir() && dir.pop() {}
         }
         self.rename = None;
+        // The one just kept may have taken the name.
+        let name = vault::free_stem(&dir, &name, folder);
+        let was = self.was(window, cx);
         // Asked for on the vault's page (`Home::here`), a folder is named in its
         // row there, and under a finger a note, which opens, in its title.
         let here = std::mem::take(&mut self.hand.here);
@@ -2651,22 +2703,12 @@ impl Shell {
             if folder {
                 self.home.turn_to(contents::Tab::Folders);
             }
-            return match vault::create(&dir, &name, folder) {
-                Ok(path) => {
-                    self.reread_tree(cx);
-                    if !folder {
-                        self.open_note(path.clone(), window, cx);
-                        self.write_in_made(&path, cx);
-                    }
-                    self.start_rename(path, if folder { NameAt::Page } else { NameAt::Title }, window, cx);
-                    cx.on_next_frame(window, |this, _, cx| {
-                        this.hand_keep_name();
-                        cx.notify();
-                    });
-                }
-                Err(e) if folder => self.say(tf("The folder could not be made: {why}", &[("why", &e)]), cx),
-                Err(e) => self.say(tf("The note could not be made: {why}", &[("why", &e)]), cx),
-            };
+            self.begin_making(&dir, &name, folder, if folder { NameAt::Page } else { NameAt::Title }, was, window, cx);
+            cx.on_next_frame(window, |this, _, cx| {
+                this.hand_keep_name();
+                cx.notify();
+            });
+            return;
         }
         if let Some(v) = self.vault.as_mut() {
             let mut up = Some(dir.as_path());
@@ -2679,32 +2721,7 @@ impl Shell {
         if !self.sidebar_open {
             self.toggle_sidebar(window, cx);
         }
-        self.make_named(&dir, &name, folder, window, cx);
-    }
-
-    /// The note or the folder made, and its name chosen in its row. A
-    /// compact window's tree is a drawer over the page, which a note opened
-    /// puts away: there the note opens once its name is settled (`made`).
-    fn make_named(&mut self, dir: &Path, name: &str, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
-        match vault::create(dir, name, folder) {
-            Ok(path) => {
-                self.reread_tree(cx);
-                if folder {
-                    if let Some(v) = self.vault.as_mut() {
-                        v.unfolded.insert(path.clone());
-                    }
-                    self.save_ui(window);
-                } else if !self.compact {
-                    self.open_note(path.clone(), window, cx);
-                    self.write_in_made(&path, cx);
-                }
-                self.keep_path_in_sight(&path);
-                self.start_rename(path.clone(), NameAt::Row, window, cx);
-                self.made = Some(path).filter(|_| !folder && (self.compact || cfg!(target_os = "ios")));
-            }
-            Err(e) if folder => self.say(tf("The folder could not be made: {why}", &[("why", &e)]), cx),
-            Err(e) => self.say(tf("The note could not be made: {why}", &[("why", &e)]), cx),
-        }
+        self.begin_making(&dir, &name, folder, NameAt::Row, was, window, cx);
     }
 
 
@@ -2875,10 +2892,14 @@ impl Shell {
     /// whole. At the note's title it is the title's own field.
     fn start_rename(&mut self, path: PathBuf, at: NameAt, window: &mut Window, cx: &mut Context<Self>) {
         // One still being written is kept first, or stays to be mended.
-        if self.rename.as_ref().is_some_and(|p| *p != path) && !self.finish_rename(false, window, cx) {
+        if (self.making.is_some() || self.rename.as_ref().is_some_and(|p| *p != path)) && !self.finish_rename(false, window, cx) {
             return;
         }
-        self.made = None;
+        self.write_name(path, at, window, cx);
+    }
+
+    /// The field over that name, all of it chosen, with the keyboard in it.
+    fn write_name(&mut self, path: PathBuf, at: NameAt, window: &mut Window, cx: &mut Context<Self>) {
         if at == NameAt::Title {
             if let Some(field) = self.tabs.iter().find(|t| t.path == path).map(|t| t.title.clone()) {
                 window.focus(&field.read(cx).focus_handle(cx), cx);
@@ -2890,8 +2911,9 @@ impl Shell {
         // A file's name stands there with its extension, which stays there and
         // is not chosen.
         let stem = vault::title(&path);
-        let name = if path.is_dir() { library::vault_name(&path) } else { Self::tab_title(&path) };
-        let chosen = if path.is_dir() { name.len() } else { stem.len() };
+        let folder = path.is_dir() || self.making.as_ref().is_some_and(|m| m.path == path && m.kind != making::Kind::Note);
+        let name = if folder { library::vault_name(&path) } else { Self::tab_title(&path) };
+        let chosen = if folder { name.len() } else { stem.len() };
         self.rename = Some(path);
         self.rename_at = if at == NameAt::Title { NameAt::Row } else { at };
         // A page's title is in the words' faces.
@@ -2919,6 +2941,9 @@ impl Shell {
     /// in it, whether by ↩ or by a press somewhere else: false then, and what
     /// asked waits. Esc lets it go.
     fn finish_rename(&mut self, refocus: bool, window: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.making.is_some() {
+            return if refocus { self.keep_made(true, window, cx) } else { self.leave_made(window, cx) };
+        }
         let Some(path) = self.rename.take() else { return true };
         let name = self.rename_input.read(cx).value().to_string();
         // Nothing typed is nothing lost: the name it had stays.
@@ -2936,11 +2961,6 @@ impl Shell {
             self.rename = Some(path);
         } else if refocus {
             self.focus_editor_or_shell(window, cx);
-            self.open_made(window, cx);
-            self.fresh_vault(window, cx);
-        } else {
-            self.made = None;
-            self.fresh_vault(window, cx);
         }
         cx.notify();
         done
@@ -2982,7 +3002,7 @@ impl Shell {
     /// Whether a name is being written somewhere: a new vault's, a new note's
     /// or folder's, or one changed where it stands.
     pub(crate) fn naming(&self) -> bool {
-        self.rename.is_some()
+        self.rename.is_some() || self.making.is_some()
     }
 
     /// The name being written let go, whatever it is of, as Esc does: by the
@@ -2991,26 +3011,12 @@ impl Shell {
         self.cancel_rename(window, cx);
     }
 
-    /// A note made and named in a compact window's drawer comes forward. On
-    /// an iPhone and an iPad it is to be written in: the keyboard goes on
-    /// into its words, though notes only read (`write_in_made`).
-    fn open_made(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(path) = self.made.take() else { return };
-        self.open_note(path.clone(), window, cx);
-        self.write_in_made(&path, cx);
-        if cfg!(target_os = "ios") {
-            self.page_forward(window, cx);
-            if let Some(note) = self.shown_file().filter(|n| !n.locked(cx)) {
-                note.focus(window, cx);
-            }
-        }
-    }
-
     fn cancel_rename(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.making.is_some() {
+            return self.drop_made(true, window, cx);
+        }
         self.rename = None;
         self.focus_editor_or_shell(window, cx);
-        self.open_made(window, cx);
-        self.fresh_vault(window, cx);
         cx.notify();
     }
 
@@ -3617,6 +3623,7 @@ impl Shell {
         if self.fling_ending {
             return;
         }
+        self.hold_tabs(cx);
         self.finger = self.finger.wrapping_add(1);
         let finger = self.finger;
         // The glass under it answers at once.
@@ -3635,8 +3642,11 @@ impl Shell {
             // a held finger would have opened its menu.
             cx.background_executor().timer(FINGER_HELD).await;
             let _ = this.update(cx, |s, cx| {
-                if s.finger == finger && (std::mem::take(&mut s.finger_rests) | std::mem::take(&mut s.finger_on)) {
-                    cx.notify();
+                if s.finger == finger {
+                    s.let_tabs_go(cx);
+                    if std::mem::take(&mut s.finger_rests) | std::mem::take(&mut s.finger_on) {
+                        cx.notify();
+                    }
                 }
             });
         })
@@ -3662,7 +3672,11 @@ impl Shell {
             let touch = |phase: TouchPhase| PlatformInput::Touch(TouchEvent { id: TouchId(u64::MAX), phase, position: at, predicted_position: None, force: None });
             window.dispatch_event(touch(TouchPhase::Started), cx);
             window.dispatch_event(touch(TouchPhase::Cancelled), cx);
-            let _ = this.update(cx, |s, _| s.fling_ending = false);
+            // No finger is there, and nothing under it is lit.
+            let _ = this.update(cx, |s, cx| {
+                s.fling_ending = false;
+                s.finger_done(window, cx);
+            });
         });
     }
 
@@ -3674,6 +3688,29 @@ impl Shell {
             let d = e.delta.pixel_delta(px(20.));
             let caught = d.x == px(0.) && d.y == px(0.);
             self.pan = Some(FingerPan { from: e.position, gone: point(px(0.), px(0.)), free: false, beside: caught && !self.scrollers.owned_at(&e.position) && (self.scrollers.on_fixed(&e.position) || !self.note_scrollers.owned_at(&e.position)) });
+        }
+    }
+
+    /// A finger that lands on what still glides is a pan at once, with no way of its
+    /// own yet. Which way it goes is told once it has gone as far as any other
+    /// before it is one: the event then stands for the pan's beginning.
+    fn turn_known(&mut self, e: &ScrollEvent) -> Option<ScrollEvent> {
+        let d = e.delta.pixel_delta(px(20.));
+        match e.touch_phase {
+            TouchPhase::Started => {
+                self.landed = (e.source == ScrollSource::Touch && d == point(px(0.), px(0.))).then_some(d);
+                None
+            }
+            TouchPhase::Moved => {
+                let gone = self.landed? + d;
+                let far = f32::from(gone.x).hypot(f32::from(gone.y)) >= TAP_REACH;
+                self.landed = (!far).then_some(gone);
+                far.then(|| ScrollEvent { touch_phase: TouchPhase::Started, delta: ScrollDelta::Pixels(gone), ..e.clone() })
+            }
+            _ => {
+                self.landed = None;
+                None
+            }
         }
     }
 
@@ -3980,23 +4017,32 @@ impl Shell {
     fn render_tree(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let Some(v) = &self.vault else { return Vec::new() };
         {
-            let rows = self.visible_rows();
+            let rows = self.tree_rows();
             // The chosen looked up in a set made once, not by a walk of
             // them for every row: with all of a long tree chosen, that was
             // rows × rows a frame.
             let marked: HashSet<&Path> = self.choice.marked.iter().map(PathBuf::as_path).collect();
-            let lit: Vec<bool> = rows.iter().map(|(p, _)| if marked.is_empty() { self.shown.as_deref() == Some(p.as_path()) } else { marked.contains(p.as_path()) }).collect();
+            let lit: Vec<bool> = rows.iter().map(|(p, _)| if marked.is_empty() { self.shown.as_ref().is_some_and(|s| s.as_os_str() == p.as_os_str()) } else { marked.contains(p) }).collect();
             *self.drag_marked.borrow_mut() = (!self.choice.marked.is_empty()).then(|| Rc::from(self.choice.marked.clone()));
             let mut joins = self.lit_joins.borrow_mut();
             joins.clear();
             for (i, (p, _)) in rows.iter().enumerate() {
                 if lit[i] {
-                    joins.insert(p.clone(), (i > 0 && lit[i - 1], lit.get(i + 1).copied().unwrap_or(false)));
+                    joins.insert(p.to_path_buf(), (i > 0 && lit[i - 1], lit.get(i + 1).copied().unwrap_or(false)));
                 }
             }
         }
         let mut pieces = Vec::new();
         self.tree_pieces(&v.tree.children, 0, cx, &mut pieces);
+        let left = {
+            let rows = self.tree_rows();
+            self.swiped.room("tree", rows.len() as f32, |p| rows.iter().position(|(r, _)| *r == p).map(|ix| ix as f32))
+        };
+        if let Some(left) = left {
+            let mut over = 0;
+            let ix = pieces.iter().position(|p| { let here = over; over += p.rows(); here as f32 >= left.at }).unwrap_or(pieces.len());
+            pieces.insert(ix, Piece::Left(left.now * tree_row_h()));
+        }
         let mut out = Vec::new();
         let mut seen = crate::scroll::Seen::of(&self.side_scroll, 0., TREE_OVER);
         self.lay_pieces(&pieces, &mut seen, theme, cx, &mut out);
@@ -4039,6 +4085,7 @@ impl Shell {
     fn render_piece(&self, piece: &Piece, mut seen: crate::scroll::Seen, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
         match piece {
             Piece::Row(e, depth) => self.render_row(e, *depth, theme, cx),
+            Piece::Left(tall) => div().flex_shrink_0().h(px(*tall)).into_any_element(),
             // A folder's children under its row, in a box that runs up to
             // their height and back, the content fading with it, on the
             // folder's presence, so each change plays once and the first
@@ -4181,7 +4228,8 @@ impl Shell {
                         this.show_entry_menu(menu_path.clone(), ev.position, cx);
                     }),
                 );
-        row.into_any_element()
+        let held = self.rename.as_ref() == Some(&path);
+        self.swiped.row("tree", &path, held, (hand(7.), ROW_BREATH), cx, div().relative().flex_shrink_0(), |dx| row.relative().left(px(dx)).into_any_element())
     }
 
     /// The sidebar, after emaki's: the brand on the title row, the
@@ -4873,9 +4921,13 @@ impl Shell {
     /// yet: as the vault has them now, without the one showing, which is no
     /// place to go.
     fn search_recent(&self) -> Vec<(PathBuf, std::time::SystemTime)> {
+        self.search_latest(SEARCH_RECENT)
+    }
+
+    fn search_latest(&self, most: usize) -> Vec<(PathBuf, std::time::SystemTime)> {
         let Some(v) = &self.vault else { return Vec::new() };
         let Some(read) = self.hand.reads_of(&v.root) else { return Vec::new() };
-        read.latest().filter(|(p, _)| Some(*p) != self.shown.as_ref() && v.tree.holds(p)).take(SEARCH_RECENT).map(|(p, at)| (p.clone(), at)).collect()
+        read.latest().filter(|(p, _)| Some(*p) != self.shown.as_ref() && v.tree.holds(p)).take(most).map(|(p, at)| (p.clone(), at)).collect()
     }
 
     /// Whether the search has words to look for, and what it lists.
@@ -5029,7 +5081,10 @@ impl Shell {
         let theme = cx.theme().clone();
         // Until the first words have been looked for the list stays as it was.
         if !self.searching(cx) || self.search_results.is_none() {
-            return self.search_recent().into_iter().enumerate().map(|(i, (path, at))| self.recent_row(i, path, at, &theme, cx)).collect();
+            let recent = self.search_recent();
+            let left = self.found_room("written", |p| recent.iter().position(|(r, _)| r == p));
+            let rows = recent.into_iter().enumerate().map(|(i, (path, at))| self.recent_row(i, path, at, &theme, cx)).collect();
+            return with_room(rows, left);
         }
         let Some(res) = self.search_results.as_ref() else { return Vec::new() };
         let mut snippet_style = window.text_style();
@@ -5037,7 +5092,8 @@ impl Shell {
         snippet_style.color = theme.muted_foreground;
         let mark = HighlightStyle { color: Some(theme.foreground), background_color: Some(theme.warning.opacity(0.35)), ..Default::default() };
         let typed = !self.safari();
-        res.notes.iter().take(SEARCH_MOST).enumerate().map(|(i, n)| {
+        let left = self.found_room("found", |p| res.notes.iter().take(SEARCH_MOST).position(|n| n.path == p));
+        let rows = res.notes.iter().take(SEARCH_MOST).enumerate().map(|(i, n)| {
                                 let query = res.query.clone();
                                 let path = n.path.clone();
                                 let where_ = if n.folder.is_empty() { crate::i18n::count(n.hits, "{n} hit", "{n} hits") } else { format!("{} · {}", n.folder, crate::i18n::count(n.hits, "{n} hit", "{n} hits")) };
@@ -5068,8 +5124,16 @@ impl Shell {
                                         div().w_full().truncate().child(StyledText::new(sn.text.clone()).with_default_highlights(&style, marks))
                                     }))
         })
-        .map(|row| row.into_any_element())
-        .collect()
+        .zip(&res.notes)
+        .map(|(row, n)| self.swiped.row("found", &n.path, false, (10., 0.), cx, div().relative().flex_shrink_0(), |dx| row.relative().left(px(dx)).into_any_element()))
+        .collect();
+        with_room(rows, left)
+    }
+
+    /// The room a note swiped away has left in the search's list, by its number in it.
+    fn found_room(&self, list: &str, at: impl Fn(&Path) -> Option<usize>) -> Option<swipe::Left> {
+        let there = self.swiped.asks(list).is_some_and(|p| at(&p).is_some());
+        self.swiped.room(list, there as u8 as f32, |p| at(p).map(|ix| ix as f32))
     }
 
     /// A note written lately in the search with no words yet: its name, where it
@@ -5078,10 +5142,9 @@ impl Shell {
         let folder = path.parent().and_then(|d| d.strip_prefix(self.vault_root()?).ok()).map(|d| d.to_string_lossy().to_string()).unwrap_or_default();
         let when = contents::day_and_time(at);
         let where_ = if folder.is_empty() { when } else { format!("{folder} · {when}") };
-        let (asked, name) = (path.clone(), vault::title(&path));
-        h_flex()
+        let (asked, of, name) = (path.clone(), path.clone(), vault::title(&path));
+        let row = h_flex()
             .id(("recent", i))
-            .relative()
             .px(px(12.))
             .h(px(hand(36.)))
             .flex_shrink_0()
@@ -5100,8 +5163,8 @@ impl Shell {
                 this.open_note(path.clone(), window, cx);
             }))
             .child(div().flex_1().min_w_0().truncate().text_size(px(hand(13.))).font_weight(FontWeight::MEDIUM).child(name))
-            .child(div().flex_shrink_0().max_w(relative(0.55)).truncate().text_size(px(hand(11.))).text_color(theme.muted_foreground).child(where_))
-            .into_any_element()
+            .child(div().flex_shrink_0().max_w(relative(0.55)).truncate().text_size(px(hand(11.))).text_color(theme.muted_foreground).child(where_));
+        self.swiped.row("written", &of, false, (10., 0.), cx, div().relative().flex_shrink_0(), |dx| row.relative().left(px(dx)).into_any_element())
     }
 
     fn render_search(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -5253,7 +5316,7 @@ impl Shell {
         // With no words yet the notes written last, and with neither what was
         // showing.
         let results = self.search_results.as_ref();
-        let listed = results.is_some() || !self.search_recent().is_empty();
+        let listed = results.is_some() || !self.search_latest(1).is_empty();
         let none = self.searching(cx) && results.is_some_and(|r| r.notes.is_empty());
         let list = v_flex()
             .id("search-results")
@@ -6427,6 +6490,8 @@ impl Shell {
                 // Not a press in the margin, which takes the keyboard back.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_mouse_down(MouseButton::Right, |_, _, cx| cx.stop_propagation())
+                .relative()
+                .when(self.making.as_ref().is_some_and(|m| m.titled), |d| d.child(self.names_at()))
                 .child(Textarea::new(&field).appearance(false).bordered(false).flush(true).on_secondary_click(Self::input_menu(&field, "edit", cx)).font(title_font).text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).text_color(if refused { theme.danger } else { theme.foreground }).p_0())
                 .into_any_element()
         };
@@ -7048,10 +7113,15 @@ impl Render for Shell {
             self.rename_entry(&file, &name, window, cx);
         }
         // An Undo is offered while it is the last thing done.
-        if self.notice.as_ref().is_some_and(|n| matches!(&n.ask, Some(Ask::Undo(moves)) if crate::file_undo::next(false, cx).is_none_or(|(_, last)| !crate::file_undo::same(moves, &last)))) {
+        if self.notice.as_ref().is_some_and(|n| matches!(&n.ask, Some(Ask::Undo(moves)) if !crate::file_undo::is_last(moves, cx))) {
             self.notice = None;
         }
         self.ensure_vault(window, cx);
+        if std::mem::take(&mut self.made_pressed) {
+            self.keep_made(true, window, cx);
+        }
+        self.made_left(window, cx);
+        self.rows_drawn(window, cx);
         self.keep_sight(window);
         self.watch_container(cx);
         self.files_let_go(cx);
@@ -7075,7 +7145,7 @@ impl Render for Shell {
             self.ground.set(Some(frame));
             crate::sys::set_window_ground(window, frame.to_rgb());
         }
-        if self.sidebar_moving() || self.source_moving() || self.emaki_moving() {
+        if self.sidebar_moving() || self.source_moving() || self.emaki_moving() || self.rows_moving() {
             window.request_animation_frame();
         }
         // The window less what the system keeps of it, and whether the
@@ -7200,6 +7270,9 @@ impl Render for Shell {
         };
         // Over the list of the vaults while that is there (`render_vaults`).
         let notice = if self.vaults_listed() || self.moving.is_some() { None } else { self.render_notice(&theme, cx) };
+        // With a phone's drawer or its search out, it is over them: what was
+        // deleted there is taken back from there.
+        let (notice, over_all) = if compact && (self.sidebar_open || self.search_open) { (None, notice) } else { (notice, None) };
         // The sheets' top: under the Editing Tools as much room as over
         // them, and the page's margin where there are none.
         self.sheet_top = self.sheet_margin() + (editing::BAR_TOP - self.sheet_margin()) * self.tools_t(cx);
@@ -7453,21 +7526,45 @@ impl Render for Shell {
                                     s.source_drag_end(window, cx);
                                     // A finger's tap ends here; a pointer's click leaves the pointer where it is.
                                     if cfg!(target_os = "ios") {
+                                        s.let_tabs_go(cx);
                                         s.finger_done(window, cx);
                                     }
                                 });
                             }
                         });
+                        // A press beside a name being written leaves it, on whatever it
+                        // lands: most of a page takes no keyboard of its own.
+                        let named = this.clone();
+                        window.on_mouse_event(move |e: &MouseDownEvent, phase, window, cx| {
+                            if phase != DispatchPhase::Capture {
+                                return;
+                            }
+                            // One that opens or shuts a row's Delete is that alone.
+                            if named.update(cx, |s, cx| s.rows_pressed(e.position, cx)).unwrap_or(false) {
+                                window.prevent_default();
+                                cx.stop_propagation();
+                                return;
+                            }
+                            if e.button == MouseButton::Left {
+                                let _ = named.update(cx, |s, cx| s.name_left(e.position, window, cx));
+                            }
+                        });
                         // A finger down, held and lifted (`finger_down`, `finger_done`).
                         let (finger, held) = (this.clone(), this.clone());
-                        window.on_mouse_event(move |e: &TouchDragEvent, phase, _, cx| {
+                        window.on_mouse_event(move |e: &TouchDragEvent, phase, window, cx| {
                             if phase == DispatchPhase::Capture && e.phase == TouchPhase::Started {
-                                let _ = finger.update(cx, |s, cx| s.finger_down(cx));
+                                let _ = finger.update(cx, |s, cx| {
+                                    s.rows_touched(e.position, window, cx);
+                                    s.finger_down(cx);
+                                });
                             }
                         });
                         window.on_mouse_event(move |e: &LongPressEvent, phase, window, cx| {
                             if phase == DispatchPhase::Capture && matches!(e.phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-                                let _ = held.update(cx, |s, cx| s.finger_done(window, cx));
+                                let _ = held.update(cx, |s, cx| {
+                                    s.let_tabs_go(cx);
+                                    s.finger_done(window, cx);
+                                });
                             }
                         });
                         window.on_mouse_event(move |e: &ScrollEvent, phase, window, cx| {
@@ -7479,7 +7576,12 @@ impl Render for Shell {
                                         s.pan_begins(e);
                                     });
                                 }
-                                if router.update(cx, |s, cx| s.sheet_swipe(e, window, cx) || s.drawer_swipe(e, window, cx) || s.tab_swipe(e, window, cx)).unwrap_or(false) {
+                                let aside = router.update(cx, |s, cx| {
+                                    let known = s.turn_known(e);
+                                    let e = known.as_ref().unwrap_or(e);
+                                    s.sheet_swipe(e, window, cx) || s.row_swipe(e, window, cx) || s.drawer_swipe(e, window, cx) || s.tab_swipe(e, window, cx)
+                                });
+                                if aside.unwrap_or(false) {
                                     let _ = router.update(cx, |s, _| s.pan = None);
                                     cx.stop_propagation();
                                     return;
@@ -7545,6 +7647,7 @@ impl Render for Shell {
             .children(self.folder_look.as_ref().map(|(p, _)| p.clone()))
             .children(search_off)
             .children(search)
+            .children(over_all.map(|n| div().absolute().top(HAND_TITLE_H).left_0().right_0().h_0().child(n)))
             .children(menu)
             .children(within)
             .map(|d| {
@@ -7918,6 +8021,34 @@ impl Shell {
                 // `flick=x,y,to x,to y,dy`: a gesture begun at the first
                 // place, its momentum carried to the second, as a finger
                 // lifted and the pointer moved on.
+                // A finger along its own way, `finger=x,y@ms x,y@ms …`: down at the
+                // first place, lifted at the last, through gpui's own touches.
+                s if s.starts_with("finger=") => {
+                    let stops: Vec<[f32; 3]> = s["finger=".len()..].split(' ').filter_map(|s| { let v: Vec<f32> = s.split([',', '@']).filter_map(|n| n.parse().ok()).collect(); v.try_into().ok() }).collect();
+                    let Some(ends) = stops.last().map(|s| s[2] as u64) else { continue };
+                    let wait = later;
+                    later += GO_STEP + ends;
+                    cx.spawn_in(window, async move |_, cx| {
+                        cx.background_executor().timer(Duration::from_millis(wait)).await;
+                        let began = Instant::now();
+                        let mut phase = TouchPhase::Started;
+                        loop {
+                            let ms = began.elapsed().as_secs_f32() * 1000.;
+                            let at = stops.windows(2).find(|w| ms < w[1][2]).map(|w| (0..2).map(|i| w[0][i] + (w[1][i] - w[0][i]) * ((ms - w[0][2]) / (w[1][2] - w[0][2])).max(0.)).collect::<Vec<_>>());
+                            let up = at.is_none();
+                            let at = at.unwrap_or_else(|| stops[stops.len() - 1][..2].to_vec());
+                            let now = if up { TouchPhase::Ended } else { phase };
+                            let event = PlatformInput::Touch(TouchEvent { id: TouchId(7), phase: now, position: point(px(at[0]), px(at[1])), predicted_position: None, force: None });
+                            let _ = cx.update(|window, cx| window.dispatch_event(event, cx));
+                            if up {
+                                break;
+                            }
+                            phase = TouchPhase::Moved;
+                            cx.background_executor().timer(Duration::from_millis(8)).await;
+                        }
+                    })
+                    .detach();
+                }
                 s if s.starts_with("flick=") => {
                     let n: Vec<f32> = s["flick=".len()..].split(',').filter_map(|n| n.parse().ok()).collect();
                     if let [x, y, tx, ty, dy] = n[..] {
@@ -8205,6 +8336,26 @@ impl Shell {
                                 took.sort_by(f64::total_cmp);
                                 eprintln!("bench {what}: {:.2} ms, {:.2} at most", took[times / 2], took[times - 1]);
                                 list.set_offset(point(px(0.), px(0.)));
+                            }
+                            // An iPhone's three pages, two side by side under a finger.
+                            let tabs = shell.read(cx).front_sizes().tabs && shell.read(cx).home.folder().is_none() && shell.read(cx).shown.is_none();
+                            for from in contents::pages::Tab::ALL.into_iter().take(if tabs { 2 } else { 0 }) {
+                                let home = shell.read(cx).home.clone();
+                                home.turn_to(from);
+                                home.slide_begins();
+                                let mut took: Vec<f64> = (0..times)
+                                    .map(|_| {
+                                        home.slide_by(-0.9 / times as f32);
+                                        shell.update(cx, |_, cx| cx.notify());
+                                        let at = std::time::Instant::now();
+                                        window.draw(cx).clear(cx);
+                                        at.elapsed().as_secs_f64() * 1000.
+                                    })
+                                    .collect();
+                                let first = took[0];
+                                took.sort_by(f64::total_cmp);
+                                eprintln!("bench from {}: {:.2} ms, {:.2} at most, the first {first:.2}", from.key(), took[times / 2], took[times - 1]);
+                                home.turn_to(from);
                             }
                             if let Some(note) = shell.read(cx).shown_file() {
                                 note.probe(&step, window, cx);

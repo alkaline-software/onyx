@@ -8,7 +8,8 @@
 # <sim> is a simulator's name, or its id where two have one name.
 # Steps are split by ";": tap x,y | double x,y | hold x,y[,ms] |
 # drag x,y,tx,ty[,held ms] | holddrag x,y,tx,ty[,held ms] | wait ms |
-# type words | shot <file.png> | menu | pick <item> | turn left|right|upright
+# path x,y@ms x,y@ms … [| another finger's] (each finger along its own way, the times from the step's start) |
+# type words | key cmd-shift-v (a joined keyboard's) | shot <file.png> | menu | pick <item> | turn left|right|upright
 # (the device turned, and left so). Points from the
 # screen's top left. The app must be installed (scripts/ios-app.sh).
 a <- commandArgs(TRUE)

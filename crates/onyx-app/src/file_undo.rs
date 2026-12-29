@@ -138,15 +138,27 @@ pub(crate) fn back(moves: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, PathBuf)> {
     moves.iter().rev().map(|(from, to)| (to.clone(), from.clone())).collect()
 }
 
-/// Whether the step ⌘Z would take back is these moves.
-pub(crate) fn same(done: &[(PathBuf, PathBuf)], last: &[(PathBuf, PathBuf)]) -> bool {
-    done.len() == last.len() && done.iter().all(|(from, to)| last.iter().any(|(a, b)| a == to && b == from))
+/// Whether the step ⌘Z would take back is these moves: asked at each frame while
+/// an Undo is offered, of as many files as were chosen.
+pub(crate) fn is_last(done: &[(PathBuf, PathBuf)], cx: &App) -> bool {
+    cx.try_global::<Files>().and_then(|f| f.journal.peek(false)).is_some_and(|op| same(done, &op.moves))
+}
+
+fn same(done: &[(PathBuf, PathBuf)], op: &[(PathBuf, PathBuf)]) -> bool {
+    let alike = |((a, b), (c, d)): (&(PathBuf, PathBuf), &(PathBuf, PathBuf))| a.as_os_str() == c.as_os_str() && b.as_os_str() == d.as_os_str();
+    done.len() == op.len() && (done.iter().zip(op).all(alike) || done.iter().collect::<std::collections::HashSet<_>>() == op.iter().collect::<std::collections::HashSet<_>>())
 }
 
 /// What a notice says of files put in the trash: the one's name, or how many.
 pub(crate) fn gone_words(moves: &[(PathBuf, PathBuf)]) -> String {
     match moves {
-        [(one, held)] => crate::i18n::tf("{name} is in the Trash.", &[("name", &named(one, held))]),
+        [(one, held)] => {
+            let name = named(one, held);
+            match std::fs::read_dir(held).is_ok_and(|mut d| d.next().is_some()) {
+                true => crate::i18n::tf("{name} is in the Trash with everything in it.", &[("name", &name)]),
+                false => crate::i18n::tf("{name} is in the Trash.", &[("name", &name)]),
+            }
+        }
         many => crate::i18n::count(many.len(), "{n} item is in the Trash.", "{n} items are in the Trash."),
     }
 }
@@ -220,7 +232,7 @@ mod tests {
     use core::prelude::v1::test;
     use std::path::PathBuf;
 
-    /// A notice's Undo is of the last thing done, whichever way round its moves
+    /// A notice's Undo is of the last thing done, in whatever order its moves
     /// are written, and of no other.
     #[test]
     fn an_undo_is_of_what_was_done_last() {
@@ -229,8 +241,9 @@ mod tests {
         let last = back(&done);
         assert_eq!(last, step(&[("/held/2/b.md", "/v/b.md"), ("/held/1/a.md", "/v/a.md")]));
         assert_eq!(back(&last), done);
-        assert!(same(&done, &last));
-        assert!(!same(&done, &back(&done[..1])));
+        assert!(same(&done, &done) && same(&done, &back(&last)));
+        assert!(same(&step(&[("/v/b.md", "/held/2/b.md"), ("/v/a.md", "/held/1/a.md")]), &done));
+        assert!(!same(&done, &done[..1]) && !same(&done, &last));
         assert!(!same(&done, &step(&[("/v/a.md", "/v/c.md"), ("/v/b.md", "/v/d.md")])));
     }
 }

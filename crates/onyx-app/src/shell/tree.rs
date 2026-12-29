@@ -112,9 +112,15 @@ impl Shell {
     /// The rows the tree shows, top to bottom, an open folder before what
     /// it holds and a shut one without it.
     pub(crate) fn visible_rows(&self) -> Vec<(PathBuf, bool)> {
-        fn walk(entries: &[vault::Entry], unfolded: &std::collections::HashSet<PathBuf>, out: &mut Vec<(PathBuf, bool)>) {
+        self.tree_rows().into_iter().map(|(p, dir)| (p.to_path_buf(), dir)).collect()
+    }
+
+    /// The same as the tree has them, for a frame: every row of an open folder is
+    /// in it, thousands of them in one that is large.
+    pub(crate) fn tree_rows(&self) -> Vec<(&Path, bool)> {
+        fn walk<'a>(entries: &'a [vault::Entry], unfolded: &std::collections::HashSet<PathBuf>, out: &mut Vec<(&'a Path, bool)>) {
             for e in entries {
-                out.push((e.path.clone(), e.dir));
+                out.push((&e.path, e.dir));
                 if e.dir && unfolded.contains(&e.path) {
                     walk(&e.children, unfolded, out);
                 }
@@ -266,7 +272,7 @@ impl Shell {
 
     /// A file's row kept in sight, by its path.
     pub(crate) fn keep_path_in_sight(&self, path: &Path) {
-        if let Some(ix) = self.visible_rows().iter().position(|(p, _)| p == path) {
+        if let Some(ix) = self.vault.as_ref().and_then(|v| v.tree.row(&v.unfolded, path)) {
             self.scroll_to_cursor(ix);
         }
     }
@@ -575,9 +581,7 @@ impl Shell {
         self.choice.marked = here.to_vec();
         self.choice.anchor = Some(first.clone());
         self.choice.cursor = Some(first.clone());
-        if let Some(ix) = self.visible_rows().iter().position(|(p, _)| *p == first) {
-            self.scroll_to_cursor(ix);
-        }
+        self.keep_path_in_sight(&first);
     }
 
     /// A move's step: each thing back into the folder it goes to, the
@@ -740,9 +744,6 @@ impl Shell {
             if let Some(to) = moved(p) {
                 *p = to;
             }
-        }
-        if let Some(to) = self.made.as_deref().and_then(moved) {
-            self.made = Some(to);
         }
         self.home.follow(moves);
         self.assets_moved(moves);

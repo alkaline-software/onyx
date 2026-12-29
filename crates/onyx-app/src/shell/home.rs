@@ -112,7 +112,7 @@ pub(crate) struct Home {
     /// The list of the vaults: on its way or there, whether it is coming, how
     /// far down a finger has it, and the finger's last move and speed.
     sheet: Option<Glide>,
-    sheet_open: bool,
+    pub(super) sheet_open: bool,
     sheet_pull: f32,
     sheet_swipe: Option<(Instant, f32)>,
     sheet_scroll: ScrollHandle,
@@ -127,8 +127,6 @@ pub(crate) struct Home {
     counting: Option<Task<()>>,
     /// A folder is asked for on this page, to be named in its row here.
     pub(super) here: bool,
-    /// A vault made in the list and being named there, shown once it is.
-    pub(super) fresh: Option<PathBuf>,
     reads: Reads,
     /// What the sheets of a Mac's page show (`contents/piles.rs`).
     faces: RefCell<Faces>,
@@ -136,8 +134,9 @@ pub(crate) struct Home {
     stands: Option<(bool, PathBuf)>,
     /// Where each container's own button stands in the list.
     more_at: RefCell<HashMap<PathBuf, Rc<Cell<Bounds<Pixels>>>>>,
-    /// A finger is on its way sideways over the three pages (`tab_swipe`).
-    tab_swipe: bool,
+    /// A finger is on its way sideways over the three pages (`tab_swipe`): when
+    /// it last went, and how fast it goes, points a second.
+    tab_swipe: Option<(Instant, f32)>,
     title_at: Rc<Cell<Bounds<Pixels>>>,
     /// The title's name in the strip, once the page has gone up under it.
     small_at: Rc<Cell<Bounds<Pixels>>>,
@@ -163,6 +162,9 @@ fn passed_title(y: f32, garden: f32) -> f32 {
 fn passed_head(y: f32) -> f32 {
     ((y - 26.) / 30.).clamp(0., 1.)
 }
+
+/// How near the screen's left edge a finger is the system's own swipe from there.
+const EDGE: Pixels = px(16.);
 
 impl Shell {
     /// Whether what shows is this page.
@@ -194,7 +196,7 @@ impl Shell {
 
     // -- the page -----------------------------------------------------------
 
-    fn front_sizes(&self) -> &'static Sizes {
+    pub(super) fn front_sizes(&self) -> &'static Sizes {
         match (in_hand(), self.compact) {
             (true, true) => &PHONE,
             (true, false) => &TABLET,
@@ -307,6 +309,8 @@ impl Shell {
             title_at: self.hand.title_at.clone(),
             named: &self.hand.named,
             scrollers: &self.scrollers,
+            swiped: &self.swiped,
+            list: Cell::new("in"),
             view: cx.entity_id(),
             on: Rc::new(move |ask, window, cx| {
                 let _ = this.update(cx, |s, cx| s.front_asked(ask, window, cx));
@@ -351,47 +355,88 @@ impl Shell {
     /// The names of an iPhone's three pages, the one showing on a plate.
     fn front_tabs(&self, cx: &mut Context<Self>) -> AnyElement {
         let options = Tab::ALL.map(|tab| (tab.key(), tab.icon(), tab.title().into())).to_vec();
-        self.motion.segmented("front-tabs", options, self.home.tab().key(), true, Rc::new(|this: &mut Self, key, window, cx| {
+        let between = self.home.sliding().map(|(a, b, share)| (a.key(), b.key(), share));
+        self.motion.segmented_between("front-tabs", options, self.home.tab().key(), between, true, Rc::new(|this: &mut Self, key, window, cx| {
             swallow_click(window, cx);
             this.turn_front(Tab::of(key), window, cx);
         }), cx)
     }
 
     fn turn_front(&mut self, tab: Tab, window: &mut Window, cx: &mut Context<Self>) {
-        if tab == self.home.tab() {
-            return;
-        }
-        if !self.finish_rename(false, window, cx) {
+        if tab == self.home.tab() && !self.home.slides() || !self.finish_rename(false, window, cx) {
             return;
         }
         self.unstand();
-        self.home.turn_to(tab);
+        self.home.slide_to(tab);
         self.save_ui(window);
         cx.notify();
     }
 
-    /// A finger drawn sideways over the three goes to the one beside it, once
-    /// however far it goes. True for all of its way, which scrolls nothing.
+    /// A finger drawn sideways over the three takes the page with it, and let go
+    /// it turns or goes back (`contents/slide.rs`). Which way a finger goes is told
+    /// once, as it is known to go at all, and holds until it is lifted. True for
+    /// all of its way, which scrolls nothing.
     pub(super) fn tab_swipe(&mut self, e: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
         if !self.front_sizes().tabs || e.source != ScrollSource::Touch {
             return false;
         }
+        let d = e.delta.pixel_delta(px(20.));
+        let (dx, dy) = (f32::from(d.x), f32::from(d.y));
         if e.touch_phase == TouchPhase::Started {
-            let d = e.delta.pixel_delta(px(20.));
-            let covered = self.sidebar_open || self.hand.sheet_open || self.menus.open.is_some() || self.search_open || self.settings_in || self.rename.is_some() || self.scrollers.covers();
-            self.hand.tab_swipe = !covered && self.hand_home() && self.vault.is_some() && self.home.folder().is_none() && self.home.turn().is_none() && f32::from(d.x).abs() > 1.2 * f32::from(d.y).abs();
-            if self.hand.tab_swipe {
-                if let Some(tab) = self.home.tab().beside(if d.x < px(0.) { 1 } else { -1 }) {
-                    self.turn_front(tab, window, cx);
-                }
+            if dx == 0. && dy == 0. {
+                // Its way is not known yet (`turn_known`).
+                return false;
             }
+            let covered = self.sidebar_open || self.hand.sheet_open || self.menus.open.is_some() || self.search_open || self.settings_in || self.naming() || self.scrollers.covers();
+            // From the screen's left edge a finger brings the drawer (`side_pull_begins`).
+            let edge = dx > 0. && e.position.x < EDGE;
+            let own = !covered && !edge && self.hand_home() && self.vault.is_some() && self.home.folder().is_none() && self.home.turn().is_none() && dx.abs() > 1.2 * dy.abs();
+            self.hand.tab_swipe = own.then(|| (Instant::now() - Duration::from_millis(16), 0.));
+            if own {
+                self.unstand();
+                // What the finger went before it was known to go is not made up for,
+                // or the page would jump under it.
+                self.home.slide_begins();
+                self.end_fling(e.position, window, cx);
+                cx.notify();
+            } else if self.home.slides() {
+                // Caught on its way by a finger that goes up or down.
+                self.home.slide_ends(0., 1.);
+            }
+            return own;
         }
-        let own = self.hand.tab_swipe;
-        if own && matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
-            self.hand.tab_swipe = false;
+        let Some((last, speed)) = self.hand.tab_swipe else { return false };
+        let width = f32::from(self.room.width).max(1.);
+        if matches!(e.touch_phase, TouchPhase::Ended | TouchPhase::Cancelled) {
+            self.hand.tab_swipe = None;
+            // One that stood still before it was lifted has no pace left.
+            let speed = if last.elapsed() > Duration::from_millis(90) || e.touch_phase == TouchPhase::Cancelled { 0. } else { speed };
+            self.home.slide_ends(speed, width);
+            self.save_ui(window);
             self.end_fling(e.position, window, cx);
+        } else if dx != 0. {
+            self.home.slide_by(dx / width);
+            let pace = dx / last.elapsed().as_secs_f32().max(0.004);
+            self.hand.tab_swipe = Some((Instant::now(), speed * 0.4 + pace * 0.6));
         }
-        own
+        cx.notify();
+        true
+    }
+
+    /// A finger put down on the three while they settle holds them there, and
+    /// lifted with nothing more they go on.
+    pub(super) fn hold_tabs(&mut self, cx: &mut Context<Self>) {
+        if self.hand.tab_swipe.is_none() && self.home.slides_free() {
+            self.home.slide_begins();
+            cx.notify();
+        }
+    }
+
+    pub(super) fn let_tabs_go(&mut self, cx: &mut Context<Self>) {
+        if self.hand.tab_swipe.is_none() && self.home.slides() && !self.home.slides_free() {
+            self.home.slide_ends(0., 1.);
+            cx.notify();
+        }
     }
 
     /// What the frame just built asked for its sheets, read (`contents::read_faces`).
@@ -402,7 +447,7 @@ impl Shell {
 
     /// The keys stand nowhere on the page, and the file they had chosen is let
     /// go of with them: ⌘⌫ acts on nothing that is not seen lit.
-    fn unstand(&mut self) -> bool {
+    pub(super) fn unstand(&mut self) -> bool {
         let Some((_, path)) = self.hand.stands.take() else { return false };
         if self.choice.marked == [path] {
             self.choice.marked.clear();
@@ -574,7 +619,7 @@ impl Shell {
 
     /// How far the page's title has gone under the title row.
     fn title_gone(&self) -> f32 {
-        let y = -f32::from(self.home.scroll(&None).offset().y);
+        let y = if self.front_sizes().tabs { self.home.gone() } else { -f32::from(self.home.scroll(&None).offset().y) };
         passed_title(y, self.home.title_y() + if self.front_sizes().tabs { -8. } else { 2. })
     }
 
@@ -1071,7 +1116,7 @@ impl Shell {
     /// The containers there are, each with its vaults; and last, under no
     /// container, the vaults other people shared that stand in none of them.
     fn sheet_groups(&self) -> Vec<(Option<PathBuf>, Vec<PathBuf>)> {
-        let mut groups: Vec<(Option<PathBuf>, Vec<PathBuf>)> = self.hand.places.iter().map(|c| (Some(c.clone()), vault_list(Some(c)))).collect();
+        let mut groups: Vec<(Option<PathBuf>, Vec<PathBuf>)> = self.hand.places.iter().map(|c| (Some(c.clone()), vault_list(Some(c)).into_iter().chain(self.made_vault_in(c)).collect())).collect();
         let theirs: Vec<PathBuf> = guests().into_iter().filter(|g| !groups.iter().any(|(_, v)| v.contains(g))).collect();
         if !theirs.is_empty() {
             groups.push((None, theirs));
@@ -1141,7 +1186,7 @@ impl Shell {
     /// A vault of the list chosen: its page, and where it is in another
     /// container that one is in use from here, in the one turn, so no frame
     /// is drawn with the vault let go and another not there yet.
-    fn go_to_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+    pub(super) fn go_to_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.close_vaults(cx);
         // One shared by someone else is in no container of this person's.
         let own = !guests().contains(&root) || self.hand.places.iter().any(|c| root.parent() == Some(c.as_path()));
@@ -1151,35 +1196,16 @@ impl Shell {
         self.home_to_vault(root, window, cx);
     }
 
-    /// A vault made in a container of the list, under the first free name,
-    /// which is written over in its row; the window goes to it once it is.
+    /// A vault begun in a container of the list, by the first free name, which is
+    /// written over in its row; it is made and gone to once it is (`making.rs`).
     fn make_vault_in(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
         if !self.finish_rename(false, window, cx) {
             return;
         }
-        let name = vault::free_stem(dir, t("Notes"), true);
-        super::library::forget_vaults();
-        match vault::new_vault(dir, &name) {
-            Ok(root) => {
-                self.start_rename(root.clone(), NameAt::Sheet, window, cx);
-                self.hand.fresh = Some(root);
-                self.count_notes(cx);
-            }
-            Err(e) => self.say(crate::i18n::tf("The vault was not made: {why}", &[("why", &e)]), cx),
-        }
+        self.begin_vault(dir, NameAt::Sheet, window, cx);
     }
 
-    /// The vault made in the list has its name: `root` is it now.
-    pub(super) fn fresh_vault(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(root) = self.hand.fresh.take().filter(|r| r.is_dir()) {
-            self.go_to_vault(root, window, cx);
-        }
-    }
-
-    pub(super) fn follow_fresh(&mut self, old: &Path, new: &Path) {
-        if self.hand.fresh.as_deref() == Some(old) {
-            self.hand.fresh = Some(new.to_path_buf());
-        }
+    pub(super) fn follow_counts(&mut self, old: &Path, new: &Path) {
         if let Some(n) = self.hand.counts.remove(old) {
             self.hand.counts.insert(new.to_path_buf(), n);
         }
@@ -1288,7 +1314,7 @@ impl Shell {
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 if this.rename.is_some() {
-                    this.finish_rename(true, window, cx);
+                    this.finish_rename(this.making.is_none(), window, cx);
                     return;
                 }
                 this.close_vaults(cx);
@@ -1533,6 +1559,7 @@ impl Shell {
             // Return ends with it, and does not go on to the list under it.
             .on_action(|_: &gpui_component::input::Enter, _, _| {})
             .track_focus(&focus)
+            .child(self.names_at())
             .cursor_text()
             .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
                 this.press_taken = true;

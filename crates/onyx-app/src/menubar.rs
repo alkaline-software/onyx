@@ -53,6 +53,7 @@ use crate::note::{self, Aids, Look, Note, Said, Set};
 use crate::i18n::{t, tf};
 use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
+use crate::shell::making::{self, Kind};
 use crate::shell::{contents, Shell, ROW_BREATH};
 use crate::ui_state::UiState;
 use crate::widgets::{choice_pill, small_pill, hand, hover_layer, make_half, make_plate, swallow_click, tip, Fig, Glide, Lights as _, Motion, Press, SLIDE};
@@ -198,6 +199,19 @@ enum NamedAt {
 
 /// A name being written where it stands, of a note or a folder made just
 /// now or of the vault shown.
+/// What is being made while its name is written: nothing of it is on the disk
+/// until that is kept, as in the main window (`shell/making.rs`).
+struct Making {
+    kind: Kind,
+    /// Where it will be, by the name offered.
+    path: PathBuf,
+    /// The vault shown before a new one, the folders that were open, and
+    /// whether the tree came out for it.
+    vault: Option<PathBuf>,
+    open: HashSet<PathBuf>,
+    tree: bool,
+}
+
 struct Naming {
     of: PathBuf,
     at: NamedAt,
@@ -264,8 +278,9 @@ pub(crate) struct MenuNote {
     /// The window's alpha as last set on the system's window.
     alpha_set: std::cell::Cell<Option<f32>>,
     browse: Browse,
-    /// The name being written is of a note made just now.
-    made: bool,
+    making: Option<Making>,
+    /// The tree has come out for what is being asked for.
+    tree_for: bool,
     /// Where the vault's menu was opened, for its Rename.
     vault_named_at: NamedAt,
     motion: Motion,
@@ -324,7 +339,8 @@ impl MenuNote {
             watched: HashMap::new(),
             alpha_set: std::cell::Cell::new(None),
             browse: Browse::default(),
-            made: false,
+            making: None,
+            tree_for: false,
             vault_named_at: NamedAt::Foot,
             motion: Motion::default(),
             pinned: false,
@@ -705,21 +721,9 @@ impl MenuNote {
     }
 
     fn row_in_sight(&self) {
-        fn row(entries: &[vault::Entry], open: &HashSet<PathBuf>, path: &Path, y: &mut usize) -> bool {
-            entries.iter().any(|e| {
-                if e.path == path {
-                    return true;
-                }
-                *y += 1;
-                e.dir && open.contains(&e.path) && row(&e.children, open, path, y)
-            })
-        }
-        let (Some(tree), Some(path)) = (self.browse.tree.clone(), self.path()) else { return };
-        let mut ix = 0;
+        let (Some(tree), Some(path)) = (self.browse.tree.as_ref(), self.path()) else { return };
         let (at, view) = (-f32::from(self.browse.scroll.offset().y), f32::from(self.browse.scroll.bounds().size.height));
-        if view <= 0. || !row(&tree.children, &self.browse.open, path, &mut ix) {
-            return;
-        }
+        let Some(ix) = tree.row(&self.browse.open, path).filter(|_| view > 0.) else { return };
         let y = ix as f32 * ROW_H;
         let Some(to) = crate::shell::tree::scrolled_to(y, ROW_H, at, view) else { return };
         self.browse.scroll.set_offset(point(px(0.), px(-to)));
@@ -1228,7 +1232,7 @@ impl MenuNote {
             self.landing = Default::default();
         }
         self.browse.vault = vault.clone();
-        if let Some(v) = vault {
+        if let Some(v) = vault.filter(|v| !making::is_aside(v)) {
             let mut ui = UiState::load();
             ui.menu_vault = Some(v);
             ui.save_later();
@@ -1246,7 +1250,11 @@ impl MenuNote {
             let tree = read.await;
             let _ = this.update(cx, |this, cx| {
                 if this.browse.vault.as_deref() == Some(tree.path.as_path()) {
-                    this.browse.tree = Some(Rc::new(tree));
+                    let made = this.making.as_ref().filter(|m| m.kind != Kind::Vault);
+                    this.browse.tree = Some(Rc::new(match made {
+                        Some(m) => making::with_made(tree, &m.path, m.kind == Kind::Folder),
+                        None => tree,
+                    }));
                     this.landing.tree_changed();
                     this.read_notes(cx);
                     cx.notify();
@@ -1384,7 +1392,8 @@ impl MenuNote {
     /// showing, else at the vault's top, named in the tree.
     fn new_note(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.new_dir() else { return };
-        if !self.tree_open {
+        self.tree_for = !self.tree_open;
+        if self.tree_for {
             self.toggle_tree(cx);
         }
         self.start_note(dir, cx);
@@ -1394,7 +1403,8 @@ impl MenuNote {
     /// tree.
     fn new_folder(&mut self, cx: &mut Context<Self>) {
         let Some(dir) = self.new_dir() else { return };
-        if !self.tree_open {
+        self.tree_for = !self.tree_open;
+        if self.tree_for {
             self.toggle_tree(cx);
         }
         self.start_folder(dir, cx);
@@ -1467,37 +1477,30 @@ impl MenuNote {
         cx.notify();
     }
 
-    /// A note or a folder made in `dir`, its row in sight and its name being
-    /// written there.
+    /// A note or a folder begun in `dir`, its row in sight and its name being
+    /// written there. The note opens once it has it.
     fn make_named(&mut self, mut dir: PathBuf, folder: bool, cx: &mut Context<Self>) {
         // A name still being written is kept, and it may be the folder's.
         let was = self.browse.naming.as_ref().and_then(|n| Some((n.of.clone(), dir.strip_prefix(&n.of).ok()?.to_path_buf(), n.input.read(cx).value().trim().to_string())));
         self.finish_naming(false, cx);
         if let Some((of, inside, name)) = was.filter(|_| !dir.is_dir()) {
-            dir = of.with_file_name(name).join(inside);
+            dir = of.with_file_name(vault::as_name(&name).unwrap_or(name)).join(inside);
         }
         let name = vault::free_stem(&dir, t(if folder { "New folder" } else { "Untitled" }), folder);
-        let path = match vault::create(&dir, &name, folder) {
-            Ok(path) => path,
-            Err(e) if folder => return self.say(tf("The folder could not be made: {why}", &[("why", &e)]), cx),
-            Err(e) => return self.say(tf("The note could not be made: {why}", &[("why", &e)]), cx),
-        };
+        let path = dir.join(if folder { name } else { format!("{name}.md") });
+        let (open, tree) = (self.browse.open.clone(), std::mem::take(&mut self.tree_for));
         if let Some(root) = self.browse.vault.clone() {
-            let mut up = if folder { Some(path.as_path()) } else { path.parent() };
+            let mut up = Some(dir.as_path());
             while let Some(d) = up.filter(|d| d.starts_with(&root) && *d != root.as_path()) {
                 self.browse.open.insert(d.to_path_buf());
                 up = d.parent();
             }
             // Read here, since the name's row takes the keyboard at once.
-            self.browse.tree = Some(Rc::new(vault::tree(&root)));
+            self.browse.tree = Some(Rc::new(making::with_made(vault::tree(&root), &path, folder)));
         }
-        if !folder {
-            // The words take the keyboard once it is named (`leave_name`).
-            self.caret = false;
-            self.open_tab(path.clone(), cx);
-        }
-        self.name(path, NamedAt::Row, cx);
-        self.made = !folder;
+        let kind = if folder { Kind::Folder } else { Kind::Note };
+        self.name(path.clone(), NamedAt::Row, cx);
+        self.making = Some(Making { kind, path, vault: None, open, tree });
     }
 
     /// A vault's Rename, from its menu: its name written where the menu was
@@ -1510,30 +1513,33 @@ impl MenuNote {
         self.name(root, self.vault_named_at, cx);
     }
 
-    /// New Vault…: made in the container at once under the first free
-    /// "Notes" and shown, its name chosen in the switch to be written over,
-    /// as the main window's is in its tab.
+    /// New Vault…: shown by the first free "Notes" with nothing in it, its name
+    /// chosen in the switch to be written over. It is made in the container once
+    /// it has it.
     fn start_vault(&mut self, cx: &mut Context<Self>) {
         let Some(container) = crate::shell::library::container_now() else { return };
         self.menus.close(cx);
         self.finish_naming(false, cx);
         crate::shell::library::forget_vaults();
-        match vault::new_vault(&container, &vault::free_stem(&container, t("Notes"), true)) {
-            Ok(root) => {
-                self.set_vault(Some(root.clone()), cx);
-                if !self.tree_open {
-                    self.toggle_tree(cx);
-                }
-                self.name(root, NamedAt::Foot, cx);
-            }
-            Err(e) => self.say(tf("The vault was not made: {why}", &[("why", &e)]), cx),
+        let path = container.join(vault::free_stem(&container, t("Notes"), true));
+        let root = making::aside().join("menu").join(path.file_name().unwrap_or_default());
+        if let Err(e) = std::fs::create_dir_all(&root) {
+            return self.say(tf("The vault was not made: {why}", &[("why", &e)]), cx);
         }
+        let (was, open, tree) = (self.browse.vault.clone(), self.browse.open.clone(), !self.tree_open);
+        self.set_vault(Some(root.clone()), cx);
+        if tree {
+            self.toggle_tree(cx);
+        }
+        self.name(root, NamedAt::Foot, cx);
+        self.making = Some(Making { kind: Kind::Vault, path, vault: was, open, tree });
     }
 
     /// The name of a thing in sight becomes a field there, all of it chosen.
     fn name(&mut self, of: PathBuf, at: NamedAt, cx: &mut Context<Self>) {
-        self.made = false;
-        let name = if at == NamedAt::Row && !of.is_dir() { vault::title(&of) } else { vault_name(&of) };
+        self.making = None;
+        let folder = of.is_dir() || self.browse.tree.as_ref().is_some_and(|t| t.folders().contains(&of));
+        let name = if at == NamedAt::Row && !folder { vault::title(&of) } else { vault_name(&of) };
         self.with_window(move |this, window, cx| {
             let input = cx.new(|cx| InputState::new(window, cx));
             input.update(cx, |i, cx| {
@@ -1564,6 +1570,9 @@ impl MenuNote {
     fn finish_naming(&mut self, refocus: bool, cx: &mut Context<Self>) {
         let Some(mut n) = self.browse.naming.take() else { return };
         let name = n.input.read(cx).value().to_string();
+        if let Some(m) = self.making.take() {
+            return self.finish_making(m, n, name, refocus, cx);
+        }
         let done = if n.at == NamedAt::Row { self.rename_entry(&n.of, &name, cx) } else { self.name_vault(&n.of, &name, cx) };
         if let Err(e) = done {
             let why = crate::shell::name_refused(&n.of, &name, &e);
@@ -1576,16 +1585,82 @@ impl MenuNote {
         }
         if refocus {
             self.leave_name(cx);
-        } else {
-            self.made = false;
         }
         cx.notify();
+    }
+
+    /// What was being made has its name: it is made, and a note opened to be
+    /// written in, with ↩. Left for somewhere else it is made by the name in the
+    /// field, and one it cannot have is said.
+    fn finish_making(&mut self, m: Making, mut n: Naming, name: String, refocus: bool, cx: &mut Context<Self>) {
+        let name = crate::shell::one_line(&name);
+        let offered = if m.kind == Kind::Note { vault::title(&m.path) } else { vault_name(&m.path) };
+        let name = if name.is_empty() && !refocus { offered } else { name };
+        let dir = m.path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let made = match m.kind {
+            Kind::Vault => vault::as_name(&name).and_then(|n| if dir.join(n).exists() { Err(std::io::ErrorKind::AlreadyExists.into()) } else { vault::new_vault(&dir, &name) }),
+            _ => vault::create(&dir, &name, m.kind == Kind::Folder),
+        };
+        match made {
+            Ok(made) => {
+                if m.kind == Kind::Vault {
+                    crate::shell::library::forget_vaults();
+                    let _ = std::fs::remove_dir_all(making::aside().join("menu"));
+                    self.set_vault(Some(made.clone()), cx);
+                } else {
+                    if m.kind == Kind::Folder {
+                        self.browse.open.insert(made.clone());
+                    }
+                    self.read_tree_now();
+                }
+                if refocus && m.kind == Kind::Note {
+                    self.caret = true;
+                    self.open_tab(made, cx);
+                }
+            }
+            Err(e) => {
+                let why = crate::shell::name_refused(if m.kind == Kind::Note { &m.path } else { &dir }, &name, &e);
+                if refocus {
+                    n.why = Some(why.into());
+                    self.browse.naming = Some(n);
+                    self.making = Some(m);
+                } else {
+                    self.say(why, cx);
+                    self.drop_making(m, cx);
+                }
+            }
+        }
+        if refocus {
+            self.leave_name(cx);
+        }
+        cx.notify();
+    }
+
+    /// Nothing was made: the tree is as it was.
+    fn drop_making(&mut self, m: Making, cx: &mut Context<Self>) {
+        if m.kind == Kind::Vault {
+            self.set_vault(m.vault, cx);
+            let _ = std::fs::remove_dir_all(making::aside().join("menu"));
+        } else {
+            self.read_tree_now();
+        }
+        self.browse.open = m.open;
+        if m.tree && self.tree_open {
+            self.toggle_tree(cx);
+        }
+    }
+
+    /// The tree as the disk has it, before the next frame.
+    fn read_tree_now(&mut self) {
+        if let Some(root) = &self.browse.vault {
+            self.browse.tree = Some(Rc::new(vault::tree(root)));
+            self.landing.tree_changed();
+        }
     }
 
     /// The keyboard from a name to where it was, or into the words of a note
     /// just made, which is to be written in.
     fn leave_name(&mut self, cx: &mut Context<Self>) {
-        self.caret |= self.browse.naming.is_none() && std::mem::take(&mut self.made);
         self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
     }
 
@@ -1696,6 +1771,9 @@ impl MenuNote {
 
     fn cancel_naming(&mut self, cx: &mut Context<Self>) {
         if self.browse.naming.take().is_some() {
+            if let Some(m) = self.making.take() {
+                self.drop_making(m, cx);
+            }
             self.leave_name(cx);
             cx.notify();
         }
@@ -1991,6 +2069,8 @@ impl MenuNote {
             title_at: self.title_at.clone(),
             named: &named,
             scrollers: &self.scrollers,
+            swiped: &Default::default(),
+            list: std::cell::Cell::new("in"),
             view: cx.entity_id(),
             on: Rc::new(move |ask, _, cx| {
                 let _ = this.update(cx, |s, cx| {
@@ -2574,7 +2654,7 @@ impl Render for MenuNote {
         let title = self.title_field(window, cx);
         let refused = self.held().is_some_and(|h| h.refused);
         // An Undo is offered while it is the last thing done.
-        if self.notice.as_ref().and_then(|n| n.undo.as_ref()).is_some_and(|moves| crate::file_undo::next(false, cx).is_none_or(|(_, last)| !crate::file_undo::same(moves, &last))) {
+        if self.notice.as_ref().and_then(|n| n.undo.as_ref()).is_some_and(|moves| !crate::file_undo::is_last(moves, cx)) {
             self.notice = None;
         }
         let page_h = px(NOTE_H - 2. - HEAD_H);

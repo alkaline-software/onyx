@@ -260,10 +260,22 @@ fn type_title(of: FileType) -> &'static str {
     }
 }
 
-/// Something that fades in the first time it is drawn under this id: a
-/// square or a page that has just been drawn.
-pub(super) fn fade_keyed(id: String, el: impl IntoElement) -> impl IntoElement {
-    div().size_full().child(el).with_animation(ElementId::Name(id.into()), Animation::new(std::time::Duration::from_millis(220)).with_easing(ease_out_quint()), |d, t| d.opacity(t))
+/// A picture that fades in as it first comes, by when it was drawn first anywhere:
+/// one that comes back with its page, or with a scroll, is there whole.
+pub(super) fn fade_drawn(drawn: &gpui::RenderImage, el: impl IntoElement) -> impl IntoElement {
+    thread_local! {
+        static CAME: RefCell<HashMap<gpui::ImageId, std::time::Instant>> = Default::default();
+    }
+    let at = CAME.with(|c| {
+        let mut came = c.borrow_mut();
+        // Those let go of since are not kept in mind for ever.
+        if came.len() > 4000 {
+            came.retain(|_, at| at.elapsed().as_secs() < 60);
+        }
+        *came.entry(drawn.id).or_insert_with(std::time::Instant::now)
+    });
+    let (t, coming) = crate::widgets::run(at, std::time::Duration::from_millis(220));
+    div().size_full().child(el).when(coming, |d| d.opacity(t).child(crate::widgets::next_frame()))
 }
 
 impl Shell {
@@ -877,27 +889,41 @@ impl Shell {
         let root = self.vault_root().unwrap_or(Path::new(""));
         let mut y = 0.;
         let mut sections: Vec<AnyElement> = Vec::new();
-        for (shelf, files) in self.library.shelves() {
+        let row_h = |of: FileType| if of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
+        let shelves = self.library.shelves();
+        // All of them one under another, as if every type were open.
+        let long: f32 = shelves.iter().flat_map(|(_, files)| files).map(|(_, of)| row_h(*of)).sum();
+        let left = self.swiped.room("files", long, |p| {
+            let mut y = 0.;
+            shelves.iter().flat_map(|(_, files)| files).find_map(|(path, of)| if path == p { Some(y) } else { y += row_h(*of); None })
+        });
+        let mut before = 0.;
+        for (shelf, files) in shelves {
             let shelf = *shelf;
             let (open, t) = self.library.folds.at(root, shelf);
             sections.push(self.type_row(shelf, open, files.len(), theme, cx));
             y += tree_row_h();
             if t == 0. {
+                before += files.iter().map(|(_, of)| row_h(*of)).sum::<f32>();
                 continue;
             }
             // The files in view of as much of them as the fold has let out.
-            let row_h = |of: FileType| if of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
-            let tall = (files.iter().map(|(_, of)| row_h(*of)).sum::<f32>() * t).round();
+            let own: f32 = files.iter().map(|(_, of)| row_h(*of)).sum();
+            // The room of one swiped away is its type's.
+            let left = left.filter(|l| l.at >= before - 0.5 && l.at <= before + own + 0.5);
+            let tall = (own * t).round() + left.map_or(0., |l| l.now);
             let mut out = div().relative().w_full().h(px(tall)).flex_shrink_0().overflow_hidden();
             let mut at = 0.;
             for (p, of) in files {
+                let down = at + if left.is_some_and(|l| before + at > l.at - 0.5) { left.map_or(0., |l| l.now) } else { 0. };
                 if at < tall && y + at + row_h(*of) > from && y + at < to {
-                    out = out.child(div().absolute().left_0().w_full().top(px(at)).child(self.render_asset_row(p, *of == FileType::Picture, theme, cx)));
+                    out = out.child(div().absolute().left_0().w_full().top(px(down)).child(self.render_asset_row(p, *of == FileType::Picture, theme, cx)));
                 }
                 at += row_h(*of);
             }
             sections.push(out.when(t < 1., |d| d.child(crate::widgets::next_frame())).into_any_element());
             y += tall;
+            before += own;
         }
         if !self.library.asked.borrow().is_empty() {
             let me = cx.entity();
@@ -994,7 +1020,7 @@ impl Shell {
                 self.library.asked.borrow_mut().push(path.to_path_buf());
             }
             match drawn.cloned().flatten() {
-                Some(drawn) => fade_keyed(format!("thumb-{}", path.display()), img(drawn).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
+                Some(drawn) => fade_drawn(&drawn.clone(), img(drawn).size_full().object_fit(ObjectFit::Cover)).into_any_element(),
                 // A HEIC photo, which only a Mac's system reads here.
                 None if !cfg!(target_os = "macos") && preview::kind(path) != preview::Kind::Picture => div().size_full().flex().items_center().justify_center().child(crate::file_icons::of_type(FileType::Picture, true, 16.)).into_any_element(),
                 None => div().into_any_element(),
@@ -1037,7 +1063,7 @@ impl Shell {
             .bg(crate::widgets::ground(&light, chosen || held, theme.foreground.opacity(0.07), theme.foreground.opacity(if held && !chosen { 0.1 } else { 0.13 })))
             .child(mark)
             .child(crate::widgets::named(div().flex_1().min_w_0().mr(px(super::name_end())), name.clone(), self.naming_at(path, super::NameAt::Row, hand(13.), cx)));
-        div()
+        let row = div()
             .id(ElementId::Name(format!("asset-row-{}", path.display()).into()))
             .child(hover_layer(light))
             .h(px(if picture { PICTURE_ROW_H } else { tree_row_h() }))
@@ -1057,8 +1083,9 @@ impl Shell {
                 this.menu_at = super::NameAt::Row;
                 this.show_asset_menu(menu.clone(), ev.position, false, cx);
             }))
-            .child(plate)
-            .into_any_element()
+            .child(plate);
+        let held = self.rename.as_deref() == Some(path);
+        self.swiped.row("files", path, held, (7., ROW_BREATH), cx, div().relative().w_full(), |dx| row.relative().left(px(dx)).into_any_element())
     }
 
     /// A category's menu, the folder's it is.

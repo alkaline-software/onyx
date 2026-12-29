@@ -84,6 +84,24 @@ fn a_language_nobody_chose_is_told_from_the_text() {
 }
 
 #[test]
+fn an_entry_is_found_in_its_row() {
+    use onyx_core::vault::Entry;
+    use std::path::{Path, PathBuf};
+    let of = |path: &str, dir, children| Entry { name: String::new(), path: path.into(), dir, children };
+    let tree = of("/v", true, vec![of("/v/A", true, vec![of("/v/A/In", true, vec![of("/v/A/In/deep.md", false, vec![])]), of("/v/A/a.md", false, vec![])]), of("/v/B", true, vec![]), of("/v/n.md", false, vec![])]);
+    for path in ["/v", "/v/A", "/v/A/In/deep.md", "/v/n.md"] {
+        assert!(tree.holds(Path::new(path)), "{path}");
+    }
+    for path in ["/v/A/deep.md", "/v/n.md/x", "/v/nn.md", "/w"] {
+        assert!(!tree.holds(Path::new(path)), "{path}");
+    }
+    let open = |dirs: &[&str]| dirs.iter().map(PathBuf::from).collect::<std::collections::HashSet<_>>();
+    let row = |dirs: &[&str], path: &str| tree.row(&open(dirs), Path::new(path));
+    assert_eq!((row(&[], "/v/n.md"), row(&["/v/A"], "/v/n.md"), row(&["/v/A", "/v/A/In"], "/v/n.md")), (Some(2), Some(4), Some(5)));
+    assert_eq!((row(&["/v/A", "/v/A/In"], "/v/A/In/deep.md"), row(&["/v/A/In"], "/v/A/In/deep.md")), (Some(2), None), "a row under a shut folder is none");
+}
+
+#[test]
 fn a_write_leaves_no_temp_file() {
     let (dir, _g) = isolated();
     paths::write_json(&paths::state_dir().join("x.json"), &serde_json::json!({"a": 1})).unwrap();
