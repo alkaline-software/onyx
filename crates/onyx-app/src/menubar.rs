@@ -55,7 +55,7 @@ use crate::menu::{Entry, Menus};
 use crate::scroll::Scrollers;
 use crate::shell::{contents, Shell, ROW_BREATH};
 use crate::ui_state::UiState;
-use crate::widgets::{choice_pill, disc_pill, hand, hover_layer, swallow_click, tip, Fig, Glide, Lights as _, Motion, Press, SLIDE};
+use crate::widgets::{choice_pill, small_pill, hand, hover_layer, make_half, make_plate, swallow_click, tip, Fig, Glide, Lights as _, Motion, Press, SLIDE};
 
 /// MiniNotes' size, the card's.
 pub(crate) const NOTE_W: f32 = 620.;
@@ -153,6 +153,9 @@ struct Held {
     /// (`Shell::make_title`): made the first time the tab is drawn, which
     /// a field needs the window for.
     title: Option<(Entity<TextareaState>, Subscription)>,
+    /// The name in that field is one the file cannot have, as in the main
+    /// window (`Tab::refused`).
+    refused: bool,
 }
 
 /// The notes page: a vault's folders and notes, for a note to be held
@@ -171,6 +174,16 @@ struct Browse {
     /// The pointer is on the vault's band, whose New Note and New Folder
     /// show.
     hover_band: bool,
+}
+
+/// A line over the note: its words, when it came, and with what was put in the
+/// trash its moves, for Undo beside them: quiet then, and else in the danger's
+/// ink.
+#[derive(Clone)]
+struct Notice {
+    words: SharedString,
+    at: Instant,
+    undo: Option<Vec<(PathBuf, PathBuf)>>,
 }
 
 /// Where a name is being written: a note's or a folder's in its row of the
@@ -202,8 +215,8 @@ pub(crate) struct MenuNote {
     /// What was asked and could not be done (a name taken), hung over the
     /// note a few seconds as the main window's notice is, and the last one
     /// for its going.
-    notice: Option<(SharedString, Instant)>,
-    last_notice: Option<SharedString>,
+    notice: Option<Notice>,
+    last_notice: Option<Notice>,
     /// The notes open, a tab each in the row's order, the one showing, and
     /// the ones closed, the latest last, for Reopen Closed Tab.
     tabs: Vec<Held>,
@@ -221,6 +234,8 @@ pub(crate) struct MenuNote {
     /// the one showing, and its place in the row: open again there when
     /// ⌘Z brings the file back.
     gone: Vec<(PathBuf, bool, usize)>,
+    /// Since when the showing note's row is being brought in sight.
+    sight: Option<Instant>,
     /// The tabs' drawing and motion, the main window's (`tabs.rs`).
     tabs_row: Tabs,
     /// A folder's icon and color being chosen (`folder_look.rs`).
@@ -291,6 +306,7 @@ impl MenuNote {
             tabs: Vec::new(),
             shown: None,
             closed: Vec::new(),
+            sight: None,
             tabs_row: Tabs::from_start(FIRST_PILL),
             folder_look: None,
             delete_ask: None,
@@ -397,7 +413,9 @@ impl MenuNote {
                 crate::sys::set_menu_bar_open(true);
             }
             self.with_window(|this, window, cx| {
-                window.activate_window();
+                if !crate::sys::behind() {
+                    window.activate_window();
+                }
                 this.focus_in(window, cx);
             }, cx);
             cx.notify();
@@ -421,7 +439,7 @@ impl MenuNote {
                     WindowOptions {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: None,
-                        focus: true,
+                        focus: !crate::sys::behind(),
                         show: true,
                         kind: WindowKind::PopUp,
                         is_movable: false,
@@ -642,19 +660,98 @@ impl MenuNote {
         let set = Set { root, look: self.look.clone(), aids: writing_aids(), reading };
         let note = Note::open(&path, &read, read.clone(), set, cx);
         let sub = note.hear(cx, Self::heard);
-        Some(Held { path, note, _sub: sub, title: None })
+        Some(Held { path, note, _sub: sub, title: None, refused: false })
     }
 
     fn show_tab(&mut self, i: usize, cx: &mut Context<Self>) {
         if i >= self.tabs.len() {
             return;
         }
+        if let Some(left) = self.held().filter(|_| self.shown != Some(i)) {
+            let left = left.note.clone();
+            self.with_window(move |_, window, cx| left.find_ends(window, cx), cx);
+        }
         self.shown = Some(i);
         self.left = None;
         self.remember();
+        self.bring_in_sight(cx);
         self.read_notes(cx);
         self.with_window(|this, window, cx| this.focus_in(window, cx), cx);
         cx.notify();
+    }
+
+    /// The note showing in sight in the tree, its folders open, as in the main
+    /// window's sidebar (`Shell::bring_in_sight`). One of another vault is in
+    /// no row of this one's.
+    fn bring_in_sight(&mut self, cx: &mut Context<Self>) {
+        let (Some(root), Some(path)) = (self.browse.vault.clone(), self.path().map(Path::to_path_buf)) else { return };
+        if !path.starts_with(&root) {
+            return;
+        }
+        self.browse.open.extend(path.ancestors().skip(1).take_while(|d| *d != root).map(Path::to_path_buf));
+        self.sight = Some(Instant::now());
+        cx.notify();
+    }
+
+    /// Asked as each frame is built, while the folders over the row open.
+    fn keep_sight(&mut self, window: &mut Window) {
+        let Some(at) = self.sight else { return };
+        self.row_in_sight();
+        if at.elapsed() > SLIDE + Duration::from_millis(80) {
+            self.sight = None;
+        } else {
+            window.request_animation_frame();
+        }
+    }
+
+    fn row_in_sight(&self) {
+        fn row(entries: &[vault::Entry], open: &HashSet<PathBuf>, path: &Path, y: &mut usize) -> bool {
+            entries.iter().any(|e| {
+                if e.path == path {
+                    return true;
+                }
+                *y += 1;
+                e.dir && open.contains(&e.path) && row(&e.children, open, path, y)
+            })
+        }
+        let (Some(tree), Some(path)) = (self.browse.tree.clone(), self.path()) else { return };
+        let mut ix = 0;
+        let (at, view) = (-f32::from(self.browse.scroll.offset().y), f32::from(self.browse.scroll.bounds().size.height));
+        if view <= 0. || !row(&tree.children, &self.browse.open, path, &mut ix) {
+            return;
+        }
+        let y = ix as f32 * ROW_H;
+        let Some(to) = crate::shell::tree::scrolled_to(y, ROW_H, at, view) else { return };
+        self.browse.scroll.set_offset(point(px(0.), px(-to)));
+    }
+
+    /// ⌃⇥ and ⌘⇧], and back: the tab beside the one showing, as the main
+    /// window's (`Shell::step_tab`).
+    fn step_tab(&mut self, by: isize, cx: &mut Context<Self>) {
+        if let Some(to) = crate::shell::beside(self.shown, self.tabs.len(), by) {
+            self.caret = false;
+            self.show_tab(to, cx);
+        }
+    }
+
+    /// ⌘F, and with `replace` ⌥⌘F: the find of the note, the pane's card.
+    fn find(&mut self, replace: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(note) = self.held().map(|h| h.note.clone()) {
+            note.find_out(replace, window, cx);
+        }
+    }
+
+    fn find_step(&mut self, by: i64, cx: &mut Context<Self>) {
+        if let Some(note) = self.held().map(|h| h.note.clone()) {
+            note.find_step(by, cx);
+        }
+    }
+
+    /// ⌘+, ⌘- and ⌘0: the note's words, and its name with them.
+    fn zoom(&mut self, step: Option<bool>, window: &Window, cx: &mut Context<Self>) {
+        if let Some(note) = self.held().map(|h| h.note.clone()) {
+            note.zoom(step, window, cx);
+        }
     }
 
     /// ⌘ and a number: that tab, 9 the last, as the main window's.
@@ -672,7 +769,14 @@ impl MenuNote {
             return;
         }
         // A name being typed is kept first; the note's path may move with it.
-        self.keep_name(i, cx);
+        // One refused just now is said, and the tab stays once to have it mended.
+        let known = self.tabs[i].refused;
+        if !known {
+            self.keep_name(i, cx);
+            if self.tabs[i].refused {
+                return;
+            }
+        }
         self.save_tab(i, cx);
         // One that could not be written stays with its words, the reason
         // said over it.
@@ -837,7 +941,7 @@ impl MenuNote {
             }
             // The menu bar's note has no sheet: the link is begun in place.
             Said::AskLink(_) => note.begin_link(cx),
-            Said::Drawn => cx.notify(),
+            Said::Drawn | Said::Went(_) => cx.notify(),
             Said::Pressed => self.caret = true,
             // A file renamed from its bar: by the main window when it is
             // open, which says what it refuses; else here, its links with it.
@@ -889,11 +993,19 @@ impl MenuNote {
         let sub = cx.subscribe_in(&field, window, |this, field, ev: &InputEvent, window, cx| match ev {
             InputEvent::PressEnter { .. } => {
                 this.keep_title(field, window, cx);
-                this.caret = true;
-                this.focus_in(window, cx);
+                if this.held().is_some_and(|h| !h.refused) {
+                    this.caret = true;
+                    this.focus_in(window, cx);
+                }
                 cx.notify();
             }
             InputEvent::Blur => this.keep_title(field, window, cx),
+            InputEvent::Change => {
+                if let Some(h) = this.tabs.iter_mut().find(|h| h.refused && h.title.as_ref().is_some_and(|(f, _)| f == field)) {
+                    h.refused = false;
+                    cx.notify();
+                }
+            }
             _ => {}
         });
         self.tabs[i].title = Some((field.clone(), sub));
@@ -903,17 +1015,22 @@ impl MenuNote {
     /// The name in a tab's field goes to the file, as the main window's
     /// (`Shell::keep_title_at`): the note written first, then renamed, and
     /// everything that knows it by its path follows, here and in the main
-    /// window. A line break is a space; a name that cannot be used leaves
-    /// the file as it was.
+    /// window. A line break is a space; a name the file cannot have leaves the
+    /// file as it was, and stays in the field to be mended.
     fn keep_name(&mut self, i: usize, cx: &mut Context<Self>) {
         let Some(h) = self.tabs.get(i) else { return };
-        let Some((field, _)) = &h.title else { return };
+        let Some(field) = h.title.as_ref().map(|(f, _)| f.clone()) else { return };
         let name = crate::shell::one_line(&field.read(cx).value());
         let path = h.path.clone();
         if name.is_empty() || name == vault::title(&path) {
             return;
         }
-        if let Err(e) = self.rename_entry(&path, &name, cx) {
+        let done = self.rename_entry(&path, &name, cx);
+        // By its field: its path is another by now.
+        if let Some(h) = self.tabs.iter_mut().find(|h| h.title.as_ref().is_some_and(|(f, _)| *f == field)) {
+            h.refused = done.is_err();
+        }
+        if let Err(e) = done {
             self.say(crate::shell::name_refused(&path, &name, &e), cx);
         }
     }
@@ -936,13 +1053,22 @@ impl MenuNote {
 
     /// A failure said over the note for a few seconds, as the main window says it.
     fn say(&mut self, words: String, cx: &mut Context<Self>) {
-        let words: SharedString = crate::sys::why(words).into();
-        self.last_notice = Some(words.clone());
-        self.notice = Some((words, Instant::now()));
+        self.notice_of(crate::sys::why(words), None, cx);
+    }
+
+    /// What was put in the trash, with Undo beside it.
+    fn say_gone(&mut self, moves: Vec<(PathBuf, PathBuf)>, cx: &mut Context<Self>) {
+        self.notice_of(crate::file_undo::gone_words(&moves), Some(moves), cx);
+    }
+
+    fn notice_of(&mut self, words: String, undo: Option<Vec<(PathBuf, PathBuf)>>, cx: &mut Context<Self>) {
+        let notice = Notice { words: words.into(), at: Instant::now(), undo };
+        self.last_notice = Some(notice.clone());
+        self.notice = Some(notice);
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(crate::shell::NOTICE_FOR).await;
             let _ = this.update(cx, |n, cx| {
-                if n.notice.as_ref().is_some_and(|(_, at)| at.elapsed() >= crate::shell::NOTICE_FOR) {
+                if n.notice.as_ref().is_some_and(|n| n.at.elapsed() >= crate::shell::NOTICE_FOR) {
                     n.notice = None;
                     cx.notify();
                 }
@@ -955,7 +1081,7 @@ impl MenuNote {
     /// The notice hung over the note's top, in and out as the main window's.
     fn render_notice(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let moving = self.motion.amount("notice", self.notice.is_some(), cx);
-        let words = self.notice.as_ref().map(|(w, _)| w.clone()).or_else(|| moving.and_then(|_| self.last_notice.clone()))?;
+        let Notice { words, undo, .. } = self.notice.clone().or_else(|| moving.and_then(|_| self.last_notice.clone()))?;
         let pill = h_flex()
             .id("menu-note-notice")
             .occlude()
@@ -970,8 +1096,16 @@ impl MenuNote {
             .border_color(theme.border)
             .shadow(crate::widgets::float_shadow(theme))
             .text_size(px(hand(12.5)))
-            .text_color(theme.danger)
-            .child(div().min_w_0().truncate().child(words));
+            .text_color(if undo.is_some() { theme.muted_foreground } else { theme.danger })
+            .when(undo.is_some(), |d| d.gap(px(7.)).child(Icon::default().path("icons/trash.svg").with_size(px(hand(14.))).flex_shrink_0().text_color(theme.muted_foreground)))
+            .child(div().min_w_0().truncate().child(words))
+            .when(undo.is_some(), |d| {
+                d.h(px(36.)).pr(px(6.)).child(small_pill("menu-note-undo", "icons/arrow-back-up.svg", t("Undo"), Press::Quiet, false, theme).ml(px(5.)).on_click(cx.listener(|this, _, window, cx| {
+                    swallow_click(window, cx);
+                    this.notice = None;
+                    this.files_step(false, cx);
+                })))
+            });
         let k = moving.unwrap_or(1.);
         Some(div().absolute().top(px(8.)).left_0().right_0().flex().justify_center().opacity(k).child(pill).children(moving.map(|_| crate::widgets::next_frame())).into_any_element())
     }
@@ -982,7 +1116,8 @@ impl MenuNote {
     fn keep_title(&mut self, field: &Entity<TextareaState>, window: &mut Window, cx: &mut Context<Self>) {
         let Some(i) = self.tabs.iter().position(|h| h.title.as_ref().is_some_and(|(f, _)| f == field)) else { return };
         self.keep_name(i, cx);
-        let name = vault::title(&self.tabs[i].path);
+        let Some(h) = self.tabs.iter().find(|h| h.title.as_ref().is_some_and(|(f, _)| f == field)).filter(|h| !h.refused) else { return };
+        let name = vault::title(&h.path);
         if field.read(cx).value() != name {
             field.update(cx, |f, cx| f.set_value(name, window, cx));
         }
@@ -992,6 +1127,9 @@ impl MenuNote {
     fn drop_title(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some((field, path)) = self.held().and_then(|h| h.title.as_ref().map(|(f, _)| (f.clone(), h.path.clone()))) {
             field.update(cx, |f, cx| f.set_value(vault::title(&path), window, cx));
+        }
+        if let Some(i) = self.shown {
+            self.tabs[i].refused = false;
         }
         self.focus_in(window, cx);
         cx.notify();
@@ -1131,15 +1269,26 @@ impl MenuNote {
     /// it while it is open, its own tab of the note written and closed.
     fn trash_chosen(&mut self, cx: &mut Context<Self>) {
         let Some(path) = self.chosen().map(Path::to_path_buf) else { return };
-        if main_window(move |s, window, cx| s.remove(vec![path.clone()], window, cx), cx) {
+        let me = cx.entity().downgrade();
+        let does = move |s: &mut Shell, window: &mut Window, cx: &mut Context<Shell>| {
+            // Said here, where it was asked.
+            if let Some(moves) = s.take_out(vec![path.clone()], window, cx) {
+                cx.defer(move |cx| drop(me.update(cx, |n, cx| n.say_gone(moves, cx))));
+            }
+        };
+        if main_window(does, cx) {
             return;
         }
         let Some(path) = self.chosen().map(Path::to_path_buf) else { return };
         let paths = [path];
         self.let_go(&paths, cx);
-        let (_, failed) = crate::file_undo::remove(&paths, cx);
+        let (straight, failed) = crate::file_undo::remove(&paths, cx);
         if let Some(why) = failed {
             self.say(tf("It was not moved to the trash: {why}", &[("why", &why.to_string())]), cx);
+        } else if straight > 0 {
+            self.say(t("It went straight to the Trash, and cannot be taken back from here.").to_string(), cx);
+        } else if let Some((_, moves)) = crate::file_undo::next(false, cx) {
+            self.say_gone(crate::file_undo::back(&moves), cx);
         }
         self.read_tree(cx);
         cx.notify();
@@ -1239,6 +1388,16 @@ impl MenuNote {
             self.toggle_tree(cx);
         }
         self.start_note(dir, cx);
+    }
+
+    /// ⌘⇧N, and the landing page's New Folder: in the same place, named in the
+    /// tree.
+    fn new_folder(&mut self, cx: &mut Context<Self>) {
+        let Some(dir) = self.new_dir() else { return };
+        if !self.tree_open {
+            self.toggle_tree(cx);
+        }
+        self.start_folder(dir, cx);
     }
 
     /// The folder a new note or folder goes in: the note showing's, the one
@@ -1758,7 +1917,7 @@ impl MenuNote {
         if self.tabs.is_empty() {
             return div().flex_1().min_w_0().into_any_element();
         }
-        let items: Vec<Item> = self.tabs.iter().map(|h| Item { path: h.path.clone(), title: vault::title(&h.path) }).collect();
+        let items: Vec<Item> = self.tabs.iter().map(|h| Item { path: h.path.clone(), title: vault::title(&h.path), gone: false }).collect();
         // The card less its rim and the row's ends, less the three buttons,
         // the tree's, Open in Onyx and the pin, with the gaps between.
         let row = NOTE_W - 2. - 2. * INSET - 3. * (HEAD_BUTTON + HEAD_GAP);
@@ -1781,8 +1940,8 @@ impl MenuNote {
     }
 
     /// No tab open: the vault's page, the main window's own in the measures of
-    /// this card (`shell/contents.rs`), with its notes alone and New Note over
-    /// its foot. Its title lists the vaults, as the tree's foot does. Its
+    /// this card (`shell/contents.rs`), with its notes alone and New Note and
+    /// New Folder over its foot. Its title lists the vaults, as the tree's foot does. Its
     /// column is as wide as it is beside the tree whether the tree shows or
     /// not, so nothing on it changes as the tree slides.
     fn render_landing(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
@@ -1827,6 +1986,7 @@ impl MenuNote {
             faces: Some(&self.faces),
             covers: self.browse.vault.as_deref().map(|r| crate::folder_look::Covers::of(r, cx)).unwrap_or_default(),
             tools: 0.,
+            gives: 1.,
             drags: None,
             title_at: self.title_at.clone(),
             named: &named,
@@ -1871,12 +2031,17 @@ impl MenuNote {
         }
         let page = front.render(window, cx);
         contents::read_faces(&self.faces, self.browse.vault.as_deref(), || None, |s: &mut Self| s.faces.get_mut(), cx);
-        let ground = contents::card_ground(&theme);
-        let by = crate::widgets::lit("disc-menu-home-new");
-        let new = disc_pill("menu-home-new", "icons/file-plus.svg", t("New Note"), Some("⌘N"), PILL, true, &theme).occlude().bg(crate::widgets::mix(ground, ground.blend(theme.foreground.opacity(0.05)), by)).on_click(cx.listener(|this, _, window, cx| {
-            swallow_click(window, cx);
-            this.new_note(cx);
-        }));
+        // The main window's plate, smaller.
+        let new = make_plate(PILL, &theme)
+            .occlude()
+            .child(make_half("menu-home-note", "icons/file-plus.svg", true, (36., PILL), 15., &theme).managed_tooltip(|window, cx| tip(t("New Note (⌘N)"), window, cx)).on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.new_note(cx);
+            })))
+            .child(make_half("menu-home-folder", "icons/folder-plus.svg", false, (36., PILL), 15., &theme).managed_tooltip(|window, cx| tip(t("New Folder (⌘⇧N)"), window, cx)).on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.new_folder(cx);
+            })));
         div().flex_1().min_w_0().h_full().relative().child(page).child(div().absolute().bottom(px(FOOT)).right(px(col.page - col.left - col.wide)).child(new)).into_any_element()
     }
 
@@ -2405,7 +2570,13 @@ impl Render for MenuNote {
         // The card's foot is rounded; a fade over it rounds the corners
         // that are the card's: the note's left one only with no tree.
         let corner = px(RADIUS - 1.);
+        self.keep_sight(window);
         let title = self.title_field(window, cx);
+        let refused = self.held().is_some_and(|h| h.refused);
+        // An Undo is offered while it is the last thing done.
+        if self.notice.as_ref().and_then(|n| n.undo.as_ref()).is_some_and(|moves| crate::file_undo::next(false, cx).is_none_or(|(_, last)| !crate::file_undo::same(moves, &last))) {
+            self.notice = None;
+        }
         let page_h = px(NOTE_H - 2. - HEAD_H);
         let page = match self.held().map(|h| (h.note.clone(), h.path.clone())) {
             Some((note, path)) => {
@@ -2414,7 +2585,7 @@ impl Render for MenuNote {
                 // it (`Shell::render_note`): in the words' face, bold, a
                 // soft line under it that says it is the name.
                 let title_font = Font { family: self.look.text_family.clone(), features: FontFeatures::default(), fallbacks: self.look.text_fallbacks.clone(), weight: FontWeight::BOLD, style: FontStyle::Normal };
-                let title_px = px(self.look.text_px * onyx_core::rhythm::TITLE);
+                let title_px = px(self.look.text_px * onyx_core::rhythm::TITLE * note.larger(cx));
                 let title_el = match title.filter(|_| !note.locked(cx)) {
                     Some(field) => div()
                         .id("menu-note-title")
@@ -2425,7 +2596,7 @@ impl Render for MenuNote {
                         }))
                         // Not a press beside the words.
                         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                        .child(Textarea::new(&field).appearance(false).bordered(false).flush(true).font(title_font).text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).text_color(theme.foreground).p_0())
+                        .child(Textarea::new(&field).appearance(false).bordered(false).flush(true).font(title_font).text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).text_color(if refused { theme.danger } else { theme.foreground }).p_0())
                         .into_any_element(),
                     None => div().font(title_font).text_size(title_px).line_height(relative(onyx_core::rhythm::TITLE_LINE)).text_color(theme.foreground).child(vault::title(&path)).into_any_element(),
                 };
@@ -2512,6 +2683,7 @@ impl Render for MenuNote {
             .on_action(cx.listener(|this, _: &crate::shell::CloseTab, _, cx| this.close_shown(cx)))
             .on_action(cx.listener(|this, _: &crate::shell::ReopenTab, _, cx| this.reopen_tab(cx)))
             .on_action(cx.listener(|this, _: &crate::shell::NewNote, _, cx| this.new_note(cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::NewFolder, _, cx| this.new_folder(cx)))
             .on_action(cx.listener(|this, _: &crate::shell::Tab1, _, cx| this.go_tab(1, cx)))
             .on_action(cx.listener(|this, _: &crate::shell::Tab2, _, cx| this.go_tab(2, cx)))
             .on_action(cx.listener(|this, _: &crate::shell::Tab3, _, cx| this.go_tab(3, cx)))
@@ -2521,15 +2693,26 @@ impl Render for MenuNote {
             .on_action(cx.listener(|this, _: &crate::shell::Tab7, _, cx| this.go_tab(7, cx)))
             .on_action(cx.listener(|this, _: &crate::shell::Tab8, _, cx| this.go_tab(8, cx)))
             .on_action(cx.listener(|this, _: &crate::shell::Tab9, _, cx| this.go_tab(9, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::NextTab, _, cx| this.step_tab(1, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::PrevTab, _, cx| this.step_tab(-1, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::FindInNote, window, cx| this.find(false, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::ReplaceInNote, window, cx| this.find(true, window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::FindNext, _, cx| this.find_step(1, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::FindPrev, _, cx| this.find_step(-1, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::ZoomIn, window, cx| this.zoom(Some(true), window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::ZoomOut, window, cx| this.zoom(Some(false), window, cx)))
+            .on_action(cx.listener(|this, _: &crate::shell::ZoomReset, window, cx| this.zoom(None, window, cx)))
             .on_action(cx.listener(|this, _: &crate::shell::ToggleSidebar, _, cx| this.toggle_tree(cx)))
             // The files' keys, the main window's, while the keyboard is
             // the window's own, in no words.
             .on_action(cx.listener(|this, _: &TrashNote, window, cx| if this.focus.is_focused(window) { this.trash_chosen(cx) } else { cx.propagate() }))
             .on_action(cx.listener(|this, _: &gpui_component::input::Undo, window, cx| if this.focus.is_focused(window) { this.files_step(false, cx) } else { cx.propagate() }))
             .on_action(cx.listener(|this, _: &gpui_component::input::Redo, window, cx| if this.focus.is_focused(window) { this.files_step(true, cx) } else { cx.propagate() }))
-            // Escape: the menu goes, then a name being given.
-            .on_action(cx.listener(|this, _: &crate::shell::Escape, _window, cx| {
-                if note::escape(_window, cx) {
+            // Escape: what is open goes first (a menu, a question, a name being
+            // given, the find), and with nothing left the panel, as a popover
+            // does, but one that is pinned.
+            .on_action(cx.listener(|this, _: &crate::shell::Escape, window, cx| {
+                if note::escape(window, cx) {
                     return cx.notify();
                 }
                 if this.menus.open.is_some() {
@@ -2538,6 +2721,16 @@ impl Render for MenuNote {
                     cx.notify();
                 } else if this.browse.naming.is_some() {
                     this.cancel_naming(cx);
+                } else if this.folder_look.is_some() {
+                    cx.propagate();
+                } else if let Some(note) = this.held().map(|h| h.note.clone()).filter(|n| n.finding(cx)) {
+                    note.find_ends(window, cx);
+                    cx.notify();
+                } else if this.held().is_some_and(|h| h.refused) {
+                    // A name that could not be the file's, left in its field.
+                    this.drop_title(window, cx);
+                } else if !this.pinned {
+                    this.close(cx);
                 } else {
                     cx.propagate();
                 }
@@ -2666,7 +2859,7 @@ fn known_vaults() -> Vec<PathBuf> {
 }
 
 fn vault_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string())
+    vault::shown_name(path).unwrap_or_else(|| path.display().to_string())
 }
 
 // -- reached from the main window ------------------------------------------------

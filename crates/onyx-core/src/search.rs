@@ -52,7 +52,7 @@ pub fn search(root: &Path, query: &str, per_note: usize) -> Results {
     }
     for path in vault::notes(root) {
         let title = vault::title(&path);
-        let in_title = !find_all(&title, q).is_empty();
+        let in_title = !find_all(&title, &vault::as_typed(q)).is_empty();
         let text = vault::read(&path).unwrap_or_default();
         let found = find_all(&text, q);
         if !in_title && found.is_empty() {

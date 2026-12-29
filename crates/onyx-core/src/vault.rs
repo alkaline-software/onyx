@@ -21,7 +21,7 @@ const HIDDEN: &[&str] = &[".obsidian", ".onyx", ".trash", ".git"];
 /// A folder or a note in the tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Entry {
-    /// The name as the file manager shows it: a note without its extension.
+    /// The name as it reads (`as_typed`): a note's without its extension.
     pub name: String,
     pub path: PathBuf,
     pub dir: bool,
@@ -70,9 +70,52 @@ pub fn is_note(path: &Path) -> bool {
     path.extension().and_then(|e| e.to_str()).is_some_and(|e| NOTE_EXTS.iter().any(|n| n.eq_ignore_ascii_case(e)))
 }
 
-/// A note's name as the tree shows it: the file's stem.
+/// A note's name as it reads: the file's stem, with the characters it was typed
+/// with (`as_name`).
 pub fn title(path: &Path) -> String {
+    as_typed(&stem(path))
+}
+
+/// The file's stem as the disk has it: what a link to it is written with, and
+/// is matched by.
+pub fn stem(path: &Path) -> String {
     path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default()
+}
+
+/// A folder's or a file's whole name, as it reads.
+pub fn shown_name(path: &Path) -> Option<String> {
+    path.file_name().map(|n| as_typed(&n.to_string_lossy()))
+}
+
+/// What a file's name may not have, and the character that looks the same and
+/// that it may: a slash parts folders, the Finder shows a colon as a slash (and
+/// Windows, where a vault may be read too, takes neither it nor a backslash).
+const ALIKE: [(char, char); 3] = [('/', '\u{29f8}'), (':', '\u{a789}'), ('\\', '\u{29f5}')];
+
+/// A dot at a name's start hides the file, from the tree as from the Finder.
+const DOT: (char, char) = ('.', '\u{2024}');
+
+fn no_name() -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidInput, "a name is one or more characters")
+}
+
+/// A name as a file has it, from the one typed: "9/12" stays "9/12" to read,
+/// its slash another character. Every way of naming a note, a folder, a vault
+/// and an asset goes through here. Refused when nothing is left of it.
+pub fn as_name(typed: &str) -> io::Result<String> {
+    let name: String = typed.trim().chars().filter(|c| !c.is_control()).enumerate().map(|(i, c)| if i == 0 && c == DOT.0 { DOT.1 } else { ALIKE.iter().find(|(from, _)| *from == c).map_or(c, |(_, to)| *to) }).collect();
+    if name.is_empty() { Err(no_name()) } else { Ok(name) }
+}
+
+/// A name as it is typed: what `as_name` put in it back as the plain
+/// characters, for a search and for a link written by hand.
+pub fn as_typed(name: &str) -> String {
+    name.chars().enumerate().map(|(i, c)| if i == 0 && c == DOT.1 { DOT.0 } else { ALIKE.iter().find(|(_, to)| *to == c).map_or(c, |(from, _)| *from) }).collect()
+}
+
+/// Whether a name was refused for its length, by the disk.
+pub fn too_long(e: &io::Error) -> bool {
+    e.raw_os_error() == Some(if cfg!(windows) { 206 } else if cfg!(target_vendor = "apple") { 63 } else { 36 })
 }
 
 /// The vault's tree: folders first, then notes, each in the order the
@@ -98,7 +141,7 @@ fn children(dir: &Path) -> Vec<Entry> {
         }
         let is_dir = entry.file_type().map(|t| t.is_dir()).unwrap_or(false);
         if is_dir {
-            out.push(Entry { name, path: path.clone(), dir: true, children: children(&path) });
+            out.push(Entry { name: as_typed(&name), path: path.clone(), dir: true, children: children(&path) });
         } else if is_note(&path) {
             out.push(Entry { name: title(&path), path, dir: false, children: Vec::new() });
         }
@@ -300,9 +343,18 @@ pub(crate) fn free_name(dir: &Path, stem: &str, ext: Option<&str>) -> PathBuf {
 /// A new, empty note in `dir`, named `stem` or the first free name after it.
 pub fn new_note(dir: &Path, stem: &str) -> io::Result<PathBuf> {
     fs::create_dir_all(dir)?;
-    let path = free_name(dir, stem, Some(NOTE_EXTS[0]));
+    let path = free_name(dir, &as_name(stem)?, Some(NOTE_EXTS[0]));
     write(&path, "")?;
     Ok(path)
+}
+
+/// The note a wikilink to none of them names, made: in the folder the link
+/// gives where the vault has it, else at the vault's top, by all of the link.
+pub fn new_linked(root: &Path, name: &str) -> io::Result<PathBuf> {
+    match name.rsplit_once('/') {
+        Some((dir, stem)) if !dir.is_empty() && !stem.trim().is_empty() && root.join(dir).is_dir() => new_note(&root.join(dir), stem),
+        _ => new_note(root, name),
+    }
 }
 
 /// The first name free in `dir` for a new note (`stem`, `stem 1`…) or
@@ -314,13 +366,9 @@ pub fn free_stem(dir: &Path, stem: &str, folder: bool) -> String {
 
 /// A note or a folder made in `dir` under the name typed for it: a note
 /// takes `.md` unless the name has a note's extension. Refused when the
-/// name is empty, has a separator, or is taken, so nothing is written
-/// over and nothing is named other than as asked.
+/// name is empty or taken, so nothing is written over.
 pub fn create(dir: &Path, name: &str, folder: bool) -> io::Result<PathBuf> {
-    let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a name is one or more characters with no slash"));
-    }
+    let name = &as_name(name)?;
     let path = if folder || is_note(Path::new(name)) { dir.join(name) } else { dir.join(format!("{name}.{}", NOTE_EXTS[0])) };
     if path.exists() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "an entry of that name is there already"));
@@ -420,15 +468,11 @@ fn holds_vaults(dir: &Path) -> bool {
 }
 
 /// A new vault: a folder named `name` in `parent`, made along with the
-/// folders above it. The name is refused when empty or with a path
-/// separator; a folder of that name that is there already becomes the
+/// folders above it. The name is refused when empty; a folder of that name that is there already becomes the
 /// vault as it is, so a folder synced from elsewhere is not refused, but
 /// a file of that name is.
 pub fn new_vault(parent: &Path, name: &str) -> io::Result<PathBuf> {
-    let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a name is one or more characters with no slash"));
-    }
+    let name = &as_name(name)?;
     let path = parent.join(name);
     if path.is_file() {
         return Err(io::Error::new(io::ErrorKind::AlreadyExists, "a file of that name is there already"));
@@ -438,14 +482,11 @@ pub fn new_vault(parent: &Path, name: &str) -> io::Result<PathBuf> {
 }
 
 /// Where a note or a folder goes by a new name, in place: a note keeps its
-/// extension; the name is refused when empty, when it has a path separator, or
-/// when an entry of that name is there already. The links to it follow as it
+/// extension; the name is refused when empty, or when an entry of that name is
+/// there already. The links to it follow as it
 /// goes (`links::carry`).
 pub fn renamed(path: &Path, name: &str) -> io::Result<PathBuf> {
-    let name = name.trim();
-    if name.is_empty() || name.contains('/') || name.contains('\\') {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a name is one or more characters with no slash"));
-    }
+    let name = &as_name(name)?;
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent"))?;
     let target = if path.is_dir() {
         parent.join(name)
@@ -536,10 +577,10 @@ fn resolve_link_in(root: &Path, from: &Path, link: &str, notes_of: &mut dyn FnMu
         return None;
     }
     let (dir_part, stem) = (target.rsplit_once('/').map(|(d, _)| d), stem_of(link));
-    let matches = |p: &Path| title(p).eq_ignore_ascii_case(stem);
+    let matches = |p: &Path| self::stem(p).eq_ignore_ascii_case(stem);
     if let Some(dir) = dir_part {
         let base = root.join(dir);
-        return NOTE_EXTS.iter().map(|e| base.join(format!("{stem}.{e}"))).find(|p| there(p));
+        return NOTE_EXTS.iter().map(|e| base.join(format!("{stem}.{e}"))).find(|p| there(p)).or_else(|| linked_as_typed(root, target, notes_of, there));
     }
     let here = from.parent().unwrap_or(root);
     for ext in NOTE_EXTS {
@@ -549,7 +590,31 @@ fn resolve_link_in(root: &Path, from: &Path, link: &str, notes_of: &mut dyn FnMu
         }
     }
     let found = notes_of();
-    found.iter().filter(|p| matches(p)).min_by(|a, b| a.components().count().cmp(&b.components().count()).then_with(|| tree_cmp(a, b))).cloned()
+    nearest(found.iter().filter(|p| matches(p))).or_else(|| linked_as_typed(root, target, notes_of, there))
+}
+
+/// Of notes of one name the one the shortest path leads to.
+fn nearest<'a>(notes: impl Iterator<Item = &'a PathBuf>) -> Option<PathBuf> {
+    notes.min_by(|a, b| a.components().count().cmp(&b.components().count()).then_with(|| tree_cmp(a, b))).cloned()
+}
+
+/// The note a link names by what a person types, `[[9/12 meeting]]`, where the
+/// file has another character in the slash's place (`as_name`): in the folder
+/// the front of the link gives, or by the whole of it anywhere in the vault.
+fn linked_as_typed(root: &Path, target: &str, notes_of: &mut dyn FnMut() -> std::sync::Arc<Vec<PathBuf>>, there: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
+    if !target.starts_with(DOT.0) && !target.contains(ALIKE.map(|(from, _)| from)) {
+        return None;
+    }
+    let file = |dir: &Path, name: &str| {
+        let name = as_name(name).ok()?;
+        NOTE_EXTS.iter().map(|e| dir.join(format!("{name}.{e}"))).find(|p| there(p))
+    };
+    let target = bare(target);
+    let parted = target.rmatch_indices('/').filter(|(at, _)| *at > 0).find_map(|(at, _)| file(&root.join(&target[..at]), &target[at + 1..]));
+    parted.or_else(|| {
+        let name = as_name(target).ok()?;
+        nearest(notes_of().iter().filter(|p| stem(p).eq_ignore_ascii_case(&name)))
+    })
 }
 
 /// Which of two paths the tree has first, so of two notes of one name as deep
@@ -794,7 +859,7 @@ impl Named {
     pub(crate) fn of(files: Vec<PathBuf>) -> Self {
         let mut titles: std::collections::HashMap<String, Vec<PathBuf>> = Default::default();
         for note in files.iter().filter(|f| is_note(f)) {
-            titles.entry(title(note).to_ascii_lowercase()).or_default().push(note.clone());
+            titles.entry(stem(note).to_ascii_lowercase()).or_default().push(note.clone());
         }
         Self { names: ByName::of_files(files.iter().cloned()), titles: titles.into_iter().map(|(t, notes)| (t, notes.into())).collect(), files }
     }
@@ -810,14 +875,22 @@ pub fn find_named(root: &Path, from: &Path, link: &str, vault: impl Fn() -> std:
 /// its name only where the link is a wikilink.
 pub(crate) fn find_named_in(root: &Path, from: &Path, link: &str, wiki: bool, vault: impl Fn() -> std::sync::Arc<Named>, there: &dyn Fn(&Path) -> bool) -> Option<PathBuf> {
     find_file_in(Some(root), from, link, &mut || vault().names.of(link), there)
-        .or_else(|| wiki.then(|| resolve_link_in(root, from, link, &mut || vault().titles.get(&stem_of(link).to_ascii_lowercase()).cloned().unwrap_or_default(), there)).flatten())
+        .or_else(|| wiki.then(|| {
+            let titled = |name: &str| vault().titles.get(&name.to_ascii_lowercase()).cloned();
+            // Or by all of the link, where its slash is in the name.
+            resolve_link_in(root, from, link, &mut || titled(stem_of(link)).or_else(|| titled(&as_name(bare(named(link, &['#', '|']))).ok()?)).unwrap_or_default(), there)
+        }).flatten())
 }
 
 /// The note's name a link has, less its folders and its extension.
 fn stem_of(link: &str) -> &str {
     let target = named(link, &['#', '|']);
-    let stem = target.rsplit_once('/').map_or(target, |(_, s)| s);
-    stem.strip_suffix(".md").or_else(|| stem.strip_suffix(".markdown")).unwrap_or(stem)
+    bare(target.rsplit_once('/').map_or(target, |(_, s)| s))
+}
+
+/// A note's name less its extension.
+fn bare(name: &str) -> &str {
+    name.strip_suffix(".md").or_else(|| name.strip_suffix(".markdown")).unwrap_or(name)
 }
 
 /// What a link names, less what comes after the first of `ends`: a
@@ -1047,7 +1120,7 @@ impl<'a> Relink<'a> {
             while let Some(p) = stack.pop() {
                 if let Some(n) = p.file_name().map(|n| n.to_string_lossy().to_string()) {
                     names.insert(n.to_lowercase());
-                    names.insert(title(&p).to_lowercase());
+                    names.insert(stem(&p).to_lowercase());
                 }
                 if p.is_dir() {
                     stack.extend(fs::read_dir(&p).into_iter().flatten().flatten().map(|e| e.path()));
@@ -1087,7 +1160,7 @@ impl<'a> Relink<'a> {
         let part: fn(&str) -> String = if raw || wiki { |p| p.to_string() } else { encoded };
         // A wikilink to a note may leave its extension out, and keeps it out.
         let bare_note = wiki && is_note(new) && Path::new(path).extension().is_none();
-        let name_of = |p: &Path| if bare_note { title(p) } else { p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+        let name_of = |p: &Path| if bare_note { stem(p) } else { p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
         let parted = paths && !wiki && old.parent() == note.parent() && new.parent() != moved_note.parent();
         let written = if !path.contains('/') && !parted {
             if old.file_name() == new.file_name() {
@@ -1434,15 +1507,13 @@ pub(crate) fn lexical(path: &Path) -> PathBuf {
 }
 
 /// Where an asset goes by a new name: beside itself, keeping its
-/// extension, refused when empty, an extension alone, with a slash, or
-/// taken.
+/// extension, refused when empty, an extension alone, or taken.
 pub fn asset_renamed(path: &Path, name: &str) -> io::Result<PathBuf> {
     let parent = path.parent().ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no parent"))?;
-    let name = name.trim();
-    let bare = path.extension().is_some_and(|e| name.strip_prefix('.').is_some_and(|n| n.eq_ignore_ascii_case(&e.to_string_lossy())));
-    if name.is_empty() || bare || name.contains('/') || name.contains('\\') {
-        return Err(io::Error::new(io::ErrorKind::InvalidInput, "a name is one or more characters with no slash"));
+    if path.extension().is_some_and(|e| name.trim().strip_prefix('.').is_some_and(|n| n.eq_ignore_ascii_case(&e.to_string_lossy()))) {
+        return Err(no_name());
     }
+    let name = &as_name(name)?;
     let new = match path.extension().and_then(|e| e.to_str()) {
         Some(ext) if !name.to_lowercase().ends_with(&format!(".{}", ext.to_lowercase())) => parent.join(format!("{name}.{ext}")),
         _ => parent.join(name),

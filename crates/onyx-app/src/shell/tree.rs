@@ -76,6 +76,15 @@ impl Render for TreeDrag {
     }
 }
 
+/// Where a list `view` tall and scrolled to `top` goes to for a row at `y`, `h`
+/// tall, to be read whole, clear of the fades at its ends: nowhere where it is.
+pub(crate) fn scrolled_to(y: f32, h: f32, top: f32, view: f32) -> Option<f32> {
+    let edge = f32::from(super::FADE_H).min(((view - h) / 2.).max(0.));
+    let to = if y - edge < top { y - edge } else if y + h + edge > top + view { y + h + edge - view } else { return None };
+    let to = to.max(0.);
+    (to != top).then_some(to)
+}
+
 /// A rectangle being dragged over the rows: where it began and where the
 /// pointer is, in the list's own height from its top, and whether the
 /// press has moved far enough to be a drag and not a click.
@@ -262,6 +271,54 @@ impl Shell {
         }
     }
 
+    /// Where what shows is, shown in the sidebar, however it came forward (a
+    /// link, the search, a tab, a card on the page, a note just made): the card
+    /// it is in turned to, the folders it is in open, its row in view. A sidebar
+    /// folded away stays so, and has it as it is opened (`sight_again`).
+    pub(super) fn bring_in_sight(&mut self, path: &Path, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(root) = self.vault_root().filter(|r| path.starts_with(r)).map(Path::to_path_buf) else { return };
+        if !vault::is_note(path) {
+            if path.starts_with(vault::own(&root)) {
+                self.set_side_view(super::SideView::Assets, window, cx);
+                self.want_asset(path, cx);
+            }
+            return;
+        }
+        self.set_side_view(super::SideView::Notes, window, cx);
+        self.unfold_to(path);
+        self.keep_path_in_sight(path);
+        self.sight_again(cx);
+    }
+
+    /// The folders over an entry open, so its row is there.
+    pub(super) fn unfold_to(&mut self, path: &Path) {
+        let Some(v) = self.vault.as_mut() else { return };
+        for dir in path.ancestors().skip(1).take_while(|d| *d != v.root && d.starts_with(&v.root)) {
+            v.unfolded.insert(dir.to_path_buf());
+        }
+    }
+
+    /// The same for as long as the sidebar takes to be as it will: opened, or
+    /// turned to its other card, or with the folders over the row still opening,
+    /// it has no room yet to scroll as far as the row (`keep_sight`).
+    pub(super) fn sight_again(&mut self, cx: &mut Context<Self>) {
+        self.sight = Some(std::time::Instant::now());
+        cx.notify();
+    }
+
+    /// Asked as each frame is built.
+    pub(super) fn keep_sight(&mut self, window: &mut Window) {
+        let Some(at) = self.sight else { return };
+        if let Some(shown) = self.shown.clone() {
+            self.keep_path_in_sight(&shown);
+        }
+        if at.elapsed() > crate::widgets::SLIDE + std::time::Duration::from_millis(80) {
+            self.sight = None;
+        } else {
+            window.request_animation_frame();
+        }
+    }
+
     /// The row the keys stand on kept in sight.
     fn scroll_to_cursor(&self, ix: usize) {
         let view = f32::from(self.side_scroll.bounds().size.height);
@@ -270,7 +327,7 @@ impl Shell {
         }
         let top = -f32::from(self.side_scroll.offset().y);
         let (y, h) = (ix as f32 * tree_row_h() + super::LIST_TOP, tree_row_h());
-        let to = if y < top { y } else if y + h > top + view - 12. { y + h - view + 12. } else { return };
+        let Some(to) = scrolled_to(y, h, top, view) else { return };
         self.side_scroll.set_offset(point(px(0.), px(-to.max(0.))));
     }
 
@@ -317,7 +374,7 @@ impl Shell {
 
     /// What the tree's keys and menus act on: the rows chosen, or the note
     /// showing.
-    fn tree_targets(&self) -> Vec<PathBuf> {
+    pub(super) fn tree_targets(&self) -> Vec<PathBuf> {
         if self.choice.marked.is_empty() { self.shown.iter().filter(|s| vault::is_note(s)).cloned().collect() } else { self.choice.marked.clone() }
     }
 
@@ -347,6 +404,7 @@ impl Shell {
         let all = self.tree_targets();
         let tops: Vec<PathBuf> = all.iter().filter(|p| !all.iter().any(|o| o != *p && p.starts_with(o))).cloned().collect();
         self.remove(tops, window, cx);
+        self.keys_to_files(window, cx);
         self.choice.cut.clear();
         cx.notify();
     }
@@ -358,13 +416,36 @@ impl Shell {
     /// (`file_undo::remove`), so ⌘Z puts it back as it was, and reaches
     /// the system's trash once that key can no longer.
     pub(crate) fn remove(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(moves) = self.take_out(paths, window, cx) {
+            self.offer_undo(crate::file_undo::gone_words(&moves), "icons/trash.svg", moves, cx);
+        }
+    }
+
+    /// What was just done to the files said for a moment, with Undo beside it,
+    /// under a finger as under a pointer.
+    pub(super) fn offer_undo(&mut self, words: String, icon: &'static str, moves: Vec<(PathBuf, PathBuf)>, cx: &mut Context<Self>) {
+        let notice = super::Notice::quiet(words, icon);
+        self.notice_of(super::Notice { ask: Some(super::Ask::Undo(moves)), ..notice }, cx);
+    }
+
+    /// The keyboard to the files: to the tree where it shows, or the window's
+    /// own. ⌘Z is the files' there, and in a note's words the words'.
+    pub(super) fn keys_to_files(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let tree = self.sidebar_open && !self.compact && !self.hand_home() && self.side_view == super::SideView::Notes;
+        window.focus(if tree { &self.tree_focus } else { &self.focus }, cx);
+    }
+
+    /// The removal itself, saying only what went wrong: the moves it was, where
+    /// all of it can be put back.
+    pub(crate) fn take_out(&mut self, paths: Vec<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Option<Vec<(PathBuf, PathBuf)>> {
         let root = self.vault_root().map(Path::to_path_buf);
         let paths: Vec<PathBuf> = paths.into_iter().filter(|p| root.as_deref() != Some(p.as_path())).collect();
         if paths.is_empty() {
-            return;
+            return None;
         }
         self.let_go(&paths, window, cx);
         let (straight, failed) = file_undo::remove(&paths, cx);
+        let whole = straight == 0 && failed.is_none();
         if let Some(e) = failed {
             self.say(tf("It was not moved to the trash: {why}", &[("why", &e)]), cx);
         } else if straight > 0 {
@@ -376,6 +457,7 @@ impl Shell {
         crate::menubar::files_changed(cx);
         self.save_ui(window);
         cx.notify();
+        file_undo::next(false, cx).filter(|_| whole).map(|(_, moves)| file_undo::back(&moves))
     }
 
     /// The tabs of what is on its way out, written and closed, here and in
@@ -465,14 +547,8 @@ impl Shell {
     /// was open as it left the vault is open again, the one that showing.
     pub(super) fn arrived(&mut self, here: &[PathBuf], back: bool, window: &mut Window, cx: &mut Context<Self>) {
         let Some(first) = here.first().cloned() else { return };
-        if let Some(v) = self.vault.as_mut() {
-            for path in here {
-                let mut up = path.parent();
-                while let Some(dir) = up.filter(|d| *d != v.root && d.starts_with(&v.root)) {
-                    v.unfolded.insert(dir.to_path_buf());
-                    up = dir.parent();
-                }
-            }
+        for path in here {
+            self.unfold_to(path);
         }
         if back {
             let (mut open, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.gone_tabs).into_iter().partition(|(p, _, _)| here.iter().any(|h| p.starts_with(h)));
@@ -588,12 +664,19 @@ impl Shell {
 
     /// Rows moved into a folder, and every link with them, written down
     /// so ⌘Z takes the move back.
-    pub(crate) fn move_items(&mut self, items: Vec<PathBuf>, into: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
-        match self.move_quietly(items, into, window, cx) {
-            Ok(moves) => file_undo::record(Kind::Moved, moves, cx),
-            Err(e) => self.say(tf("Nothing was moved: {why}", &[("why", &e)]), cx),
-        }
+    pub(crate) fn move_items(&mut self, items: Vec<PathBuf>, into: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Vec<(PathBuf, PathBuf)> {
+        let moved = match self.move_quietly(items, into, window, cx) {
+            Ok(moves) => {
+                file_undo::record(Kind::Moved, moves.clone(), cx);
+                moves
+            }
+            Err(e) => {
+                self.say(tf("Nothing was moved: {why}", &[("why", &e)]), cx);
+                Vec::new()
+            }
+        };
         cx.notify();
+        moved
     }
 
     /// The move itself, and every link with it (`links`), with nothing
@@ -679,6 +762,7 @@ impl Shell {
     pub(crate) fn show_marked_menu(&mut self, at: Point<Pixels>, cx: &mut Context<Self>) {
         let n = self.choice.marked.len();
         let entries = vec![
+            Entry::choice("move", "icons/arrow-bar-to-right.svg", t("Move to Folder…")),
             Entry::choice("cut", "icons/scissors.svg", t("Cut")),
             Entry::choice("copy-paths", "icons/link.svg", t("Copy Paths")),
             Entry::Rule,
@@ -690,6 +774,7 @@ impl Shell {
 
     pub(crate) fn marked_pick(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         match id {
+            "move" => self.ask_move(self.choice.marked.clone(), window, cx),
             "cut" => self.choice.cut = self.choice.marked.clone(),
             "copy-paths" => crate::widgets::to_clipboard(self.choice.marked.iter().map(|p| p.to_string_lossy().to_string()).collect::<Vec<_>>().join("\n"), cx),
             "trash" => self.trash_chosen(window, cx),
@@ -702,5 +787,22 @@ impl Shell {
     /// the room around the rows, which means the vault's top).
     pub(crate) fn tree_drop(&mut self, drag: &TreeDrag, into: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
         self.move_items(drag.0.to_vec(), into, window, cx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::scrolled_to;
+    use core::prelude::v1::test;
+
+    #[test]
+    fn a_row_is_brought_clear_of_the_fades_and_one_in_view_moves_nothing() {
+        let edge = f32::from(super::super::FADE_H);
+        assert_eq!(scrolled_to(300., 30., 200., 400.), None);
+        assert_eq!(scrolled_to(200., 30., 200., 400.), Some(200. - edge));
+        assert_eq!(scrolled_to(580., 30., 200., 400.), Some(580. + 30. + edge - 400.));
+        // At the list's head there is nothing above to be clear of.
+        assert_eq!(scrolled_to(0., 30., 0., 400.), None);
+        assert_eq!(scrolled_to(0., 30., 90., 400.), Some(0.));
     }
 }

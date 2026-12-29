@@ -120,8 +120,18 @@ impl Render for SettingsView {
 
 /// Show the settings: the window comes forward, or opens, centered as a
 /// Mac's settings window opens.
-pub fn open(shell: WeakEntity<Shell>, cx: &mut App) {
+pub fn open(shell: WeakEntity<Shell>, section: Option<&'static str>, cx: &mut App) {
     let Some(s) = shell.upgrade() else { return };
+    // Each time from the first section, unless what was pressed is of another:
+    // open already, they stay at the one being read.
+    s.update(cx, |s, cx| {
+        let up = s.settings_in || s.settings.is_some_and(|h| cx.windows().contains(&h));
+        if section.is_some() || !up {
+            s.settings_section = section.unwrap_or(SECTIONS[0].0);
+            s.settings_scroll.set_offset(point(px(0.), px(0.)));
+            cx.notify();
+        }
+    });
     // One window on an iPhone and an iPad: a sheet of the main one.
     if cfg!(target_os = "ios") {
         let Some(main) = cx.try_global::<crate::MainShell>().map(|m| m.1) else { return };
@@ -187,9 +197,18 @@ pub fn open(shell: WeakEntity<Shell>, cx: &mut App) {
     }
 }
 
-/// The languages a note can be checked in: the key `check::LANGUAGES`
-/// has, the flag, and the name.
-const WRITING: &[(&str, &str, &str)] = &[("en-US", "icons/flags/us.svg", phrase("English (US)")), ("en-GB", "icons/flags/gb.svg", phrase("English (UK)")), ("es", "icons/flags/es.svg", phrase("Spanish")), ("fr", "icons/flags/fr.svg", phrase("French")), ("de", "icons/flags/de.svg", phrase("German"))];
+/// What stands by a language a note can be checked in: its flag, and none's for
+/// the one told from the text.
+fn writing_mark(key: &str) -> &'static str {
+    match key {
+        "en-GB" => "icons/flags/gb.svg",
+        "es" => "icons/flags/es.svg",
+        "fr" => "icons/flags/fr.svg",
+        "de" => "icons/flags/de.svg",
+        "en-US" => "icons/flags/us.svg",
+        _ => "icons/language.svg",
+    }
+}
 
 impl Shell {
     /// The settings as a sheet of this window, where there is no second
@@ -199,7 +218,6 @@ impl Shell {
             self.make_font_query(window, cx);
             self.make_name_input(window, cx);
             self.settings_in = true;
-            self.settings_section = section_named(self.settings_section);
         }
         window.focus(&self.settings_own, cx);
         cx.notify();
@@ -426,7 +444,7 @@ impl Shell {
     }
 
     /// A section chosen, in the rail or in a compact window's row.
-    fn go_section(&mut self, key: &'static str, window: &mut Window, cx: &mut Context<Self>) {
+    fn go_section(&mut self, key: &'static str, _: &mut Window, cx: &mut Context<Self>) {
         if self.settings_section != key {
             self.settings_section = key;
             self.stop_recording(cx);
@@ -435,7 +453,6 @@ impl Shell {
             }
             self.settings_scroll.set_offset(point(px(0.), px(0.)));
             self.menus.close(cx);
-            self.save_section(window, cx);
         }
         cx.notify();
     }
@@ -1595,6 +1612,7 @@ impl Shell {
     /// composer gives it. English is read here, for grammar too; the others
     /// are the system's spelling (`crates/file-view/docs/editor.md`).
     fn writing_rows(&mut self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        use file_core::check;
         let theme = cx.theme().clone();
         let on = self.cfg.editor.check_writing;
         let check = self.motion.switch(
@@ -1608,14 +1626,18 @@ impl Shell {
             }),
             cx,
         );
-        let chosen = self.cfg.editor.writing_language.clone();
-        let (_, flag, name) = WRITING.iter().find(|(key, _, _)| *key == chosen).copied().unwrap_or(WRITING[0]);
-        let language = list_field("writing-pill", img(flag).w(px(17.)).h(px(hand(12.))).flex_shrink_0().into_any_element(), t(name), &theme)
+        let chosen = check::choice(&self.cfg.editor.check_language);
+        let name = check::choices().find(|(key, _)| *key == chosen).map_or(check::AUTO.1, |(_, name)| name);
+        let mark = match chosen == check::AUTO.0 {
+            true => Icon::default().path(writing_mark(chosen)).size(px(hand(15.))).flex_shrink_0().text_color(theme.muted_foreground).into_any_element(),
+            false => img(writing_mark(chosen)).w(px(17.)).h(px(hand(12.))).flex_shrink_0().into_any_element(),
+        };
+        let language = list_field("writing-pill", mark, t(name), &theme)
             .w(control_w())
             .child(crate::widgets::anchor(&self.anchors, "writing-pill"))
             .on_click(cx.listener(move |this, ev: &ClickEvent, _, cx| {
-                let chosen = this.cfg.editor.writing_language.clone();
-                let entries = WRITING.iter().map(|(key, flag, name)| Entry::Choice { id: (*key).into(), icon: flag, label: t(name).into(), picture: true, chosen: chosen == *key }).collect();
+                let chosen = check::choice(&this.cfg.editor.check_language);
+                let entries = check::choices().map(|(key, name)| Entry::Choice { id: key.into(), icon: writing_mark(key), label: t(name).into(), picture: key != check::AUTO.0, chosen: chosen == key }).collect();
                 match this.anchors.borrow().get("writing-pill").copied() {
                     Some(b) => this.menus.show_under("writing-language", b, entries),
                     None => this.menus.show("writing-language", ev.position(), entries),
@@ -1912,8 +1934,8 @@ impl Shell {
     fn settings_pick(&mut self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
         if what == "writing-language" {
             let code = id.to_string();
-            self.cfg.editor.writing_language = code.clone();
-            self.keep(|c| c.editor.writing_language = code, cx);
+            self.cfg.editor.check_language = code.clone();
+            self.keep(|c| c.editor.check_language = code, cx);
             self.push_writing(cx);
             self.menus.close(cx);
             cx.notify();
@@ -1944,12 +1966,6 @@ impl Shell {
         cx.notify();
     }
 
-    fn save_section(&self, _window: &mut Window, cx: &mut Context<Self>) {
-        let mut ui = crate::ui_state::UiState::load();
-        ui.settings_section = Some(self.settings_section.to_string());
-        ui.save_later();
-        let _ = cx;
-    }
 }
 
 /// A field that drops its choices under it, `key` its id and its light's.

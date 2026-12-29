@@ -236,7 +236,7 @@ fn is_svg(path: &Path) -> bool {
 }
 
 fn name_of(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    vault::shown_name(path).unwrap_or_default()
 }
 
 /// A type's name over its files. A format's own name is the same in every
@@ -392,7 +392,7 @@ impl Shell {
             }
         }
         let mut y = super::LIST_TOP;
-        let mut first = None;
+        let mut first: Option<(f32, f32)> = None;
         for (shelf, files) in self.library.shelves() {
             let shelf = *shelf;
             y += tree_row_h();
@@ -400,18 +400,30 @@ impl Shell {
                 continue;
             }
             for (p, of) in files {
+                let h = if *of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
                 if want.iter().any(|w| w == p) {
-                    first.get_or_insert(y);
+                    first.get_or_insert((y, h));
                 }
-                y += if *of == FileType::Picture { PICTURE_ROW_H } else { tree_row_h() };
+                y += h;
             }
         }
-        if let Some(at) = first {
+        // In sight already, the list stays where it is.
+        let (from, view) = (-f32::from(self.library.scroll.offset().y), f32::from(self.library.scroll.bounds().size.height));
+        if let Some((at, _)) = first.filter(|(y, h)| view <= 0. || *y < from || y + h > from + view - 12.) {
             self.library.scroll.set_offset(point(px(0.), px(-(at - tree_row_h() * 2.).max(0.))));
         }
         match want.as_slice() {
             [one] => self.choose(one, cx),
             _ => self.choice.marked = want,
+        }
+    }
+
+    /// One of the vault's files in sight in the card: at once where the list has
+    /// it, and else as it is read.
+    pub(super) fn want_asset(&mut self, path: &Path, cx: &mut Context<Self>) {
+        self.library.want = vec![path.to_path_buf()];
+        if self.library.paths().any(|p| p == path) {
+            self.assets_wanted(cx);
         }
     }
 
@@ -1114,6 +1126,10 @@ impl Shell {
             "reveal" => crate::sys::reveal(&path),
             #[cfg(target_os = "ios")]
             "share" => self.share(path, window, cx),
+            "copy-image" => match file_view::pictures::for_clipboard(&path) {
+                Some(picture) => cx.write_to_clipboard(gpui::ClipboardItem::new_image(&picture)),
+                None => self.say(t("This picture could not be read.").to_string(), cx),
+            },
             // The link a note would write for it, from the note showing.
             "copy-link" => {
                 let from = self.shown.clone().filter(|p| vault::is_note(p)).or_else(|| self.vault_root().map(|r| r.join("note.md"))).unwrap_or_default();
@@ -1140,11 +1156,11 @@ impl Shell {
         let ground = page_ground(cx.theme());
         let note = Note::open_file(&path, self.set_of(), ground, window, cx);
         let sub = Self::listen(&note, cx);
-        let (title, title_sub) = self.make_title(&path, window, cx);
+        let title = self.make_title(&path, window, cx);
         if let Some(note) = self.shown.clone().filter(|s| vault::is_note(s)) {
             self.opened_from.insert(path.clone(), note);
         }
-        self.tabs.push(Tab { path: path.clone(), note, title, _sub: sub, _title_sub: title_sub });
+        self.tabs.push(Tab::new(path.clone(), note, title, sub));
         self.closed_tabs.retain(|c| *c != path);
         self.sort_tabs();
         self.show_tab(&path, window, cx);
@@ -1274,7 +1290,7 @@ pub(crate) fn forget_vault(root: &Path) {
 }
 
 pub(crate) fn vault_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.display().to_string())
+    vault::shown_name(path).unwrap_or_else(|| path.display().to_string())
 }
 
 /// A vault's mark: its icon, or its first letter, in white on a rounded

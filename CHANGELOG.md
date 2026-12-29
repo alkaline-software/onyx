@@ -22,6 +22,19 @@
 18. **Settings in four sections.** General, Fonts, Writing and About, laid out as in every Alkaline app: the size of your words and of code stands at each font, and the login, menu bar and file browser are in General.
 19. **Links follow a rename.** Rename a note or a folder and every link to it follows, in every note; for one renamed in another app, Onyx offers to update them.
 20. **The iPhone's and iPad's keyboard corrects your words** and offers others in a note, and leaves code and links as you type them.
+21. **Opens on the front page,** with your tabs in the row and the last note a press away.
+22. **Move to Folder** in the menu of a note and a folder, on iPhone and iPad too, with a new folder made on the way.
+23. **Undo at hand** after something goes to the Trash or to another folder, on every device.
+24. **Search where the field is.** Type in Search your notes on the front page and in a folder, with the results under it; it starts with your latest notes, so ⌘K and Return goes back to the last one.
+25. **⌘+ and ⌘- in a note,** and a pinch on a trackpad, make its words larger for as long as it is open, its name with them.
+26. **Spelling follows the language you write in.** Automatic is the new choice in Settings, and the first.
+27. **Words keep their looks** when you copy them into a note from a web page or a document and out of one, on every device. ⇧⌘V pastes them plain.
+28. **One find in a note,** with what you selected already in it, and Replace, in the menu bar note too.
+29. **⌃Tab and ⌘⇧[ ] go from tab to tab.**
+30. **The sidebar shows where a note is,** however you opened it.
+31. **Slashes in names.** A note can be called 9/12, and a name that cannot be used stays in its field to be mended.
+32. **New Note and New Folder are one button of two halves** on the Mac and iPad, as on iPhone.
+33. **Paste a picture into a note** on iPhone and iPad, and copy one out of a note into another app.
 
 **Fixes**
 
@@ -37,6 +50,9 @@
 - A window that stopped redrawing after the system's appearance changed or a panel closed.
 - Renaming or moving a file that many notes show no longer holds the window.
 - A picture's edge no longer flashes as the pointer passes over it, and its corners are clean.
+- The Markdown source and Emaki's panel stay open after the last tab closes, and Reading on iPhone stays on when the phone is turned, while a new note is always ready to write in.
+- A file deleted by another app keeps its tab, its name struck through, and one moved in the vault is followed.
+- Settings open at General every time, and Esc closes the menu bar note.
 - Scroll bars keep clear of round corners and of names, and what fades in or out stays where it is.
 - Onyx opens sooner.
 - On iPhone and iPad, a list with an item indented under a task opens, choosing an icon no longer brings the keyboard over the icons, and a name being written stays clear of the keyboard.

@@ -44,6 +44,7 @@ pub use still::{Still, StillElement};
 mod blocks;
 mod capitals;
 mod cells;
+mod formatted;
 mod ghost;
 mod linking;
 mod making;
@@ -57,11 +58,12 @@ pub(crate) use capitals::Capitals;
 pub use cells::{CellAt, Scope, TableFacts};
 pub use linking::LinkAsk;
 pub use making::{Block, Here, Listed, Make};
+pub(crate) use formatted::Looks;
 pub(crate) use typing::address;
 
 actions!(
     live,
-    [TakeWord, Enter, NewLine, Tab, Outdent, Backspace, Delete, DeleteWordBack, DeleteLineBack, DeleteWordOn, DeleteLineOn, DeleteParagraphOn, ParagraphStart, ParagraphEnd, SelectParagraphStart, SelectParagraphEnd, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, WordLeft, WordRight, SelectWordLeft, SelectWordRight, LineStart, LineEnd, SelectLineStart, SelectLineEnd, DocStart, DocEnd, SelectDocStart, SelectDocEnd, PageUp, PageDown, SelectPageUp, SelectPageDown, Bold, Italic, Underline, Strike, Code, ToggleTask, Escape]
+    [TakeWord, Enter, NewLine, Tab, Outdent, Backspace, Delete, DeleteWordBack, DeleteLineBack, DeleteWordOn, DeleteLineOn, DeleteParagraphOn, ParagraphStart, ParagraphEnd, SelectParagraphStart, SelectParagraphEnd, Left, Right, Up, Down, SelectLeft, SelectRight, SelectUp, SelectDown, WordLeft, WordRight, SelectWordLeft, SelectWordRight, LineStart, LineEnd, SelectLineStart, SelectLineEnd, DocStart, DocEnd, SelectDocStart, SelectDocEnd, PageUp, PageDown, SelectPageUp, SelectPageDown, Bold, Italic, Underline, Strike, Code, Link, ToggleTask, Escape]
 );
 
 /// The key context of the editor's element.
@@ -130,12 +132,12 @@ pub fn key_bindings() -> Vec<KeyBinding> {
         KeyBinding::new("secondary-shift-z", input::Redo, c),
         // Find with its replace row, as in the toolkit's editor: the view
         // around the editor answers it (a file's rendered editor).
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         KeyBinding::new("cmd-alt-f", input::Replace, c),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         KeyBinding::new("ctrl-h", input::Replace, c),
     ];
-    if cfg!(target_os = "macos") {
+    if cfg!(any(target_os = "macos", target_os = "ios")) {
         keys.extend([
             KeyBinding::new("ctrl-k", DeleteParagraphOn, c),
             KeyBinding::new("alt-up", ParagraphStart, c),
@@ -163,6 +165,9 @@ pub fn key_bindings() -> Vec<KeyBinding> {
             KeyBinding::new("ctrl-shift-home", SelectDocStart, c),
             KeyBinding::new("ctrl-shift-end", SelectDocEnd, c),
         ]);
+    }
+    if crate::host::link_key() {
+        keys.push(KeyBinding::new("secondary-k", Link, c));
     }
     // A suggestion's next word, before what the key does with none.
     keys.push(KeyBinding::new("secondary-right", TakeWord, c));
@@ -333,8 +338,9 @@ pub struct Look {
     /// The face of a code block's language name, the window's own words.
     pub ui_family: SharedString,
     pub text_px: f32,
-    /// How large the rooms round the words are, by their own size: 1, and less
-    /// where a text is drawn small (`editor/still.rs`).
+    /// How large the rooms round the words are, by their own size: 1, less
+    /// where a text is drawn small (`editor/still.rs`), and more where its
+    /// words are made larger (`Pane::larger`).
     pub k: f32,
     /// Code's size in a block. Code among words is laid out at the words'
     /// size, in `inline_family` where there is one.
@@ -506,6 +512,8 @@ pub struct Editor {
     focus: FocusHandle,
     /// Counts the text's readings (`reanalyze`), for `version`.
     version: u64,
+    /// The text and the caret as the system's keyboard has them: what it typed itself, or was told of (`tell_keyboard`).
+    told: (u64, Sel),
     rope: RefCell<Option<(u64, ropey::Rope)>>,
     /// The scroller the view around the editor puts it in.
     pub scroll: ScrollHandle,
@@ -539,6 +547,9 @@ pub struct Editor {
     drag: Option<(Grain, Pos, Pos)>,
     /// What is selected, held by the pointer to go to another place.
     carry: Option<typing::Carry>,
+    /// Markdown made HTML, where words are copied and pasted with their looks
+    /// (`formatted.rs`).
+    looks: Option<formatted::Looks>,
     /// A link pressed, followed at the release unless the press became a
     /// selection, so a selection can begin on a link.
     pressed_link: Option<Target>,
@@ -566,6 +577,9 @@ pub struct Editor {
     /// What comes to be taller or shorter over it moves the page by as much,
     /// so the words read stay where they are (`hold_eye`).
     eye: Option<(usize, f32)>,
+    /// What is held still while the words are made larger or smaller under it
+    /// (`hold_at`).
+    pin: Option<Held>,
     /// How far the page has gone since the scroller put it down for this
     /// frame: what is painted is moved by it, and the scroller has it at the
     /// next (`prepaint`).
@@ -657,6 +671,28 @@ impl From<HighlightStyle> for Mark {
         Mark { style, ..Default::default() }
     }
 }
+
+/// What is held under the fingers: a row by a place in it, or a line that has
+/// no words, each with how far down it.
+#[derive(Clone, Copy, Debug)]
+enum Pin {
+    Row(Pos, f32),
+    Line(usize, f32),
+}
+
+/// It, where in the window it is held, and in how many of the frames to come: a
+/// picture and a header drawn apart say how tall they are a frame after the
+/// words are laid out.
+struct Held {
+    pin: Pin,
+    y: Pixels,
+    frames: u8,
+    since: Instant,
+}
+
+const PIN_FRAMES: u8 = 3;
+/// An event of a gesture this long after the last begins another.
+const PIN_REST: Duration = Duration::from_millis(260);
 
 /// What the view goes to at the next drawing (`sight.rs`).
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -863,6 +899,7 @@ impl Editor {
             look: Look::default(),
             focus: cx.focus_handle(),
             version: 0,
+            told: (0, Sel::default()),
             rope: Default::default(),
             scroll: ScrollHandle::new(),
             scroll_margin: 0.,
@@ -879,6 +916,7 @@ impl Editor {
             focus_subs: None,
             drag: None,
             carry: None,
+            looks: None,
             pressed_link: None,
             link_from: None,
             link_over: None,
@@ -887,6 +925,7 @@ impl Editor {
             reach: None,
             seek: Seek::Rest,
             eye: None,
+            pin: None,
             nudge: px(0.),
             view: None,
             preferred_x: None,
@@ -1220,6 +1259,12 @@ impl Editor {
         Some(self.origin.y + px(*self.cache.borrow().tops.get(line)?))
     }
 
+    /// How far under a line's top the middle of its first row is.
+    pub fn line_middle(&self, line: usize) -> Option<Pixels> {
+        let at = self.caret_at(Pos::new(line, 0))?;
+        Some(px(at.y + at.h / 2. - *self.cache.borrow().tops.get(line)?))
+    }
+
     /// The first line that begins at a place in the window or under it.
     pub fn line_from(&self, y: Pixels) -> Option<usize> {
         let cache = self.cache.borrow();
@@ -1385,6 +1430,11 @@ impl Editor {
 
     pub fn mode(&self) -> Mode {
         self.mode
+    }
+
+    /// The room beside a cell's words, at the look's scale.
+    fn cell_x(&self) -> f32 {
+        CELL_X * self.look.k
     }
 
     pub fn set_look(&mut self, look: Look, cx: &mut Context<Self>) {
@@ -2784,10 +2834,13 @@ impl Editor {
     fn to_clipboard(&self, text: String, cx: &mut Context<Self>) {
         let line = self.picked();
         let picture = self.pieces.iter().find(|p| p.stop.is_some() && Some(p.first) == line).and_then(|p| p.copies.clone()).and_then(|file| crate::pictures::for_clipboard(&file));
-        cx.write_to_clipboard(match picture {
-            Some(picture) => ClipboardItem { entries: vec![ClipboardEntry::String(ClipboardString::new(text)), ClipboardEntry::Image(picture)] },
-            None => ClipboardItem::new_string(text),
-        });
+        let words = ClipboardEntry::String(Self::owned(text.clone()));
+        let alone = picture.is_none();
+        cx.write_to_clipboard(ClipboardItem { entries: std::iter::once(words).chain(picture.map(ClipboardEntry::Image)).collect() });
+        // A picture by itself is taken as one.
+        if alone {
+            self.copy_looks(&text, cx);
+        }
     }
 
     fn cut(&mut self, _: &input::Cut, _: &mut Window, cx: &mut Context<Self>) {
@@ -2822,7 +2875,7 @@ impl Editor {
         }
         if let Some(text) = item.text() {
             let text = text.replace("\r\n", "\n").replace('\r', "\n");
-            if self.paste_as(&text, cx) {
+            if self.link_pasted(&text, cx) || self.paste_looks(&item, &text, cx) || self.paste_as(&text, cx) {
                 return;
             }
             let text = self.set_among(&text);
@@ -3430,6 +3483,11 @@ impl Editor {
         // drawn is not drawn again, and a picture that came in stood over
         // the words under it.
         if changed {
+            // What is being written stays in sight as what is over it takes its
+            // room: at the text's top nothing else holds the page (`eye_now`).
+            if self.focused && !self.fresh && self.sel.is_caret() && self.seek == Seek::Rest && self.caret_shift(bounds.top(), view, self.scroll.offset().y) == 0. {
+                self.seek = Seek::Caret;
+            }
             window.request_animation_frame();
         }
         (out, held)
@@ -3586,7 +3644,7 @@ impl Editor {
                 let c = t.column_of(p.col);
                 let flow = t.cells.get(c)?;
                 let (x, y) = flow.caret(p.col);
-                CaretAt::new(t.left() + t.grid.xs.get(c)? + CELL_X + x, top + t.cell_y + y, flow.line_h, flow.caret_h)
+                CaretAt::new(t.left() + t.grid.xs.get(c)? + self.cell_x() + x, top + t.cell_y + y, flow.line_h, flow.caret_h)
             }
             Row::Rule { inset, line_h } => CaretAt::new(*inset, top, *line_h, Rhythm::caret(self.look.text_px, *line_h)),
             Row::Pad { h, .. } => CaretAt::new(0., top, *h, Rhythm::caret(self.look.text_px, *h)),
@@ -3672,7 +3730,7 @@ impl Editor {
                 let c = t.column_at(x);
                 let flow = t.cells.get(c)?;
                 // In a row with no cell written there, the end of its last.
-                self.into_cell(Pos::new(line, flow.col_at(x - t.grid.xs.get(c)? - CELL_X, y - top - t.cell_y).min(text_len)))
+                self.into_cell(Pos::new(line, flow.col_at(x - t.grid.xs.get(c)? - self.cell_x(), y - top - t.cell_y).min(text_len)))
             }
             // A piece's row: a place inside it, which takes it whole.
             Row::Pad { .. } if self.shut.iter().any(|(f, _, _)| *f == line) => Pos::new(line, self.doc.line(line).chars().next().map_or(0, |c| c.len_utf8())),
@@ -3699,7 +3757,7 @@ impl Editor {
                 let (Some(flow), Some(at)) = (t.cells.get(column), t.grid.xs.get(column)) else { return p };
                 let (cx, cy) = flow.caret(p.col);
                 // Where the cell is drawn now, scrolled or not.
-                (cx + at + CELL_X + x - (t.within(x) - t.left()), cy + t.cell_y)
+                (cx + at + self.cell_x() + x - (t.within(x) - t.left()), cy + t.cell_y)
             }
             _ => return p,
         };
@@ -3731,7 +3789,7 @@ impl Editor {
             Row::Table(t) => {
                 let x = t.within(x) - t.left();
                 let c = t.column_at(x);
-                t.cells.get(c)?.link_at(x - t.grid.xs.get(c)? - CELL_X, y - top - t.cell_y).map(Hit::Link)
+                t.cells.get(c)?.link_at(x - t.grid.xs.get(c)? - self.cell_x(), y - top - t.cell_y).map(Hit::Link)
             }
             _ => None,
         }
@@ -3747,7 +3805,7 @@ impl Editor {
             Row::Text(r) => (&r.flow, r.inset, top + r.top_pad),
             Row::Table(t) => {
                 let c = t.column_at(t.within(x) - t.left());
-                (&**t.cells.get(c)?, x - (t.within(x) - t.left()) + t.grid.xs.get(c)? + CELL_X, top + t.cell_y)
+                (&**t.cells.get(c)?, x - (t.within(x) - t.left()) + t.grid.xs.get(c)? + self.cell_x(), top + t.cell_y)
             }
             _ => return None,
         };
@@ -3761,6 +3819,46 @@ impl Editor {
     fn hold_eye(&self) -> f32 {
         let cache = self.cache.borrow();
         self.eye.and_then(|(line, was)| Some(cache.tops.get(line)? - was)).unwrap_or(0.)
+    }
+
+    /// The words at a point of the window stay at it through the next layout,
+    /// which is at another size: a pinch grows what is under the fingers. Asked
+    /// before the look is another.
+    pub fn hold_at(&mut self, at: Point<Pixels>) {
+        if !self.painted {
+            return;
+        }
+        // One gesture holds on to what it began on: found anew at each event, it
+        // would lose a little of the way each time.
+        if let Some(p) = self.pin.as_mut().filter(|p| p.since.elapsed() < PIN_REST && (p.y - at.y).abs() < px(3.)) {
+            (p.frames, p.since) = (PIN_FRAMES, Instant::now());
+            return;
+        }
+        let (x, y) = (f32::from(at.x - self.origin.x), f32::from(at.y - self.origin.y));
+        let cache = self.cache.borrow();
+        let Some(line) = cache.tops.partition_point(|top| *top <= y).checked_sub(1) else { return };
+        let (Some(top), Some(tall)) = (cache.tops.get(line).copied(), cache.entries.get(line).map(|e| e.height)) else { return };
+        let row = self.pos_at(x, y, &cache).filter(|p| p.line == line).and_then(|p| Some((p, self.caret_at(p)?))).filter(|(_, c)| c.h > 0. && c.y <= y && y <= c.y + c.h);
+        let pin = match row {
+            Some((p, c)) => Pin::Row(p, (y - c.y) / c.h),
+            // A picture, a frame, the room between two blocks; past the last
+            // line as far under it as it was.
+            None if tall > 0. && y <= top + tall => Pin::Line(line, (y - top) / tall),
+            None => Pin::Line(line, 1.),
+        };
+        drop(cache);
+        self.pin = Some(Held { pin, y: at.y, frames: PIN_FRAMES, since: Instant::now() });
+    }
+
+    /// Where what is held is now, down from the text's top.
+    fn pin_at(&self, pin: &Pin) -> Option<f32> {
+        match pin {
+            Pin::Row(p, by) => self.caret_at(*p).map(|c| c.y + c.h * by),
+            Pin::Line(line, by) => {
+                let cache = self.cache.borrow();
+                Some(cache.tops.get(*line)? + cache.entries.get(*line)?.height * by)
+            }
+        }
     }
 
     /// The line the eye is on, once the page has been put down: the caret's
@@ -3841,7 +3939,12 @@ impl Editor {
         self.origin = bounds.origin;
         let from = self.scroll.offset();
         let mut to = f32::from(from.y);
-        let mut held = -self.hold_eye();
+        // What is under the fingers stays there, whatever the eye was on.
+        let pinned = self.pin.as_ref().filter(|p| p.frames > 0).and_then(|p| Some(f32::from(p.y - bounds.top()) - self.pin_at(&p.pin)?));
+        if let Some(p) = &mut self.pin {
+            p.frames = p.frames.saturating_sub(1);
+        }
+        let mut held = pinned.unwrap_or_else(|| -self.hold_eye());
         // A card come out over the text, or gone: the words stay in the window
         // where they were, but at the text's very start.
         if let Some((was, _)) = self.view.filter(|(was, _)| (was.bottom() - view.bottom()).abs() < px(0.5) && from.y < px(0.)) {
@@ -3889,59 +3992,25 @@ enum Hit {
 
 // -- the input method -------------------------------------------------------
 
-impl EntityInputHandler for Editor {
-    /// False, so a key goes to the bindings before an input method. gpui
-    /// on a Mac hands every printable key, ⌥ chords among them, to an
-    /// active Chinese, Japanese or Korean input method first while the
-    /// handler says it takes text, and the method swallows the ⌃ and ⌥
-    /// chords the window binds. Nothing of typing changes: a key no
-    /// binding takes still reaches the method and composes, and this is
-    /// read nowhere else on a Mac. An iPhone and an iPad read it for another
-    /// thing: their keyboard comes out for a handler that says it takes text,
-    /// so for no text that takes no change.
-    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
-        self.wants_keys()
-    }
-
-    /// What a touch keyboard does for the words: it corrects them and offers
-    /// others, as it does everywhere else on the phone, where the caret is in
-    /// words. In code, an address and a name being linked it leaves the letters
-    /// as they come. A sentence's capital is the keyboard's too, given by its
-    /// shift as everywhere else on the phone: changed after the letter is in, as
-    /// at other keyboards (`capitals.rs`), the word it began was never
-    /// corrected. The editor's own is left for where the keyboard sees no
-    /// sentence, a list's item. Quotes and dashes stay as typed, since
-    /// markdown's marks are made of them.
-    fn text_input_configuration(&mut self, _: &mut Window, _: &mut Context<Self>) -> TextInputConfiguration {
-        let words = cfg!(target_os = "ios") && !self.locked() && self.dialect.is_none() && self.words_at(self.doc.offset_of(self.sel.head));
-        let autocapitalize = if words && self.capitals.is_some() { gpui::Autocapitalize::Sentences } else { gpui::Autocapitalize::None };
-        TextInputConfiguration { autocorrect: words, autocapitalize, suggestions: words, plain_marks: true, ..Default::default() }
-    }
-
-    fn text_for_range(&mut self, range_utf16: Range<usize>, adjusted_range: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
-        let a = self.doc.pos_of_utf16(range_utf16.start);
-        let b = self.doc.pos_of_utf16(range_utf16.end);
-        *adjusted_range = Some(self.doc.utf16_of(a)..self.doc.utf16_of(b));
-        Some(self.doc.slice(a, b))
-    }
-
-    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
-        let (a, b) = self.sel.range();
-        Some(UTF16Selection { range: self.doc.utf16_of(a)..self.doc.utf16_of(b), reversed: self.sel.head < self.sel.anchor })
-    }
-
-    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
-        self.marked.map(|(a, b)| self.doc.utf16_of(a)..self.doc.utf16_of(b))
-    }
-
-    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
-        if self.settle_composed(cx) {
+impl Editor {
+    /// An iPhone's keyboard told that the words or the caret changed under it
+    /// (a paste, an undo, a tap elsewhere), or it goes on from what it had: the
+    /// next word's suggestions were the letters typed after those of before.
+    fn tell_keyboard(&mut self, window: &Window) {
+        let now = (self.version, self.sel);
+        let was = std::mem::replace(&mut self.told, now);
+        if !cfg!(target_os = "ios") || was == now {
             return;
         }
-        self.marked = None;
+        if was.0 == now.0 {
+            window.notify_text_selection_changed(&self.focus);
+        } else {
+            window.notify_text_input_changed(&self.focus);
+        }
     }
 
-    fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+    /// Words from the system's keyboard, in place of a range or at the caret.
+    fn typed(&mut self, range_utf16: Option<Range<usize>>, text: &str, cx: &mut Context<Self>) {
         if self.locked() {
             return;
         }
@@ -3962,7 +4031,8 @@ impl EntityInputHandler for Editor {
         self.gray_after(rest, cx);
     }
 
-    fn replace_and_mark_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str, new_selected_range: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+    /// Letters an input method has not decided on.
+    fn compose(&mut self, range_utf16: Option<Range<usize>>, new_text: &str, new_selected_range: Option<Range<usize>>, cx: &mut Context<Self>) {
         if self.locked() {
             return;
         }
@@ -3995,6 +4065,70 @@ impl EntityInputHandler for Editor {
         self.kick_blink(cx);
         cx.emit(EditorEvent::Changed);
         cx.notify();
+    }
+}
+
+impl EntityInputHandler for Editor {
+    /// False, so a key goes to the bindings before an input method. gpui
+    /// on a Mac hands every printable key, ⌥ chords among them, to an
+    /// active Chinese, Japanese or Korean input method first while the
+    /// handler says it takes text, and the method swallows the ⌃ and ⌥
+    /// chords the window binds. Nothing of typing changes: a key no
+    /// binding takes still reaches the method and composes, and this is
+    /// read nowhere else on a Mac. An iPhone and an iPad read it for another
+    /// thing: their keyboard comes out for a handler that says it takes text,
+    /// so for no text that takes no change.
+    fn accepts_text_input(&self, _: &mut Window, _: &mut Context<Self>) -> bool {
+        self.wants_keys()
+    }
+
+    /// What a touch keyboard does for the words: it corrects them and offers
+    /// others, as it does everywhere else on the phone, where the caret is in
+    /// words. In code, an address and a name being linked it leaves the letters
+    /// as they come. A sentence's capital is the keyboard's too, given by its
+    /// shift as everywhere else on the phone: changed after the letter is in, as
+    /// at other keyboards (`capitals.rs`), the word it began was never
+    /// corrected. The editor's own is left for where the keyboard sees no
+    /// sentence, a list's item. Quotes and dashes stay as typed, since
+    /// markdown's marks are made of them.
+    fn text_input_configuration(&mut self, window: &mut Window, _: &mut Context<Self>) -> TextInputConfiguration {
+        self.tell_keyboard(window);
+        let words = cfg!(target_os = "ios") && !self.locked() && self.dialect.is_none() && self.words_at(self.doc.offset_of(self.sel.head));
+        let autocapitalize = if words && self.capitals.is_some() { gpui::Autocapitalize::Sentences } else { gpui::Autocapitalize::None };
+        TextInputConfiguration { autocorrect: words, autocapitalize, suggestions: words, plain_marks: true, ..Default::default() }
+    }
+
+    fn text_for_range(&mut self, range_utf16: Range<usize>, adjusted_range: &mut Option<Range<usize>>, _: &mut Window, _: &mut Context<Self>) -> Option<String> {
+        let a = self.doc.pos_of_utf16(range_utf16.start);
+        let b = self.doc.pos_of_utf16(range_utf16.end);
+        *adjusted_range = Some(self.doc.utf16_of(a)..self.doc.utf16_of(b));
+        Some(self.doc.slice(a, b))
+    }
+
+    fn selected_text_range(&mut self, _: bool, _: &mut Window, _: &mut Context<Self>) -> Option<UTF16Selection> {
+        let (a, b) = self.sel.range();
+        Some(UTF16Selection { range: self.doc.utf16_of(a)..self.doc.utf16_of(b), reversed: self.sel.head < self.sel.anchor })
+    }
+
+    fn marked_text_range(&self, _: &mut Window, _: &mut Context<Self>) -> Option<Range<usize>> {
+        self.marked.map(|(a, b)| self.doc.utf16_of(a)..self.doc.utf16_of(b))
+    }
+
+    fn unmark_text(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+        if self.settle_composed(cx) {
+            return;
+        }
+        self.marked = None;
+    }
+
+    fn replace_text_in_range(&mut self, range_utf16: Option<Range<usize>>, text: &str, _: &mut Window, cx: &mut Context<Self>) {
+        self.typed(range_utf16, text, cx);
+        self.told = (self.version, self.sel);
+    }
+
+    fn replace_and_mark_text_in_range(&mut self, range_utf16: Option<Range<usize>>, new_text: &str, new_selected_range: Option<Range<usize>>, _: &mut Window, cx: &mut Context<Self>) {
+        self.compose(range_utf16, new_text, new_selected_range, cx);
+        self.told = (self.version, self.sel);
     }
 
     fn bounds_for_range(&mut self, range_utf16: Range<usize>, _: Bounds<Pixels>, _: &mut Window, _: &mut Context<Self>) -> Option<Bounds<Pixels>> {
@@ -4115,6 +4249,7 @@ impl Render for Editor {
             // As Slack and the composer have them.
             .on_action(self.own(cx, |this, _: &Underline, _, cx| this.make(Make::Underline, cx)))
             .on_action(self.own(cx, |this, _: &Strike, _, cx| this.make(Make::Strike, cx)))
+            .on_action(self.own(cx, |this, _: &Link, _, cx| this.make(Make::Link, cx)))
             .on_action(self.own(cx, Self::code))
             .on_action(self.own(cx, Self::toggle_task))
             .on_action(self.own(cx, Self::select_all))
@@ -4241,11 +4376,13 @@ fn paint_flow(flow: &super::layout::Flow, origin: Point<Pixels>, line: usize, pa
     // what is selected and has no selection's color over its own.
     let (sa, sb) = info.sel.range();
     let here = sa != sb && info.others.is_empty() && info.find.contains(&(sa, sb));
+    let mut found = Vec::new();
     if !info.find.is_empty() {
         for &(fa, fb) in info.find.iter().filter(|(a, b)| a.line <= line && line <= b.line) {
             let from = if fa.line == line { fa.col } else { 0 };
             let to = if fb.line == line { fb.col } else { usize::MAX };
             let ground = rgba(if (fa, fb) == (sa, sb) { crate::sight::HERE } else { crate::sight::FOUND });
+            found.push((from, to));
             for b in flow.boxes(from, to, origin) {
                 window.paint_quad(quad(b, px(2.), ground, px(0.), clear, BorderStyle::default()));
             }
@@ -4276,7 +4413,7 @@ fn paint_flow(flow: &super::layout::Flow, origin: Point<Pixels>, line: usize, pa
         let to = if mb.line == line { mb.col } else { usize::MAX };
         marked_boxes = flow.boxes(ma.col, to, origin);
     }
-    flow.paint(origin, window, cx);
+    flow.paint(origin, &found, inks.ink, window, cx);
     // An input method's composition, underlined.
     for b in marked_boxes {
         window.paint_quad(fill(Bounds::new(point(b.origin.x, b.origin.y + px(lh) - px(2.)), size(b.size.width, px(1.))), inks.ink));
@@ -4555,7 +4692,7 @@ impl Element for EditorElement {
             e.view = Some((view, e.scroll.offset().y));
             e.eye = e.eye_now(view);
             e.painted = true;
-            (bounds, e.nudge != px(0.) || reached || slid)
+            (bounds, e.nudge != px(0.) || reached || slid || e.pin.as_ref().is_some_and(|p| p.frames > 0))
         });
         if moved {
             window.request_animation_frame();
@@ -5111,8 +5248,8 @@ impl Editor {
         let (from, to) = if *w <= room {
             (*at, at + w)
         } else {
-            let x = at + CELL_X + flow.caret(head.col).0;
-            let air = CELL_X.min(room / 4.);
+            let x = at + self.cell_x() + flow.caret(head.col).0;
+            let air = self.cell_x().min(room / 4.);
             (x - air, x + air)
         };
         t.grid.slide_to(if from < slid { from } else if to > slid + room { to - room } else { slid })

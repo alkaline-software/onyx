@@ -54,7 +54,6 @@ fn stand(of: &Rc<Scrollers>, window: &mut Window, cx: &mut App) -> Rc<Stand> {
             match ev {
                 ViewerEvent::Bad(words) => note.say(Said::Bad(words.clone()), cx),
                 ViewerEvent::Made { words, file } => note.say(Said::Done(words.clone(), Some(file.clone())), cx),
-                ViewerEvent::Size { closer, .. } => note.set_larger(*closer, cx),
                 // Asked at the foot of a text, which a note has none of.
                 ViewerEvent::Writing { .. } | ViewerEvent::Navigation => {}
             }
@@ -116,6 +115,7 @@ fn bring(note: &Note, window: &mut Window, cx: &mut App) -> Option<Rc<Stand>> {
     // Once this draw is over: a pane has its editor by its first one.
     let later = std::mem::take(&mut note.kept.borrow_mut().later);
     if !later.is_empty() {
+        let pane = pane.clone();
         window.defer(cx, move |window, cx| later.into_iter().for_each(|does| does(&pane, window, cx)));
     }
     Some(stand)
@@ -185,13 +185,6 @@ pub(super) fn file(note: &Note, room: Size<Pixels>, round: Pixels, foot: f32, un
 /// nothing of the window's may stand over.
 pub(crate) fn footed(window: &Window, cx: &App) -> bool {
     here(window).is_some_and(|s| s.viewer.read(cx).has_foot(cx))
-}
-
-/// The find of a file that is no note: its own, over it.
-pub(super) fn find(window: &mut Window, cx: &mut App) {
-    if let Some(stand) = here(window) {
-        stand.viewer.update(cx, |v, cx| v.find(false, window, cx));
-    }
 }
 
 pub(super) fn zoom(step: Option<bool>, window: &Window, cx: &mut App) {

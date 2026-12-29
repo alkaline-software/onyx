@@ -47,6 +47,7 @@ mod design;
 mod draw;
 mod faces;
 mod find;
+mod formatted;
 mod ghost;
 mod ground;
 mod inks;
@@ -106,13 +107,13 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("f5", Present, here),
         KeyBinding::new("shift-f5", PresentHere, here),
         KeyBinding::new("secondary-alt-p", PresentHere, here),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         KeyBinding::new("cmd-enter", PresentHere, stage),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         KeyBinding::new("cmd-enter", PresentHere, list),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         KeyBinding::new("cmd-shift-enter", Present, stage),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         KeyBinding::new("cmd-shift-enter", Present, list),
         KeyBinding::new("alt-f5", PresentBoth, here),
         KeyBinding::new("secondary-g", FindNext, here),
@@ -1393,6 +1394,16 @@ impl DeckPane {
         self.paste_as(plain, false, cx)
     }
 
+    /// ⇧⌘V, where the keyboard is on the slide or among the slides.
+    pub(crate) fn paste_plain_key(&mut self, window: &Window, cx: &mut Context<Self>) -> bool {
+        let here = self.titles.over.is_none() && (self.focus.is_focused(window) || self.list_focus.is_focused(window));
+        if here {
+            self.paste(true, cx);
+            self.caret_in_view();
+        }
+        here
+    }
+
     /// Slides of another deck in this one's design, or with their own.
     fn paste_as(&mut self, plain: bool, theirs: bool, cx: &mut Context<Self>) {
         let Some(item) = cx.read_from_clipboard() else { return };
@@ -1432,7 +1443,11 @@ impl DeckPane {
             (Some(picture), Some(text)) if text.is_empty() => self.bring_pictures(vec![("picture".into(), Err(picture.bytes))], None, cx),
             (_, Some(text)) if !text.is_empty() => {
                 let text = text.replace("\r\n", "\n").replace('\r', "\n");
+                let cells = block || self.writing().is_some_and(|t| t.cell.is_some());
                 if (text.contains('\t') || (block && text.trim_end().contains('\n'))) && self.paste_cells(&text, cx) {
+                    return;
+                }
+                if !plain && !cells && self.paste_looks(&text, cx) {
                     return;
                 }
                 self.run("edit.pasteText", json!({"text": text}), cx);
@@ -1552,7 +1567,7 @@ impl DeckPane {
             return cx.notify();
         }
         let cmd = m.secondary(cx);
-        let mac = cfg!(target_os = "macos");
+        let mac = cfg!(any(target_os = "macos", target_os = "ios"));
         let named = key.chars().count() > 1 && key != "space";
         // A letter with nothing held, or with what makes another letter of
         // it, is the input method's to type. While it composes, so is

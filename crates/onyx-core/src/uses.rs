@@ -99,7 +99,7 @@ pub(crate) fn same(path: &Path) -> Option<Id> {
 pub fn uses(root: &Path, file: &Path, held: &HashMap<PathBuf, String>) -> Uses {
     let mut found = Uses::default();
     let Some(name) = file.file_name().map(|n| n.to_string_lossy().to_lowercase()) else { return found };
-    let stem = vault::title(file).to_lowercase();
+    let stem = vault::stem(file).to_lowercase();
     let this = same(file);
     crate::links::written();
     let mut kept: Option<Arc<Vec<PathBuf>>> = None;

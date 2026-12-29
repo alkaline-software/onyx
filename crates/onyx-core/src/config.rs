@@ -82,8 +82,14 @@ pub struct EditorConfig {
     sizes: Option<TextSizes>,
     /// Whether a note's spelling and grammar are marked.
     pub check_writing: bool,
-    /// The language they are checked in, by its key in `check::LANGUAGES`.
-    pub writing_language: String,
+    /// The language they are checked in: `auto`, told from the text, or one of
+    /// `check::LANGUAGES`.
+    #[serde(default)]
+    pub check_language: String,
+    /// The same as it was kept until there was `auto`. Read once (`told_language`)
+    /// and written no more.
+    #[serde(skip_serializing)]
+    writing_language: Option<String>,
     /// Whether a sentence's first letter, and in English a lone "i", gets
     /// its capital as it is typed, as in Emaki's composer.
     pub auto_capitalize: bool,
@@ -94,6 +100,7 @@ impl EditorConfig {
     /// stood over the chosen face, so its key is `custom` now.
     pub fn key_custom(&mut self) {
         self.one_size();
+        self.told_language();
         if self.custom_keyed {
             return;
         }
@@ -108,7 +115,7 @@ impl EditorConfig {
 
 impl Default for EditorConfig {
     fn default() -> Self {
-        Self { text_face: "source-serif".into(), mono_face: "jetbrains".into(), cjk_face: "auto".into(), text_custom: String::new(), mono_custom: String::new(), cjk_custom: String::new(), custom_keyed: true, size: TextSizes::MEDIUM, text_size: String::new(), sizes: None, check_writing: true, writing_language: "en-US".into(), auto_capitalize: true }
+        Self { text_face: "source-serif".into(), mono_face: "jetbrains".into(), cjk_face: "auto".into(), text_custom: String::new(), mono_custom: String::new(), cjk_custom: String::new(), custom_keyed: true, size: TextSizes::MEDIUM, text_size: String::new(), sizes: None, check_writing: true, check_language: "auto".into(), writing_language: None, auto_capitalize: true }
     }
 }
 
@@ -116,6 +123,15 @@ impl EditorConfig {
     /// The sizes in force.
     pub fn text_sizes(&self) -> TextSizes {
         self.size.clamped()
+    }
+
+    /// American English stood in a file from before `auto` with nobody having
+    /// chosen it; any other was chosen.
+    fn told_language(&mut self) {
+        let was = self.writing_language.take();
+        if self.check_language.is_empty() {
+            self.check_language = was.filter(|was| was != "en-US").unwrap_or_else(|| "auto".into());
+        }
     }
 
     /// A file from before the presets went: its preset's sizes, or

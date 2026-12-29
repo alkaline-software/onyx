@@ -222,7 +222,7 @@ impl Shell {
         forget();
         let Some(root) = self.vault_root().map(Path::to_path_buf) else { return };
         if locked(&root) != was {
-            let reading = self.reading || !was;
+            let reading = self.reads() || !was;
             for tab in &self.tabs {
                 tab.note.set_reading(reading, cx);
             }

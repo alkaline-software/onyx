@@ -135,6 +135,13 @@ impl Pane {
                 e.set_wiki((dialect.is_none() && book.is_none()).then(things::wiki_from_the_first), cx);
                 e.set_block_copy(true, cx);
                 e.set_maths(dialect.is_none() && reads_as_quarto(&path).is_none(), cx);
+                e.set_looks(dialect.is_none().then(|| {
+                    let (path, notes, quarto) = (path.clone(), crate::notes(), reads_as_quarto(&path).is_some());
+                    Rc::new(move |text: String, alone: bool| {
+                        let (path, notes) = (path.clone(), notes.clone());
+                        Box::new(move || file_core::export::clip::html(&text, &path, &crate::export::Named(notes), quarto, alone)) as Box<dyn FnOnce() -> String + Send>
+                    }) as live::Looks
+                }));
                 e.set_suggests(book.is_none().then(|| path.clone()));
                 e.set_notebook(book.as_ref().map(|_| file_core::notebook::lang_of(&source)));
                 e.set_text(book.as_ref().map_or(&*source, |(text, _)| text), cx);
@@ -185,9 +192,9 @@ impl Pane {
             kept.extend(more);
         }
         let editor = canvas.editor.clone();
-        let capitals = crate::page().capitals.then(|| self.cfg.writing.as_deref().is_none_or(file_core::check::is_english));
+        let capitals = crate::page().capitals.then(|| self.writes_english());
         let (reading, covered) = (self.reading_only, self.foot_covered);
-        let language = self.cfg.writing.clone().unwrap_or_default();
+        let language = self.told().and_then(|t| t.check).map_or_else(|| self.cfg.writing.clone().filter(|l| !crate::proof::is_auto(l)).unwrap_or_default(), str::to_string);
         let own = crate::touch::ON.then(|| crate::host().map(|h| h.choices_at_caret()).unwrap_or_default());
         editor.update(cx, |e, cx| {
             if *e.look() != look {
@@ -316,7 +323,10 @@ impl Pane {
     /// behind it, at the pane's size; the reading view's headings, tables,
     /// strong words and room between blocks.
     pub(crate) fn doc_look(&self, cx: &App) -> live::Look {
-        look_at(self.cfg.preview, cx)
+        let mut look = look_at(self.cfg.preview, cx);
+        // The rooms round the words grow with them: a list's indent, a cell's, a plate's.
+        look.k = self.larger;
+        look
     }
 
     /// The lines the reading view draws, made again when the text or the
@@ -611,7 +621,7 @@ impl Pane {
         if selection {
             items.push((crate::i18n::phrase("Copy"), MenuDo::Edit(crate::menu::EditDo::Copy, focus.clone())));
         }
-        if cx.read_from_clipboard().is_some() && !locked {
+        if cx.clipboard_kinds().any() && !locked {
             items.push((crate::i18n::phrase("Paste"), MenuDo::Edit(crate::menu::EditDo::Paste, focus.clone())));
         }
         if !items.is_empty() {

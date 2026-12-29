@@ -376,6 +376,8 @@ mod tests {
         // Why keys pressed are not a shortcut, which the core hands Settings,
         // General.
         asked.extend(onyx_core::shortcut::Invalid::ALL.iter().map(|i| i.said().to_string()));
+        // The languages writing is checked in, which the shared core names.
+        asked.extend(file_core::check::choices().map(|(_, name)| name.to_string()));
         // The panes' table has these, and an iPhone leaves out what they say.
         const SHARED: [&str; 3] = ["Open with Default App", "Reveal in Finder", "Show in folder"];
         assert!(SHARED.iter().all(|p| file_view::i18n::has(p) && !table.contains_key(p)));

@@ -662,33 +662,39 @@ pub fn small_pill(id: impl Into<ElementId>, icon: &'static str, label: impl Into
     choice_pill(id, icon, label, kind, off, theme).h(px(24.)).px(px(10.)).gap(px(5.)).text_size(px(12.))
 }
 
-/// A page's own button, after emaki's Open a Project: its icon on a disc
-/// of the accent, its name, and its keys where there is a keyboard to
-/// press them on. `h` is how tall it stands; not `ready`, it is pale and
-/// answers nothing.
-pub fn disc_pill(id: &'static str, icon: &'static str, label: &str, keys: Option<&str>, h: f32, ready: bool, theme: &gpui_component::Theme) -> Stateful<Div> {
-    let key = format!("disc-{id}");
-    let icon = if ready { lively(&key, icon) } else { icon.into() };
-    let wash = theme.foreground.opacity(0.06 * if ready { lit(&key) } else { 0. });
-    let disc = (h * 2. / 3.).round();
-    let inset = (h - disc) / 2. - 1.;
-    h_flex()
+/// What makes a thing, one plate of the accent with a half for each: New Note
+/// and New Folder, an icon each and nothing between them. `h` is how tall it
+/// stands; its halves are `make_half`.
+pub fn make_plate(h: f32, theme: &gpui_component::Theme) -> Div {
+    h_flex().relative().flex_shrink_0().h(px(h)).rounded_full().bg(theme.primary)
+}
+
+/// A half of that plate, `h` tall and `w` wide, the plate's left one or its
+/// right. The pointer and a finger light all of it, as round as the plate at
+/// its end and straight where the two meet: the light is as wide again as its
+/// round end past the middle, and the half, a square there, cuts it.
+pub fn make_half(id: &'static str, icon: &'static str, left: bool, size: (f32, f32), icon_px: f32, theme: &gpui_component::Theme) -> Stateful<Div> {
+    let (w, h) = size;
+    let key = format!("make-{id}");
+    let icon = lively(&key, icon);
+    let ink = theme.primary_foreground;
+    let past = px(-h);
+    let light = div().absolute().top_0().bottom_0().map(|d| if left { d.left_0().right(past) } else { d.left(past).right_0() }).rounded_full().bg(ink.opacity(0.12 * lit(&key))).children(press_light(999.));
+    div()
         .id(id)
-        .flex_shrink_0()
-        .h(px(h))
-        .pl(px(inset))
-        .pr(px(h / 3. + 1.))
-        .gap(px(h / 4.))
-        .items_center()
-        .rounded_full()
-        .border_1()
-        .border_color(theme.foreground.opacity(0.16))
-        .when(!ready, |d| d.opacity(0.4))
         .relative()
-        .when(ready, |d| d.cursor_pointer().bg(wash).child(hover_layer(key)).children(press_light(h / 2.)))
-        .child(div().size(px(disc)).flex_shrink_0().rounded_full().bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path(icon).with_size(px((disc * 0.6).round())).text_color(theme.primary_foreground)))
-        .child(div().text_size(px(if in_hand() { 15. } else { hand(13.) })).font_weight(FontWeight::MEDIUM).text_color(theme.foreground).child(label.to_string()))
-        .children(keys.map(|k| kbd_hint(k, theme)))
+        .overflow_hidden()
+        .w(px(w))
+        .h_full()
+        .flex_shrink_0()
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .child(light)
+        .child(hover_layer(key))
+        .child(Icon::default().path(icon).with_size(px(icon_px)).text_color(ink))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
 }
 
 /// The app's name, as a sidebar's wordmark or About's title has it: in

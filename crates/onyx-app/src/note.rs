@@ -60,6 +60,8 @@ pub(crate) enum Said {
     Done(String, Option<PathBuf>),
     /// What another program wrote was joined with what was typed here.
     Joined,
+    /// Another program moved it there, and what shows followed it.
+    Went(PathBuf),
     /// A file it shows named anew in place.
     Rename(PathBuf, String),
     /// A link to be made or changed, asked for in a sheet.

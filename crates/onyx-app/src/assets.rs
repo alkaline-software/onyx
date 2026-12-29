@@ -70,7 +70,7 @@ mod tests {
     /// Obsidian's mark is its own and stands still.
     #[test]
     fn no_icon_stands_still_among_the_moving() {
-        let still: Vec<_> = icons::moving::unmoved(SRC, &["choice_pill", "small_pill", "disc_pill", "lively"], &["segmented"]).into_iter().filter(|icon| icon != "icons/crystal.svg").collect();
+        let still: Vec<_> = icons::moving::unmoved(SRC, &["choice_pill", "small_pill", "make_half", "lively"], &["segmented"]).into_iter().filter(|icon| icon != "icons/crystal.svg").collect();
         assert!(still.is_empty(), "nothing to play: {still:?}; name them in the icons' draw/motion.txt, and a segment's in on.txt too");
     }
 

@@ -2384,12 +2384,57 @@ pub fn to_front(cx: &gpui::App) {
     }
 }
 
+/// A window's next frame drawn and shown though something covers it, for a
+/// probe's picture: the system asks for none of a window that is out of sight,
+/// but for the layer it is told to draw again.
+#[cfg(target_os = "macos")]
+pub fn draw_covered(window: &gpui::Window) {
+    let Some(view) = ns_view(window) else { return };
+    // SAFETY: the view is the window's, on its own thread, and has a layer.
+    unsafe {
+        let layer: *mut objc2::runtime::AnyObject = objc2::msg_send![view, layer];
+        if !layer.is_null() {
+            let _: () = objc2::msg_send![layer, setNeedsDisplay];
+        }
+    }
+}
+#[cfg(not(target_os = "macos"))]
+pub fn draw_covered(_window: &gpui::Window) {}
+
+/// A picture put on an iPhone's clipboard as another app would, for a probe.
+#[cfg(target_os = "ios")]
+pub fn copy_picture(file: &std::path::Path) {
+    let kind = match file.extension().and_then(|e| e.to_str()).unwrap_or_default() {
+        "heic" => "public.heic",
+        "jpg" | "jpeg" => "public.jpeg",
+        _ => "public.png",
+    };
+    let Ok(bytes) = std::fs::read(file) else { return eprintln!("no picture at {}", file.display()) };
+    let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
+    board.setData_forPasteboardType(&objc2_foundation::NSData::with_bytes(&bytes), &objc2_foundation::NSString::from_str(kind));
+}
+
+/// What an iPhone's clipboard holds, by the system's names, for a probe.
+/// Nothing on it is read, which the system would ask the person about.
+#[cfg(target_os = "ios")]
+pub fn say_clipboard() {
+    let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
+    let forms: Vec<String> = unsafe { board.pasteboardTypes() }.iter().map(|kind| kind.to_string()).collect();
+    eprintln!("clipboard {} item(s) {forms:?}", unsafe { board.numberOfItems() });
+}
+
+/// Whether a probe's copy keeps every window of its own under the others and
+/// away from the keyboard: the person is working in them.
+pub fn behind() -> bool {
+    std::env::var_os("ONYX_BEHIND").is_some()
+}
+
 /// The window kept over every other app's, for a probe; under all of them
 /// with `ONYX_BEHIND`, while the person works in others.
 #[cfg(target_os = "macos")]
 pub fn keep_on_top(window: &gpui::Window) {
     if let Some(native) = ns_view(window).and_then(|v| v.window()) {
-        let behind = std::env::var_os("ONYX_BEHIND").is_some();
+        let behind = behind();
         native.setLevel(if behind { objc2_app_kit::NSNormalWindowLevel - 1 } else { objc2_app_kit::NSFloatingWindowLevel });
     }
 }
@@ -2555,7 +2600,7 @@ pub fn float_note_window(window: &gpui::Window) {
         // Unseen first, before the new style mask rebuilds its frame.
         native.setAlphaValue(0.);
         native.setStyleMask(NSWindowStyleMask::Borderless | NSWindowStyleMask::NonactivatingPanel);
-        native.setLevel(objc2_app_kit::NSFloatingWindowLevel);
+        native.setLevel(if behind() { objc2_app_kit::NSNormalWindowLevel - 1 } else { objc2_app_kit::NSFloatingWindowLevel });
         native.setOpaque(false);
         // Its shadow is its own (`menubar::SHADE`): the system's for a
         // window with the keyboard is deep, a popover's is light.

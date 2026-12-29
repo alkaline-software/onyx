@@ -109,7 +109,7 @@ struct Over {
 }
 
 fn file_name(path: &Path) -> String {
-    path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
+    vault::shown_name(path).unwrap_or_default()
 }
 
 /// Whether a path that changed could be a loose file or a folder of them.

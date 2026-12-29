@@ -75,7 +75,7 @@ pub struct Aids {
 
 impl Aids {
     pub fn of(cfg: &onyx_core::config::EditorConfig) -> Self {
-        Self { language: cfg.writing_language.clone(), check: cfg.check_writing, capitals: cfg.auto_capitalize }
+        Self { language: file_core::check::choice(&cfg.check_language).into(), check: cfg.check_writing, capitals: cfg.auto_capitalize }
     }
 }
 

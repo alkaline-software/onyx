@@ -44,6 +44,15 @@
     "de": "Rosé",
     "es": "Rosa"
   },
+  "Paste as Plain Text": {
+    "zh-Hans": "粘贴为纯文本",
+    "zh-Hant": "貼上為純文字",
+    "ja": "プレーンテキストとして貼り付け",
+    "ko": "일반 텍스트로 붙여넣기",
+    "fr": "Coller en texte brut",
+    "de": "Als Nur-Text einfügen",
+    "es": "Pegar como texto sin formato"
+  },
   "Peach": {
     "zh-Hans": "蜜桃",
     "zh-Hant": "蜜桃",
@@ -106,6 +115,15 @@
     "fr": "Majuscules automatiques",
     "de": "Automatische Großschreibung",
     "es": "Mayúsculas automáticas"
+  },
+  "Automatic": {
+    "zh-Hans": "自动",
+    "zh-Hant": "自動",
+    "ja": "自動",
+    "ko": "자동",
+    "fr": "Automatique",
+    "de": "Automatisch",
+    "es": "Automático"
   },
   "Back": {
     "zh-Hans": "返回",
@@ -259,6 +277,15 @@
     "fr": "Copier",
     "de": "Kopieren",
     "es": "Copiar"
+  },
+  "Copy Image": {
+    "zh-Hans": "拷贝图像",
+    "zh-Hant": "拷貝影像",
+    "ja": "イメージをコピー",
+    "ko": "이미지 복사",
+    "fr": "Copier l’image",
+    "de": "Bild kopieren",
+    "es": "Copiar imagen"
   },
   "Copy Link": {
     "zh-Hans": "拷贝链接",
@@ -746,14 +773,14 @@
     "de": "Neuer Ordner",
     "es": "Nueva carpeta"
   },
-  "Next (↩)": {
-    "zh-Hans": "下一个 (↩)",
-    "zh-Hant": "下一個 (↩)",
-    "ja": "次へ (↩)",
-    "ko": "다음 (↩)",
-    "fr": "Suivant (↩)",
-    "de": "Nächster (↩)",
-    "es": "Siguiente (↩)"
+  "No longer on disk": {
+    "zh-Hans": "磁盘上已不存在",
+    "zh-Hant": "磁碟上已不存在",
+    "ja": "ディスク上にありません",
+    "ko": "디스크에 없음",
+    "fr": "Absent du disque",
+    "de": "Nicht mehr auf dem Volume",
+    "es": "Ya no está en el disco"
   },
   "No matches.": {
     "zh-Hans": "没有匹配。",
@@ -1196,15 +1223,6 @@
     "de": "Bilder",
     "es": "Imágenes"
   },
-  "Previous (⇧↩)": {
-    "zh-Hans": "上一个 (⇧↩)",
-    "zh-Hant": "上一個 (⇧↩)",
-    "ja": "前へ (⇧↩)",
-    "ko": "이전 (⇧↩)",
-    "fr": "Précédent (⇧↩)",
-    "de": "Vorheriger (⇧↩)",
-    "es": "Anterior (⇧↩)"
-  },
   "Print…": {
     "zh-Hans": "打印…",
     "zh-Hant": "列印…",
@@ -1556,15 +1574,6 @@
     "de": "Aufgabe umschalten",
     "es": "Alternar tarea"
   },
-  "Type to search every note's name and words.": {
-    "zh-Hans": "输入以搜索每篇笔记的名字和内容。",
-    "zh-Hant": "輸入以搜尋每篇筆記的名字和內容。",
-    "ja": "入力するとすべてのノートの名前と本文を検索します。",
-    "ko": "입력하면 모든 노트의 이름과 내용을 검색합니다.",
-    "fr": "Tapez pour chercher dans le nom et les mots de chaque note.",
-    "de": "Tippen Sie, um in Namen und Text jeder Notiz zu suchen.",
-    "es": "Escribe para buscar en el nombre y las palabras de cada nota."
-  },
   "Undo": {
     "zh-Hans": "撤销",
     "zh-Hant": "撤銷",
@@ -1673,15 +1682,6 @@
     "de": "Verkleinern",
     "es": "Reducir"
   },
-  "no matches": {
-    "zh-Hans": "没有匹配",
-    "zh-Hant": "沒有符合",
-    "ja": "一致なし",
-    "ko": "일치 없음",
-    "fr": "aucun résultat",
-    "de": "keine Treffer",
-    "es": "sin coincidencias"
-  },
   "{name} changed outside Onyx; the changes are joined with yours.": {
     "zh-Hans": "{name} 在 Onyx 之外被修改；这些修改已与你的修改合并。",
     "zh-Hant": "{name} 在 Onyx 之外被修改；這些修改已與你的修改合併。",
@@ -1727,15 +1727,6 @@
     "de": "{n} Objekte",
     "es": "{n} ítems"
   },
-  "{n} of {total}": {
-    "zh-Hans": "{n} / {total}",
-    "zh-Hant": "{n} / {total}",
-    "ja": "{n} / {total}",
-    "ko": "{n} / {total}",
-    "fr": "{n} sur {total}",
-    "de": "{n} von {total}",
-    "es": "{n} de {total}"
-  },
   "{part}, {name}": {
     "zh-Hans": "{part}，{name}",
     "zh-Hant": "{part}，{name}",
@@ -1780,15 +1771,6 @@
     "fr": "Soulignement",
     "de": "Unterstrich",
     "es": "Subrayado"
-  },
-  "A name can't be empty or have a slash.": {
-    "zh-Hans": "名称不能为空，也不能含有斜杠。",
-    "zh-Hant": "名稱不能為空，也不能含有斜線。",
-    "ja": "名前は空にできず、スラッシュも使えません。",
-    "ko": "이름은 비워 둘 수 없으며 슬래시를 포함할 수 없습니다.",
-    "fr": "Un nom ne peut être vide ni contenir de barre oblique.",
-    "de": "Ein Name darf nicht leer sein und keinen Schrägstrich enthalten.",
-    "es": "Un nombre no puede estar vacío ni llevar una barra."
   },
   "Add": {
     "zh-Hans": "添加",
@@ -2618,6 +2600,15 @@
     "de": "Die Notiz konnte nicht geteilt werden: {why}",
     "es": "No se pudo compartir la nota: {why}"
   },
+  "This picture could not be read.": {
+    "zh-Hans": "无法读取这张图片。",
+    "zh-Hant": "無法讀取這張圖片。",
+    "ja": "この画像を読み込めませんでした。",
+    "ko": "이 그림을 읽을 수 없습니다.",
+    "fr": "Cette image n’a pas pu être lue.",
+    "de": "Dieses Bild konnte nicht gelesen werden.",
+    "es": "No se pudo leer esta imagen."
+  },
   "Today": {
     "zh-Hans": "今天",
     "zh-Hant": "今天",
@@ -3355,5 +3346,131 @@
     "fr": "7 derniers jours",
     "de": "Letzte 7 Tage",
     "es": "7 días anteriores"
+  },
+  "Move to Folder…": {
+    "zh-Hans": "移到文件夹…",
+    "zh-Hant": "移到檔案夾…",
+    "ja": "フォルダに移動…",
+    "ko": "폴더로 이동…",
+    "fr": "Déplacer vers un dossier…",
+    "de": "In Ordner bewegen…",
+    "es": "Mover a una carpeta…"
+  },
+  "Move “{name}”": {
+    "zh-Hans": "移动“{name}”",
+    "zh-Hant": "移動「{name}」",
+    "ja": "「{name}」を移動",
+    "ko": "‘{name}’ 이동",
+    "fr": "Déplacer « {name} »",
+    "de": "„{name}“ bewegen",
+    "es": "Mover «{name}»"
+  },
+  "Move {n} Item": {
+    "zh-Hans": "移动 {n} 项",
+    "zh-Hant": "移動 {n} 個項目",
+    "ja": "{n} 項目を移動",
+    "ko": "{n}개 항목 이동",
+    "fr": "Déplacer {n} élément",
+    "de": "{n} Objekt bewegen",
+    "es": "Mover {n} ítem"
+  },
+  "Move {n} Items": {
+    "zh-Hans": "移动 {n} 项",
+    "zh-Hant": "移動 {n} 個項目",
+    "ja": "{n} 項目を移動",
+    "ko": "{n}개 항목 이동",
+    "fr": "Déplacer {n} éléments",
+    "de": "{n} Objekte bewegen",
+    "es": "Mover {n} ítems"
+  },
+  "{name} is in {place} now.": {
+    "zh-Hans": "{name} 已移到“{place}”。",
+    "zh-Hant": "{name} 已移到「{place}」。",
+    "ja": "{name} を「{place}」に移動しました。",
+    "ko": "{name}을(를) ‘{place}’(으)로 옮겼습니다.",
+    "fr": "{name} est maintenant dans « {place} ».",
+    "de": "{name} liegt jetzt in „{place}“.",
+    "es": "{name} está ahora en «{place}»."
+  },
+  "{n} item is in {place} now.": {
+    "zh-Hans": "{n} 项已移到“{place}”。",
+    "zh-Hant": "{n} 個項目已移到「{place}」。",
+    "ja": "{n} 項目を「{place}」に移動しました。",
+    "ko": "{n}개 항목을 ‘{place}’(으)로 옮겼습니다.",
+    "fr": "{n} élément est maintenant dans « {place} ».",
+    "de": "{n} Objekt liegt jetzt in „{place}“.",
+    "es": "{n} ítem está ahora en «{place}»."
+  },
+  "{n} items are in {place} now.": {
+    "zh-Hans": "{n} 项已移到“{place}”。",
+    "zh-Hant": "{n} 個項目已移到「{place}」。",
+    "ja": "{n} 項目を「{place}」に移動しました。",
+    "ko": "{n}개 항목을 ‘{place}’(으)로 옮겼습니다.",
+    "fr": "{n} éléments sont maintenant dans « {place} ».",
+    "de": "{n} Objekte liegen jetzt in „{place}“.",
+    "es": "{n} ítems están ahora en «{place}»."
+  },
+  "{n} item is in the Trash.": {
+    "zh-Hans": "{n} 项已移到废纸篓。",
+    "zh-Hant": "{n} 個項目已移到垃圾桶。",
+    "ja": "{n} 項目をゴミ箱に入れました。",
+    "ko": "{n}개 항목을 휴지통으로 옮겼습니다.",
+    "fr": "{n} élément est dans la corbeille.",
+    "de": "{n} Objekt liegt im Papierkorb.",
+    "es": "{n} ítem está en la papelera."
+  },
+  "{n} items are in the Trash.": {
+    "zh-Hans": "{n} 项已移到废纸篓。",
+    "zh-Hant": "{n} 個項目已移到垃圾桶。",
+    "ja": "{n} 項目をゴミ箱に入れました。",
+    "ko": "{n}개 항목을 휴지통으로 옮겼습니다.",
+    "fr": "{n} éléments sont dans la corbeille.",
+    "de": "{n} Objekte liegen im Papierkorb.",
+    "es": "{n} ítems están en la papelera."
+  },
+  "Replace…": {
+    "zh-Hans": "替换…",
+    "zh-Hant": "取代…",
+    "ja": "置き換え…",
+    "ko": "대치…",
+    "fr": "Remplacer…",
+    "de": "Ersetzen…",
+    "es": "Reemplazar…"
+  },
+  "Next Tab": {
+    "zh-Hans": "下一个标签页",
+    "zh-Hant": "下一個標籤頁",
+    "ja": "次のタブ",
+    "ko": "다음 탭",
+    "fr": "Onglet suivant",
+    "de": "Nächster Tab",
+    "es": "Pestaña siguiente"
+  },
+  "Previous Tab": {
+    "zh-Hans": "上一个标签页",
+    "zh-Hant": "上一個標籤頁",
+    "ja": "前のタブ",
+    "ko": "이전 탭",
+    "fr": "Onglet précédent",
+    "de": "Vorheriger Tab",
+    "es": "Pestaña anterior"
+  },
+  "A name can't be empty.": {
+    "zh-Hans": "名称不能为空。",
+    "zh-Hant": "名稱不能為空。",
+    "ja": "名前は空にできません。",
+    "ko": "이름은 비워 둘 수 없습니다.",
+    "fr": "Un nom ne peut être vide.",
+    "de": "Ein Name darf nicht leer sein.",
+    "es": "Un nombre no puede estar vacío."
+  },
+  "The name is too long.": {
+    "zh-Hans": "名称太长。",
+    "zh-Hant": "名稱太長。",
+    "ja": "名前が長すぎます。",
+    "ko": "이름이 너무 깁니다.",
+    "fr": "Le nom est trop long.",
+    "de": "Der Name ist zu lang.",
+    "es": "El nombre es demasiado largo."
   }
 }

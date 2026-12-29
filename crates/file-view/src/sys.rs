@@ -351,7 +351,13 @@ pub fn clipboard_count() -> isize {
     objc2_app_kit::NSPasteboard::generalPasteboard().changeCount()
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(target_os = "ios")]
+pub fn clipboard_count() -> isize {
+    // SAFETY: a plain question of the pasteboard, which reads nothing on it.
+    unsafe { objc2_ui_kit::UIPasteboard::generalPasteboard().changeCount() }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn clipboard_count() -> isize {
     0
 }
@@ -372,7 +378,40 @@ pub fn put_clipboard_looks(html: &str, rtf: &str) {
     }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// The same on an iPhone, whose clipboard holds things, each in several forms:
+/// one added by itself would be a second thing, pasted after the words. So the
+/// one that was just put there is written again with these among its forms.
+#[cfg(target_os = "ios")]
+pub fn put_clipboard_looks(html: &str, rtf: &str) {
+    use objc2::{rc::Retained, runtime::AnyObject};
+    use objc2_foundation::{NSArray, NSData, NSDictionary, NSString};
+    let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
+    let (mut kinds, mut forms): (Vec<Retained<NSString>>, Vec<Retained<AnyObject>>) = Default::default();
+    // SAFETY: plain questions of the pasteboard on the main thread, where a copy is made.
+    for kind in unsafe { board.pasteboardTypes() } {
+        let name = kind.to_string();
+        let form: Option<Retained<AnyObject>> = match name.as_str() {
+            "public.html" | "public.rtf" => None,
+            "public.utf8-plain-text" => unsafe { board.string() }.map(Into::into),
+            _ => board.dataForPasteboardType(&kind).map(Into::into),
+        };
+        if let Some(form) = form {
+            kinds.push(kind);
+            forms.push(form);
+        }
+    }
+    for (kind, text) in [("public.html", html), ("public.rtf", rtf)] {
+        if !text.is_empty() {
+            kinds.push(NSString::from_str(kind));
+            forms.push(NSData::with_bytes(text.as_bytes()).into());
+        }
+    }
+    let kinds: Vec<&NSString> = kinds.iter().map(|kind| &**kind).collect();
+    // SAFETY: a dictionary of the forms by their names, as UIKit asks for it.
+    unsafe { board.setItems(&NSArray::from_retained_slice(&[NSDictionary::from_retained_objects(&kinds, &forms)])) };
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn put_clipboard_looks(_html: &str, _rtf: &str) {}
 
 /// The HTML and the RTF on the clipboard, by whichever app, empty where there
@@ -386,7 +425,39 @@ pub fn clipboard_looks() -> (String, String) {
     unsafe { (text(NSPasteboardTypeHTML), text(NSPasteboardTypeRTF)) }
 }
 
-#[cfg(not(target_os = "macos"))]
+/// Read as the person pastes and at no other time: the system asks them before
+/// an app may read what another copied.
+#[cfg(target_os = "ios")]
+pub fn clipboard_looks() -> (String, String) {
+    use objc2_foundation::NSString;
+    let board = objc2_ui_kit::UIPasteboard::generalPasteboard();
+    let data = |kind: &str| board.dataForPasteboardType(&NSString::from_str(kind));
+    let html = data("public.html").map(|d| String::from_utf8_lossy(&d.to_vec()).into_owned()).unwrap_or_default();
+    if !html.trim().is_empty() {
+        return (html, String::new());
+    }
+    // An app that gives no HTML gives RTF, which the system reads.
+    (data("public.rtf").and_then(|rtf| html_of(&rtf)).unwrap_or_default(), String::new())
+}
+
+/// RTF as the system writes it in HTML.
+#[cfg(target_os = "ios")]
+fn html_of(rtf: &objc2_foundation::NSData) -> Option<String> {
+    use objc2::{runtime::AnyObject, AnyThread as _};
+    use objc2_foundation::{NSAttributedString, NSDictionary, NSRange};
+    use objc2_ui_kit::{NSAttributedStringDocumentFormats as _, NSDocumentTypeDocumentAttribute, NSDocumentTypeDocumentOption, NSHTMLTextDocumentType, NSRTFTextDocumentType};
+    // SAFETY: the names are UIKit's constants, each kind of document given by its
+    // own, and all of it on the main thread, where a paste is heard.
+    unsafe {
+        let from: &AnyObject = NSRTFTextDocumentType.as_ref();
+        let read = NSAttributedString::initWithData_options_documentAttributes_error(NSAttributedString::alloc(), rtf, &NSDictionary::from_slices(&[NSDocumentTypeDocumentOption], &[from]), None).ok()?;
+        let to: &AnyObject = NSHTMLTextDocumentType.as_ref();
+        let made = read.dataFromRange_documentAttributes_error(NSRange::new(0, read.length()), &NSDictionary::from_slices(&[NSDocumentTypeDocumentAttribute], &[to])).ok()?;
+        Some(String::from_utf8_lossy(&made.to_vec()).into_owned())
+    }
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn clipboard_looks() -> (String, String) {
     Default::default()
 }
@@ -595,6 +666,69 @@ fn checker_language(language: &str, mtm: objc2::MainThreadMarker) -> Option<objc
 #[cfg(not(any(target_os = "macos", target_os = "ios")))]
 pub fn spelling(_text: &str, _language: &str) -> impl std::future::Future<Output = Vec<file_core::check::Issue>> + use<> {
     std::future::ready(Vec::new())
+}
+
+/// The language some words are in, by its tag, and how sure the system is of it,
+/// from 0 to 1. It may be asked on any thread.
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn tongue_of(text: &str) -> Option<(String, f32)> {
+    use objc2::rc::{autoreleasepool, Retained};
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2::msg_send;
+    use objc2_foundation::NSString;
+
+    #[link(name = "NaturalLanguage", kind = "framework")]
+    unsafe extern "C" {}
+
+    // One a thread, asked again: making it is most of what an answer costs.
+    thread_local! {
+        static TELLING: Option<Retained<AnyObject>> = AnyClass::get(c"NLLanguageRecognizer").map(|class| {
+            // SAFETY: the class's own `new`.
+            unsafe { msg_send![class, new] }
+        });
+    }
+    let telling = TELLING.with(Clone::clone)?;
+    autoreleasepool(|_| {
+        // SAFETY: the recognizer's documented methods. It is used by this
+        // thread alone, its answer is a dictionary of numbers by tag, or nil.
+        unsafe {
+            let _: () = msg_send![&*telling, reset];
+            let _: () = msg_send![&*telling, processString: &*NSString::from_str(text)];
+            let tag: Option<Retained<NSString>> = msg_send![&*telling, dominantLanguage];
+            let tag = tag?;
+            let sure: Option<Retained<AnyObject>> = msg_send![&*telling, languageHypothesesWithMaximum: 1usize];
+            let sure: Option<Retained<AnyObject>> = sure.and_then(|all| msg_send![&*all, objectForKey: &*tag]);
+            let sure: f64 = sure.map_or(0., |n| msg_send![&*n, doubleValue]);
+            Some((tag.to_string(), sure as f32)).filter(|(tag, _)| tag != "und")
+        }
+    })
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn tongue_of(text: &str) -> Option<(String, f32)> {
+    file_core::tongue::by_short_words(text)
+}
+
+/// A language's name in the window's own, by its tag: `Italian`, `意大利语`. None
+/// where the system has none for it.
+#[cfg(target_os = "macos")]
+pub fn tongue_name(tag: &str) -> Option<String> {
+    use objc2::rc::Retained;
+    use objc2_foundation::{NSLocale, NSString};
+    let locale = NSLocale::localeWithLocaleIdentifier(&NSString::from_str(crate::i18n::lang()));
+    // SAFETY: `NSLocale`'s documented method, which answers nil for a tag it does
+    // not know.
+    let name: Option<Retained<NSString>> = unsafe { objc2::msg_send![&*locale, localizedStringForLocaleIdentifier: &*NSString::from_str(tag)] };
+    // Some languages write their languages small, and here it stands by itself.
+    let name = name?.to_string();
+    let mut letters = name.chars();
+    let first = letters.next()?;
+    Some(first.to_uppercase().chain(letters).collect())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn tongue_name(_tag: &str) -> Option<String> {
+    None
 }
 
 /// What the system's checker would put in place of `word`, in

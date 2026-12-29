@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::rc::{Rc, Weak};
 
 use file_view::live;
-use file_view::pane::{Pane, PaneEvent, Side};
+use file_view::pane::{OnDisk, Pane, PaneEvent, Side};
 use gpui::*;
 use onyx_core::vault;
 
@@ -78,8 +78,6 @@ struct Kept {
     root: Option<PathBuf>,
     note: bool,
     look: Look,
-    /// How many points its words are larger, in a file that is no note.
-    larger: f32,
     reading: bool,
     pane: Option<Entity<Pane>>,
     /// Text the disk has not, while there is no pane to hold it.
@@ -140,7 +138,7 @@ impl Note {
     fn made(path: &Path, note: bool, set: Set, cx: &mut App) -> Self {
         settle(&set.look, &set.aids, cx);
         host::root_opened(set.root.as_deref());
-        let kept = Kept { path: path.to_path_buf(), root: set.root, note, look: set.look, larger: 0., reading: set.reading, pane: None, typed: None, later: Vec::new(), beside: false, over: None, _heard: Vec::new() };
+        let kept = Kept { path: path.to_path_buf(), root: set.root, note, look: set.look, reading: set.reading, pane: None, typed: None, later: Vec::new(), beside: false, over: None, _heard: Vec::new() };
         let note = Self { bell: cx.new(|_| Bell), kept: Rc::new(RefCell::new(kept)) };
         NOTES.with_borrow_mut(|n| n.push(note.downgrade()));
         note
@@ -240,6 +238,8 @@ impl Note {
             PaneEvent::Bad(words) => Said::Bad(words.clone()),
             PaneEvent::Done(words) => Said::Done(words.clone(), None),
             PaneEvent::Open(path) => Said::Open(path.clone()),
+            // A note is followed as the vault is looked at (`went_to`).
+            PaneEvent::Moved { to } if !self.is_note() && *to != self.path() => Said::Went(to.clone()),
             PaneEvent::Changed if pane.read(cx).dirty(cx) => Said::Changed,
             _ => return,
         };
@@ -330,6 +330,12 @@ impl Note {
         self.pane()?.read(cx).went_to(&self.path())
     }
 
+    /// Whether another program took it off the disk or out of the vault; what was
+    /// in it still shows.
+    pub fn gone(&self, cx: &App) -> bool {
+        self.pane().is_some_and(|p| p.read(cx).on_disk(cx) == OnDisk::Gone || p.read(cx).path != self.path())
+    }
+
     /// Renamed or moved: its pictures and links are looked for from there.
     pub fn moved(&self, to: PathBuf, root: Option<PathBuf>, cx: &mut App) {
         {
@@ -384,23 +390,10 @@ impl Note {
         }
     }
 
-    /// The words of a file that is no note a step larger or smaller, or as they
-    /// were: a note's size is the settings'.
-    fn set_larger(&self, closer: Option<bool>, cx: &mut App) {
-        if self.is_note() {
-            return;
-        }
-        let (text, mono) = {
-            let mut kept = self.kept.borrow_mut();
-            kept.larger = match closer {
-                Some(closer) => (kept.larger + if closer { 1. } else { -1. }).clamp(-5., 16.),
-                None => 0.,
-            };
-            (kept.look.text_px + kept.larger, kept.look.mono_px + kept.larger)
-        };
-        if let Some(pane) = self.pane() {
-            pane.update(cx, |p, cx| p.set_size(Some((text, mono)), cx));
-        }
+    /// How large its words are, of the size the settings have: 1 until they are
+    /// zoomed, for the name over them.
+    pub fn larger(&self, cx: &App) -> f32 {
+        self.pane().map_or(1., |p| p.read(cx).larger())
     }
 
     pub fn set_writing(&self, aids: &Aids, cx: &mut App) {
@@ -549,9 +542,14 @@ impl Note {
         }
     }
 
-    pub fn find_ends(&self, cx: &mut App) {
+    /// The find over, its card or a bar of the window's, with the keyboard left
+    /// where it is.
+    pub fn find_ends(&self, window: &mut Window, cx: &mut App) {
         if let Some(pane) = self.pane() {
-            pane.update(cx, |p, cx| p.find_ends(cx));
+            pane.update(cx, |p, cx| {
+                p.find_ends(cx);
+                p.find_card_close(window, cx);
+            });
         }
     }
 
@@ -560,9 +558,24 @@ impl Note {
         self.pane().map(|p| p.read(cx).found(cx)).map(|(n, at)| (n, at.saturating_sub(1))).unwrap_or_default()
     }
 
-    /// The find of a file that is no note, whose bar is the pane's.
-    pub fn find_in_file(&self, window: &mut Window, cx: &mut App) {
-        stand::find(window, cx);
+    /// The find of what shows, the pane's own card, with what is selected in it
+    /// and with `replace` its second row: out, or away where the keyboard is in
+    /// it already.
+    pub fn find_out(&self, replace: bool, window: &mut Window, cx: &mut App) {
+        if let Some(pane) = self.pane() {
+            pane.update(cx, |p, cx| p.find_card(replace, window, cx));
+        }
+    }
+
+    /// The same with these words in it and the page at the first of them: the
+    /// way a search's result comes up. The keyboard stays where it is.
+    pub fn find_out_with(&self, words: String, window: &mut Window, cx: &mut App) {
+        self.now_or_soon(window, cx, move |pane, window, cx| pane.update(cx, |p, cx| p.find_card_for(&words, window, cx)));
+    }
+
+    /// Whether its card is out.
+    pub fn finding(&self, cx: &App) -> bool {
+        self.pane().is_some_and(|p| p.read(cx).find_card_out(cx))
     }
 
     // -- its page --------------------------------------------------------------------
@@ -578,11 +591,10 @@ impl Note {
         stand::file(self, room, round, foot, under, window, cx)
     }
 
-    /// A picture or a PDF drawn a step larger or smaller, or as it opened.
+    /// A step larger or smaller, or as it opened: a note's words, a picture, a
+    /// PDF.
     pub fn zoom(&self, step: Option<bool>, window: &Window, cx: &mut App) {
-        if !self.is_note() {
-            stand::zoom(step, window, cx);
-        }
+        stand::zoom(step, window, cx);
     }
 
     // -- its source beside it ------------------------------------------------------------

@@ -25,7 +25,7 @@ use super::library::{guests, vault_badge, vault_list, vault_name, vaults_here};
 use super::{edge_fade, greeting, Escape, NameAt, NewFolder, NewNote, Shell, CARD_R, HAND_TITLE_H, SHEET_CONTEXT};
 use crate::i18n::t;
 use crate::menu::Entry;
-use crate::widgets::{choice_pill, disc_pill, in_hand, kbd_hint, lit, mix, press_light, swallow_click, tip, Glide, Lights as _, Press, SLIDE};
+use crate::widgets::{choice_pill, in_hand, kbd_hint, lit, make_half, make_plate, mix, press_light, swallow_click, tip, Glide, Lights as _, Press, SLIDE};
 
 /// How tall what floats over the page's foot is under a finger, and the room
 /// under it: the least on an iPhone, and on an iPad.
@@ -40,19 +40,39 @@ struct Tools {
     search: (f32, f32),
     text: f32,
     icon: f32,
-    /// What New Note takes beside its words.
-    round: f32,
+    /// How wide each half of the plate is that makes a note or a folder.
+    half: f32,
 }
 
-const TOOLS: Tools = Tools { tall: 34., search: (210., 13.), text: 13., icon: 16., round: 46. };
+const TOOLS: Tools = Tools { tall: 34., search: (210., 13.), text: 13., icon: 16., half: 42. };
 /// An iPad's.
-const TOOLS_IN_HAND: Tools = Tools { tall: 44., search: (220., 15.), text: 15., icon: 20., round: 60. };
+const TOOLS_IN_HAND: Tools = Tools { tall: 44., search: (220., 15.), text: 15., icon: 20., half: 52. };
 /// Between two of them.
 const TOOL_GAP: f32 = 8.;
 
 fn tools() -> &'static Tools {
     if in_hand() { &TOOLS_IN_HAND } else { &TOOLS }
 }
+/// How far under the page's top the search stands where its line has gone up.
+const PINNED: f32 = 10.;
+
+/// Where the search's list stands in a page whose column begins at `left` and is
+/// `wide`, with `after` of it behind the field: its left and its
+/// width. Under a field at rest it ends where the field does, as wide as `most`
+/// and never less than the field; under one that has come out over its row it is
+/// as wide as the row.
+fn search_spot(left: f32, wide: f32, after: f32, field: Option<f32>, most: f32) -> (f32, f32) {
+    const EDGE: f32 = 12.;
+    let end = left + wide - after;
+    match field {
+        Some(field) => {
+            let w = most.min(end - EDGE).max(field);
+            (end - w, w)
+        }
+        None => (left, wide),
+    }
+}
+
 /// The room under a Mac's page.
 const UNDER: f32 = 18.;
 
@@ -124,6 +144,13 @@ pub(crate) struct Home {
     foot_at: [Rc<Cell<Bounds<Pixels>>>; 2],
     /// Where the row being named begins in its page, and how tall it is.
     named: Cell<Option<(f32, f32)>>,
+}
+
+impl Home {
+    /// What was last read of a vault's notes.
+    pub(super) fn reads_of(&self, root: &Path) -> Option<std::sync::Arc<super::contents::Read>> {
+        self.reads.of(root)
+    }
 }
 
 /// How far the page has gone from the title's name being under the title row
@@ -274,7 +301,8 @@ impl Shell {
             coming: self.fetching.clone(),
             naming: RefCell::new(naming),
             faces: Some(&self.hand.faces),
-            tools: if s.tabs { 0. } else { self.tools_w(cx) + 24. },
+            tools: if s.tabs { 0. } else { self.tools_w() + 24. },
+            gives: if s.tabs { 1. } else { 1. - self.search_out(cx) },
             drags: (!in_hand()).then_some(&drag),
             title_at: self.hand.title_at.clone(),
             named: &self.hand.named,
@@ -295,7 +323,7 @@ impl Shell {
                 front.render(window, cx)
             });
             self.read_faces(cx);
-            return if self.front_sizes().tabs { page } else { div().size_full().relative().child(page).children(self.home_tools(cx)).into_any_element() };
+            return if self.front_sizes().tabs { page } else { div().size_full().relative().child(page).children(self.home_tools(window, cx)).into_any_element() };
         }
         // What to do first: a container chosen or made, then a vault in it.
         let theme = cx.theme().clone();
@@ -333,7 +361,9 @@ impl Shell {
         if tab == self.home.tab() {
             return;
         }
-        self.finish_rename(false, window, cx);
+        if !self.finish_rename(false, window, cx) {
+            return;
+        }
         self.unstand();
         self.home.turn_to(tab);
         self.save_ui(window);
@@ -399,8 +429,7 @@ impl Shell {
             }
             Ask::Menu(path, at) => self.home_menu(path, at, window, cx),
             Ask::View => {
-                self.finish_rename(false, window, cx);
-                self.unstand();
+                        self.unstand();
                 self.home.turn_view();
                 self.save_ui(window);
                 cx.notify();
@@ -703,28 +732,10 @@ impl Shell {
                     this.open_search(window, cx);
                 }))
         });
-        // What makes a thing: one plate with a half for each, New Folder's and
-        // New Note's, the same on the vault's page and on a folder's.
-        let half = |id: &'static str, icon: &'static str| {
-            h_flex().id(id).relative().w(px(MAKE)).h_full().justify_center().rounded_full().cursor_pointer().child(Icon::default().path(icon).with_size(px(23.)).text_color(theme.primary_foreground)).children(press_light(999.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        };
-        let new = h_flex()
-            .relative()
-            .occlude()
-            .flex_shrink_0()
-            .h(px(FOOT))
-            .rounded_full()
-            .bg(theme.primary)
-            .shadow(super::float_shadow(&theme))
-            .child(canvas(move |b, _, _| new_at.set(b), |_, _, _, _| ()).absolute().inset_0())
-            .child(half("hand-new-folder", "icons/folder-plus.svg").on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.new_folder(&NewFolder, window, cx)
-            })))
-            .child(half("hand-new-note", "icons/file-plus.svg").on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.new_note(&NewNote, window, cx)
-            })));
+        // What makes a thing, the same on the vault's page and on a folder's:
+        // New Note at the end a thumb has nearest on an iPhone, and on an iPad
+        // where its line over the page has it.
+        let new = make_plate(FOOT, &theme).occlude().shadow(super::float_shadow(&theme)).child(canvas(move |b, _, _| new_at.set(b), |_, _, _, _| ()).absolute().inset_0()).children(self.makes(["hand-new-note", "hand-new-folder"], !self.compact, (MAKE, FOOT), 23., &theme, cx));
         let pair = h_flex().gap(px(10.)).opacity(shown).children(search).when(!(self.safari() && self.search_open), |d| d.child(new)).when(moving.is_some(), |d| d.child(crate::widgets::next_frame()));
         let at = div().absolute().left_0().right_0().bottom(px(self.hand_foot_in() + self.tray_under()));
         Some(
@@ -738,21 +749,16 @@ impl Shell {
         )
     }
 
-    /// How much of themselves a wide page's tools show, by the room: the search as a
-    /// field and New Note with its keys, New Note's name alone, or an icon each.
-    fn tools_show(&self) -> (bool, bool) {
-        let wide = self.front_col().wide;
-        (wide >= 640., wide >= 440.)
+    /// Whether a wide page has the room for the search as a field: in a
+    /// narrower one it is its icon.
+    fn tools_field(&self) -> bool {
+        self.front_col().wide >= 560.
     }
 
     /// How wide they are, for the title to end before them.
-    fn tools_w(&self, cx: &App) -> f32 {
-        let (l, (field, named)) = (tools(), self.tools_show());
-        let words = file_view::ribbon::measure(t("New Note"), l.text, FontWeight::MEDIUM, cx);
-        // Its keys are said where a keyboard is sure to be.
-        let keys = if field && !in_hand() { 50. } else { 0. };
-        let new = if named { words + l.round + keys } else { l.tall };
-        (if field { l.search.0 } else { l.tall }) + new + l.tall + 2. * TOOL_GAP
+    fn tools_w(&self) -> f32 {
+        let l = tools();
+        (if self.tools_field() { l.search.0 } else { l.tall }) + 2. * l.half + TOOL_GAP
     }
 
     /// Where their line's top is in the page's view: on the greeting's line on
@@ -788,77 +794,197 @@ impl Shell {
     /// Search, New Note and New Folder at the right end of the title's line,
     /// the same on each page of the vault: they go up with the page, and stand
     /// still as one page turns to another.
-    fn home_tools(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn home_tools(&self, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
         self.vault.as_ref()?;
         let theme = cx.theme().clone();
         let col = self.front_col();
-        let (l, top) = (tools(), self.tools_top());
+        let (l, open) = (tools(), self.search_open);
+        // Asked for from a page gone up, it stands at the page's top.
+        let top = if open { self.tools_top().max(PINNED) } else { self.tools_top() };
         if top + l.tall <= 0. {
             return None;
         }
-        let (field, named) = self.tools_show();
-        let ground = card_ground(&theme);
-        let lit_ground = |light: &str| mix(ground, ground.blend(theme.foreground.opacity(0.05)), lit(light));
-        let round = |id: &'static str, icon: &'static str| {
-            div()
-                .id(id)
-                .relative()
-                .size(px(l.tall))
-                .flex_shrink_0()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .border_1()
-                .border_color(theme.foreground.opacity(0.16))
-                .bg(lit_ground(id))
-                .cursor_pointer()
-                .child(crate::widgets::hover_layer(id))
-                .child(Icon::default().path(icon).with_size(px(l.icon)).text_color(theme.foreground.opacity(0.8)))
-                .children(press_light(999.))
-        };
-        let search = if field {
-            h_flex()
-                .id("home-search")
-                .relative()
-                .w(px(l.search.0))
-                .h(px(l.tall))
-                .flex_shrink_0()
-                .pl(px(l.search.1))
-                .pr(px(10.))
-                .gap(px(8.))
-                .rounded_full()
-                .border_1()
-                .border_color(theme.foreground.opacity(0.16))
-                .bg(lit_ground("home-search"))
-                .cursor_pointer()
-                .child(crate::widgets::hover_layer("home-search"))
-                .child(Icon::default().path("icons/search.svg").with_size(px(l.icon - 1.)).flex_shrink_0().text_color(theme.foreground.opacity(0.7)))
-                .child(div().flex_1().min_w_0().truncate().text_size(px(l.text)).text_color(theme.muted_foreground).child(t("Search your notes")))
-                .when(!in_hand(), |d| d.child(kbd_hint("⌘K", &theme)))
-                .children(press_light(999.))
-        } else {
-            round("home-search", "icons/search.svg").managed_tooltip(|window, cx| tip(t("Search (⌘K)"), window, cx))
-        };
-        let new = if named { disc_pill("home-new-note", "icons/file-plus.svg", t("New Note"), field.then_some("⌘N").filter(|_| !in_hand()), l.tall, true, &theme).bg(lit_ground("disc-home-new-note")) } else { round("home-new-note", "icons/file-plus.svg").managed_tooltip(|window, cx| tip(t("New Note (⌘N)"), window, cx)) };
-        let pair = h_flex()
-            .absolute()
-            .top(px(top))
-            .right(px(col.page - col.left - col.wide))
-            .gap(px(TOOL_GAP))
-            .child(search.on_click(cx.listener(|this, _, window, cx| {
+        let new = make_plate(l.tall, &theme).children(self.makes(["home-new-note", "home-new-folder"], true, (l.half, l.tall), l.icon + 1., &theme, cx));
+        let past = col.page - col.left - col.wide;
+        let pair = h_flex().absolute().top(px(top)).right(px(past)).gap(px(TOOL_GAP)).child(self.home_search(&theme, cx)).child(new);
+        let list = open.then(|| {
+            let (left, wide) = search_spot(col.left, col.wide, 2. * l.half + TOOL_GAP, self.tools_field().then_some(l.search.0), if in_hand() { 520. } else { 460. });
+            let under = top + l.tall + 6.;
+            // The page's own height is the window's less its title row.
+            let most = (f32::from(self.room.height - super::titlebar_h() - super::FRAME) - under - 12.).clamp(80., 460.);
+            div().absolute().top(px(under)).left(px(left)).w(px(wide)).children(self.search_list(most, window, cx))
+        });
+        // A press beside them on the page; `search_off` has the rest of the window.
+        let off = open.then(|| self.search_beside("home-search-off", cx).inset_0());
+        Some(div().absolute().inset_0().overflow_hidden().children(off).children(list).child(pair).into_any_element())
+    }
+
+    /// Whether the search is typed on the page showing, where its field stands.
+    pub(super) fn search_here(&self) -> bool {
+        self.hand_home() && !self.compact && self.vault.is_some()
+    }
+
+    /// What closes the search typed on the page at a press off it, laid under its
+    /// field and its list, so the press goes on to nothing.
+    fn search_beside(&self, id: &'static str, cx: &mut Context<Self>) -> Stateful<Div> {
+        crate::widgets::press_off(div().id(id), cx.listener(|this, _, window, cx| this.close_search(window, cx))).absolute()
+    }
+
+    /// The same over all of the window round that page, whose field and list
+    /// stand in it: the sidebar, the title row and Emaki's panel.
+    pub(super) fn search_off(&self, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        if !self.search_open || !self.search_here() {
+            return Vec::new();
+        }
+        let ends = self.card_x + px(self.page_w);
+        vec![
+            self.search_beside("search-off-side", cx).left_0().top_0().bottom_0().w(self.card_x).into_any_element(),
+            self.search_beside("search-off-top", cx).left(self.card_x).right_0().top_0().h(super::titlebar_h()).into_any_element(),
+            self.search_beside("search-off-end", cx).left(ends).right_0().top(super::titlebar_h()).bottom_0().into_any_element(),
+        ]
+    }
+
+    /// How far the search's field has come out of its icon, on a page too narrow
+    /// to have the field at rest.
+    fn search_out(&self, cx: &mut Context<Self>) -> f32 {
+        let on = self.search_open && !self.tools_field();
+        self.motion.amount("home-search-out", on, cx).unwrap_or(if on { 1. } else { 0. })
+    }
+
+    /// Search your notes: a field where it stands, written in with nothing
+    /// moved. On a narrow page it is an icon, which widens over its row as it is
+    /// pressed, the words there going (`Front::gives`), and is an icon again once
+    /// the search is over.
+    fn home_search(&self, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> AnyElement {
+        let (l, field, open) = (tools(), self.tools_field(), self.search_open);
+        let out = if field { 1. } else { self.search_out(cx) };
+        let between = |a: f32, b: f32| a + (b - a) * out;
+        let wide = if field { l.search.0 } else { between(l.tall, self.front_col().wide - 2. * l.half - TOOL_GAP) };
+        let ground = card_ground(theme);
+        let by = if open { 0. } else { lit("home-search") };
+        let (rim, words) = (theme.foreground.opacity(0.16), self.searching(cx));
+        let focus = self.search_input.read(cx).focus_handle(cx);
+        let icon = l.icon - 1.;
+        let line = div().flex_1().min_w_0().overflow_hidden().text_size(px(l.text)).opacity(out);
+        h_flex()
+            .id("home-search")
+            .relative()
+            .w(px(wide))
+            .h(px(l.tall))
+            .flex_shrink_0()
+            .overflow_hidden()
+            .occlude()
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .pl(px(between((l.tall - icon) / 2. - 1., l.search.1)))
+            .pr(px(between(0., 10.)))
+            .gap(px(8.))
+            .rounded_full()
+            .border_1()
+            .border_color(if open { theme.primary } else { rim })
+            .bg(mix(ground, ground.blend(theme.foreground.opacity(0.05)), by))
+            .map(|d| if field || open { d.cursor_text() } else { d.cursor_pointer() })
+            .child(crate::widgets::hover_layer("home-search"))
+            .child(Icon::default().path("icons/search.svg").with_size(px(icon)).flex_shrink_0().text_color(theme.foreground.opacity(0.7)))
+            .when(out > 0., |d| {
+                d.child(if open {
+                    line.track_focus(&focus).text_color(theme.foreground).child(Input::new(&self.search_input).in_place().on_secondary_click(Self::input_menu(&self.search_input, "edit", cx)))
+                } else {
+                    line.truncate().text_color(theme.muted_foreground).child(t("Search your notes"))
+                })
+            })
+            .when(out > 0. && !words && !in_hand(), |d| d.child(kbd_hint("⌘K", theme).opacity(out)))
+            .when(words, |d| {
+                let d_px = l.tall - 12.;
+                d.child(
+                    div()
+                        .id("home-search-clear")
+                        .relative()
+                        .size(px(d_px))
+                        .mr(px(-5.))
+                        .flex_shrink_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded_full()
+                        .cursor_pointer()
+                        .lights("home-search-clear", theme.foreground.opacity(0.08))
+                        .children(press_light(999.))
+                        .child(Icon::default().path("icons/close.svg").with_size(px(l.icon - 3.)).text_color(theme.muted_foreground))
+                        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            swallow_click(window, cx);
+                            this.clear_search(window, cx);
+                        })),
+                )
+            })
+            .when(!open, |d| d.children(press_light(999.)))
+            .when(!field && !open, |d| d.managed_tooltip(|window, cx| tip(t("Search (⌘K)"), window, cx)))
+            .when(open, |d| {
+                d.key_context(super::SEARCH_CONTEXT)
+                    .capture_key_down(cx.listener(|this, e: &KeyDownEvent, _, cx| {
+                        let key = e.keystroke.key.as_str();
+                        if !e.keystroke.modifiers.modified() && matches!(key, "up" | "down") {
+                            cx.stop_propagation();
+                            this.search_step(key == "down", cx);
+                        }
+                    }))
+                    // The words first, and then the search.
+                    .on_action(cx.listener(|this, _: &Escape, window, cx| {
+                        cx.stop_propagation();
+                        if this.searching(cx) { this.clear_search(window, cx) } else { this.close_search(window, cx) }
+                    }))
+            })
+            .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
-                this.open_search(window, cx);
-            })))
-            .child(new.flex_shrink_0().on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.new_note(&NewNote, window, cx)
-            })))
-            .child(round("home-new-folder", "icons/folder-plus.svg").managed_tooltip(|window, cx| tip(t("New Folder (⌘⇧N)"), window, cx)).on_click(cx.listener(|this, _, window, cx| {
-                swallow_click(window, cx);
-                this.new_folder(&NewFolder, window, cx)
-            })));
-        Some(div().absolute().inset_0().overflow_hidden().child(pair).into_any_element())
+                if !this.search_open {
+                    this.open_search(window, cx);
+                }
+            }))
+            .into_any_element()
+    }
+
+    /// What hangs from that field: the notes written last, and then those found.
+    /// With none of either, nothing.
+    fn search_list(&self, most: f32, window: &mut Window, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let rows = self.search_hits(window, cx);
+        let none = rows.is_empty() && self.searching(cx) && self.search_results.is_some();
+        if rows.is_empty() && !none {
+            return None;
+        }
+        let theme = cx.theme().clone();
+        self.scrollers.name_over(&self.search_scroll);
+        const ROUND: f32 = 16.;
+        let list = v_flex()
+            .id("home-found")
+            .relative()
+            .occlude()
+            .w_full()
+            .rounded(px(ROUND))
+            .bg(theme.popover)
+            .border_1()
+            .border_color(theme.border)
+            .shadow(super::float_shadow(&theme))
+            .on_click(|_, window, cx| swallow_click(window, cx))
+            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+            .child(v_flex().id("home-found-rows").w_full().max_h(px(most)).p(px(6.)).overflow_y_scroll().track_scroll(&self.search_scroll).children(rows).when(none, |d| d.child(div().px(px(12.)).py(px(8.)).text_size(px(crate::widgets::hand(12.5))).text_color(theme.muted_foreground).child(t("No matches.")))))
+            .child(edge_fade(&self.search_scroll, theme.popover, true, px(0.)))
+            .child(edge_fade(&self.search_scroll, theme.popover, false, px(ROUND - 1.)))
+            .child(div().absolute().top(px(ROUND * 0.6)).bottom(px(ROUND * 0.6)).left_0().right_0().vertical_scrollbar(&self.search_scroll));
+        Some(crate::widgets::fade_in("home-found-in", list).into_any_element())
+    }
+
+    /// The two halves of what makes a thing, New Note before New Folder, or
+    /// after it, each named with its keys under a pointer.
+    fn makes(&self, ids: [&'static str; 2], note_first: bool, size: (f32, f32), icon: f32, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> [Stateful<Div>; 2] {
+        let note = make_half(ids[0], "icons/file-plus.svg", note_first, size, icon, theme).managed_tooltip(|window, cx| tip(t("New Note (⌘N)"), window, cx)).on_click(cx.listener(|this, _, window, cx| {
+            swallow_click(window, cx);
+            this.new_note(&NewNote, window, cx)
+        }));
+        let folder = make_half(ids[1], "icons/folder-plus.svg", !note_first, size, icon, theme).managed_tooltip(|window, cx| tip(t("New Folder (⌘⇧N)"), window, cx)).on_click(cx.listener(|this, _, window, cx| {
+            swallow_click(window, cx);
+            this.new_folder(&NewFolder, window, cx)
+        }));
+        if note_first { [note, folder] } else { [folder, note] }
     }
 
     // -- the list of the vaults ---------------------------------------------
@@ -868,7 +994,9 @@ impl Shell {
         if self.hand.sheet_open {
             return self.close_vaults(cx);
         }
-        self.finish_rename(false, window, cx);
+        if !self.finish_rename(false, window, cx) {
+            return;
+        }
         self.menus.close(cx);
         self.hand.sheet_open = true;
         self.hand.sheet_pull = 0.;
@@ -1026,7 +1154,9 @@ impl Shell {
     /// A vault made in a container of the list, under the first free name,
     /// which is written over in its row; the window goes to it once it is.
     fn make_vault_in(&mut self, dir: &Path, window: &mut Window, cx: &mut Context<Self>) {
-        self.finish_rename(false, window, cx);
+        if !self.finish_rename(false, window, cx) {
+            return;
+        }
         let name = vault::free_stem(dir, t("Notes"), true);
         super::library::forget_vaults();
         match vault::new_vault(dir, &name) {
@@ -1158,7 +1288,8 @@ impl Shell {
             .on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 if this.rename.is_some() {
-                    return this.finish_rename(true, window, cx);
+                    this.finish_rename(true, window, cx);
+                    return;
                 }
                 this.close_vaults(cx);
             }))
@@ -1455,5 +1586,22 @@ mod tests {
     #[test]
     fn the_title_goes_into_the_title_row_as_it_leaves_the_page() {
         assert_eq!((passed_title(0., 150.), passed_title(178., 150.), passed_title(198., 150.), passed_title(400., 150.)), (0., 0., 0.5, 1.));
+    }
+
+    /// The search's list has an edge in line with its field, holds it, and stays
+    /// in the page, at every width.
+    #[test]
+    fn the_searchs_list_hangs_from_its_field() {
+        for page in (440..1800).step_by(20).map(|p| p as f32) {
+            let (left, wide) = (30., page - 60.);
+            let end = left + wide - 92.;
+            for field in [Some(210.), None] {
+                let (at, w) = super::search_spot(left, wide, 92., field, 460.);
+                let begins = field.map_or(left, |f| end - f);
+                assert!(at >= 0. && at + w <= page, "{page} {field:?}: {at} {w}");
+                assert!(at <= begins && at + w >= end, "{page} {field:?}: under all of the field");
+                assert!(at + w == end || (at, w) == (left, wide), "in line with the field, or with the whole row");
+            }
+        }
     }
 }

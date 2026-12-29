@@ -743,7 +743,7 @@ impl Front<'_> {
             let room = self.col.wide - self.tools;
             let size = (self.s.greet.0 * room / words_w(self.look, &words, self.s.greet.0, window).max(1.)).clamp(self.s.greet.0 * 0.75, self.s.greet.0);
             let tall = m.greets[1];
-            div().absolute().left(px(self.col.left)).top(px(crown.greets)).w(px(room)).h(px(tall)).text_size(px(size)).line_height(px(tall)).truncate().child(self.look.styled(words, theme.foreground))
+            div().absolute().left(px(self.col.left)).top(px(crown.greets)).w(px(room)).h(px(tall)).text_size(px(size)).line_height(px(tall)).truncate().opacity(self.gives).child(self.look.styled(words, theme.foreground))
         });
         div()
             .absolute()

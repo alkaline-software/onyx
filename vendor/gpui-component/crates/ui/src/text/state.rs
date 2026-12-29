@@ -34,13 +34,13 @@ const SYNC_PARSE_MOST: usize = 256 * 1024;
 
 pub(crate) fn init(cx: &mut App) {
     cx.bind_keys(vec![
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         KeyBinding::new("cmd-c", input::Copy, Some(CONTEXT)),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         KeyBinding::new("ctrl-c", input::Copy, Some(CONTEXT)),
-        #[cfg(target_os = "macos")]
+        #[cfg(any(target_os = "macos", target_os = "ios"))]
         KeyBinding::new("cmd-a", input::SelectAll, Some(CONTEXT)),
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(target_os = "macos", target_os = "ios")))]
         KeyBinding::new("ctrl-a", input::SelectAll, Some(CONTEXT)),
     ]);
 }
@@ -850,6 +850,16 @@ fn parse_content(
             .unwrap_or_else(|_| Err("This text could not be read.".into()))
         }
     }
+}
+
+/// The runs of text a markdown view draws of `text`, in the order it paints them, each as `TextFind` looks through it: for an application that finds words in texts it has not drawn, on any thread. A match is in one run. (Studio addition.)
+pub fn rendered_runs(text: &str, extensions: &MarkdownExtensions) -> Vec<String> {
+    let options = UpdateOptions { baseline: None, revision: 0, pending_text: text.to_string(), append: false, mode: ParseMode::Replace, markdown_extensions: Arc::new(extensions.clone()) };
+    let mut runs = Vec::new();
+    if let Ok(content) = parse_content(TextViewFormat::Markdown, ParsedContent::default(), &options) {
+        content.document.blocks.iter().for_each(|block| block.runs(&mut runs));
+    }
+    runs
 }
 
 fn parse_unguarded(

@@ -66,6 +66,24 @@ fn text_sizes_are_the_persons_own() {
 }
 
 #[test]
+fn a_language_nobody_chose_is_told_from_the_text() {
+    use onyx_core::config::EditorConfig;
+    let of = |v: serde_json::Value| {
+        let mut e: EditorConfig = serde_json::from_value(v).unwrap();
+        e.key_custom();
+        e
+    };
+    assert_eq!(of(serde_json::json!({})).check_language, "auto");
+    assert_eq!(of(serde_json::json!({ "writing_language": "en-US" })).check_language, "auto");
+    let kept = of(serde_json::json!({ "writing_language": "fr" }));
+    assert_eq!(kept.check_language, "fr");
+    let written = serde_json::to_value(&kept).unwrap();
+    assert!(written.get("writing_language").is_none() && of(written).check_language == "fr");
+    // Chosen since, American English stays.
+    assert_eq!(of(serde_json::json!({ "writing_language": "fr", "check_language": "en-US" })).check_language, "en-US");
+}
+
+#[test]
 fn a_write_leaves_no_temp_file() {
     let (dir, _g) = isolated();
     paths::write_json(&paths::state_dir().join("x.json"), &serde_json::json!({"a": 1})).unwrap();
@@ -142,7 +160,7 @@ fn a_new_vault_is_a_folder_and_a_taken_folder_is_kept() {
     std::fs::write(dir.path().join("file"), "").unwrap();
     assert!(vault::new_vault(dir.path(), "file").is_err());
     assert!(vault::new_vault(dir.path(), "").is_err());
-    assert!(vault::new_vault(dir.path(), "a/b").is_err());
+    assert_eq!(vault::new_vault(dir.path(), "a/b").unwrap(), dir.path().join("a⧸b"));
 }
 
 #[test]
@@ -163,9 +181,37 @@ fn a_rename_keeps_the_extension_and_refuses_a_taken_name() {
     assert!(renamed.is_file());
     assert!(vault::rename(&renamed, "Note 2").is_err());
     assert!(vault::rename(&renamed, "").is_err());
-    assert!(vault::rename(&renamed, "a/b").is_err());
     let folder = vault::rename(&dir.path().join("Projects"), "Work").unwrap();
     assert!(folder.join("Plan.md").is_file());
+}
+
+/// A slash is written as a character that looks the same, and is found again by
+/// the slash: by the search, and by a link written by hand.
+#[test]
+fn a_name_with_a_slash_keeps_it() {
+    let dir = a_vault();
+    let r = dir.path();
+    let made = vault::create(r, "9/12 会议", false).unwrap();
+    assert_eq!(made, r.join("9⧸12 会议.md"));
+    assert_eq!(vault::title(&made), "9/12 会议", "it reads as it was typed");
+    let named = vault::rename(&made, "9:30 / a\\b").unwrap();
+    assert_eq!((vault::stem(&named), vault::title(&named)), ("9꞉30 ⧸ a⧵b".into(), "9:30 / a\\b".into()));
+    // A name that would hide the file does not.
+    let dotted = vault::create(r, ".zshrc", false).unwrap();
+    assert!(vault::tree(r).children.iter().any(|e| e.path == dotted));
+    assert_eq!(vault::title(&dotted), ".zshrc");
+    assert!(vault::create(r, " \n ", false).is_err());
+    assert!(vault::too_long(&vault::create(r, &"long ".repeat(80), true).unwrap_err()));
+
+    let inside = vault::create(&r.join("Projects"), "1/5 plan", false).unwrap();
+    for (link, to) in [("9:30 / a\\b", &named), ("Projects/1/5 plan#Later|then", &inside), ("1/5 plan", &inside), ("1/5 plan.md", &inside)] {
+        assert_eq!(vault::resolve_link(r, &r.join("about.md"), link).as_ref(), Some(to), "{link}");
+        assert_eq!(vault::find_named(r, &r.join("about.md"), link, || std::sync::Arc::new(vault::Named::new(r))).as_ref(), Some(to), "{link}");
+    }
+    assert_eq!(onyx_core::search::search(r, "1/5", 1).notes.iter().map(|n| n.path.clone()).collect::<Vec<_>>(), [inside]);
+    // A link to no note makes it in the folder it gives, or by all of it.
+    assert_eq!(vault::new_linked(r, "Projects/Next").unwrap(), r.join("Projects/Next.md"));
+    assert_eq!(vault::new_linked(r, "3/4 talk").unwrap(), r.join("3⧸4 talk.md"));
 }
 
 #[test]
@@ -383,7 +429,7 @@ fn renaming_an_asset_follows_every_link_to_it() {
     assert_eq!(std::fs::read_to_string(&other).unwrap(), "See [Oahu (final)](.onyx/assets/Oahu%20%28final%29.pdf).\n");
     std::fs::write(r.join(".onyx/assets/taken.pdf"), "").unwrap();
     assert!(vault::asset_renamed(&new, "taken").is_err());
-    assert!(vault::asset_renamed(&new, "a/b").is_err());
+    assert_eq!(vault::asset_renamed(&new, "a/b").unwrap(), r.join(".onyx/assets/a⧸b.pdf"));
     // Its field holds the extension too: typed or left, it is there once,
     // and alone it is no name.
     assert_eq!(vault::asset_renamed(&new, "Maui.pdf").unwrap(), r.join(".onyx/assets/Maui.pdf"));
@@ -441,7 +487,6 @@ fn a_note_or_folder_is_made_only_under_a_free_name_typed_for_it() {
     assert!(vault::create(r, "Trip plan", false).is_err());
     assert!(vault::create(r, "about", false).is_err());
     assert!(vault::create(r, "", false).is_err());
-    assert!(vault::create(r, "a/b", false).is_err());
     assert_eq!(vault::create(r, "Notes.markdown", false).unwrap(), r.join("Notes.markdown"));
     assert!(vault::create(r, "Projects", true).is_err());
     assert!(vault::create(r, "Work", true).unwrap().is_dir());

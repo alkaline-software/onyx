@@ -133,6 +133,30 @@ pub(crate) fn next(again: bool, cx: &App) -> Option<(Kind, Vec<(PathBuf, PathBuf
     Some((op.kind, op.run_as(again)))
 }
 
+/// A step's moves the way they were made, from the way ⌘Z would run them.
+pub(crate) fn back(moves: &[(PathBuf, PathBuf)]) -> Vec<(PathBuf, PathBuf)> {
+    moves.iter().rev().map(|(from, to)| (to.clone(), from.clone())).collect()
+}
+
+/// Whether the step ⌘Z would take back is these moves.
+pub(crate) fn same(done: &[(PathBuf, PathBuf)], last: &[(PathBuf, PathBuf)]) -> bool {
+    done.len() == last.len() && done.iter().all(|(from, to)| last.iter().any(|(a, b)| a == to && b == from))
+}
+
+/// What a notice says of files put in the trash: the one's name, or how many.
+pub(crate) fn gone_words(moves: &[(PathBuf, PathBuf)]) -> String {
+    match moves {
+        [(one, held)] => crate::i18n::tf("{name} is in the Trash.", &[("name", &named(one, held))]),
+        many => crate::i18n::count(many.len(), "{n} item is in the Trash.", "{n} items are in the Trash."),
+    }
+}
+
+/// A file's name as its row has it: a note's and a folder's, and another's with
+/// its extension. The folder is where the move took it by now.
+pub(crate) fn named(from: &Path, to: &Path) -> String {
+    if vault::is_note(from) && !to.is_dir() { vault::title(from) } else { vault::shown_name(from).unwrap_or_default() }
+}
+
 /// Whether a path is held, out of every vault.
 pub(crate) fn held(path: &Path, cx: &App) -> bool {
     cx.try_global::<Files>().is_some_and(|f| f.journal.holds(path))
@@ -188,4 +212,25 @@ pub(crate) fn run_removal(moves: &[(PathBuf, PathBuf)], cx: &mut App) -> Result<
 /// while the main window is shut.
 pub(crate) fn run_on_disk(moves: &[(PathBuf, PathBuf)], root: Option<&Path>, cx: &mut App) -> Result<(), String> {
     crate::shell::links::carry(moves, root, true, cx).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{back, same};
+    use core::prelude::v1::test;
+    use std::path::PathBuf;
+
+    /// A notice's Undo is of the last thing done, whichever way round its moves
+    /// are written, and of no other.
+    #[test]
+    fn an_undo_is_of_what_was_done_last() {
+        let step = |pairs: &[(&str, &str)]| pairs.iter().map(|(a, b)| (PathBuf::from(a), PathBuf::from(b))).collect::<Vec<_>>();
+        let done = step(&[("/v/a.md", "/held/1/a.md"), ("/v/b.md", "/held/2/b.md")]);
+        let last = back(&done);
+        assert_eq!(last, step(&[("/held/2/b.md", "/v/b.md"), ("/held/1/a.md", "/v/a.md")]));
+        assert_eq!(back(&last), done);
+        assert!(same(&done, &last));
+        assert!(!same(&done, &back(&done[..1])));
+        assert!(!same(&done, &step(&[("/v/a.md", "/v/c.md"), ("/v/b.md", "/v/d.md")])));
+    }
 }

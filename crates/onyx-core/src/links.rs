@@ -31,7 +31,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use unicode_normalization::UnicodeNormalization as _;
 
-use crate::vault::{self, at_hand, decoded, encoded, is_note, lexical, named, path_from, readdressed, title, Address, Named, New};
+use crate::vault::{self, at_hand, decoded, encoded, is_note, lexical, named, path_from, readdressed, stem, Address, Named, New};
 
 /// Files and folders that went from the first of each to the second.
 pub type Moves = [(PathBuf, PathBuf)];
@@ -131,7 +131,7 @@ impl Links {
         let mut names = HashSet::new();
         let mut name = |path: &Path| {
             names.insert(fold(&path.file_name().unwrap_or_default().to_string_lossy()));
-            names.insert(fold(&title(path)));
+            names.insert(fold(&stem(path)));
         };
         for (n, step) in steps.iter().enumerate() {
             for (from, to) in &step.moves {
@@ -178,7 +178,7 @@ impl Links {
 
     fn files(&self, all: bool) -> &Files {
         if all { &self.all } else { &self.few }.get_or_init(|| {
-            let called = |f: &&PathBuf| all || self.names.contains(&fold(&f.file_name().unwrap_or_default().to_string_lossy())) || self.names.contains(&fold(&title(f)));
+            let called = |f: &&PathBuf| all || self.names.contains(&fold(&f.file_name().unwrap_or_default().to_string_lossy())) || self.names.contains(&fold(&stem(f)));
             let now: Vec<PathBuf> = self.known().iter().filter(called).cloned().collect();
             let then = now.iter().filter_map(|f| self.then_of(f)).collect();
             Files { now: Arc::new(Named::of(now)), then: Arc::new(Named::of(then)) }
@@ -230,7 +230,7 @@ impl Links {
         let leads = |to: &str| self.find_now(note, to, a.wiki, all).is_some_and(|p| key(&p) == key(new));
         let mut words = Vec::new();
         if file(&led.was) != file(new) {
-            words = vec![(title(&led.was), title(new)), (file(&led.was), file(new))];
+            words = vec![(stem(&led.was), stem(new)), (file(&led.was), file(new))];
         }
         if !a.wiki {
             let part: fn(&str) -> String = if a.angled { |p| p.to_string() } else { encoded };
@@ -240,7 +240,7 @@ impl Links {
         }
         // A wikilink to a note may leave its extension out, and keeps it out.
         let short = is_note(new) && !is_note(Path::new(path));
-        let name = if short { title(new) } else { file(new) };
+        let name = if short { stem(new) } else { file(new) };
         let folder = new.strip_prefix(&self.root).unwrap_or(new).parent().map(|p| p.components().map(|c| c.as_os_str().to_string_lossy().to_string()).collect::<Vec<_>>()).unwrap_or_default();
         // From the vault's top, which a note there needs said.
         let full = if folder.is_empty() { format!("/{name}") } else { format!("{}/{name}", folder.join("/")) };

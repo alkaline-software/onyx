@@ -368,7 +368,7 @@ fn together(top: &Path, dir: &Path, page: &Path, files: Vec<&Path>) -> std::io::
     let mut base = dir.to_path_buf();
     let mut n = 0;
     while rels.iter().any(|r| base.join(r).symlink_metadata().is_ok()) {
-        let stem = vault::title(page);
+        let stem = vault::stem(page);
         base = dir.join(if n == 0 { stem } else { format!("{stem} {n}") });
         n += 1;
     }

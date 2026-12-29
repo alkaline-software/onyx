@@ -43,7 +43,7 @@ use gpui_component::Root;
 
 use i18n::t;
 use onyx_core::config::Config;
-use shell::{GoHome, ZoomIn, ZoomOut, ZoomReset, CloseTab, Escape, ExportPdf, PrintNote, FindInNote, FindNext, FindPrev, NewFolder, NewNote, NewVault, ReopenTab, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, OpenSettings, ChooseContainer, FromObsidian, Shell, ToggleSearch, ToggleSidebar, ToggleSource, ToggleEmaki, KEY_CONTEXT, MIN_W};
+use shell::{GoHome, ZoomIn, ZoomOut, ZoomReset, CloseTab, Escape, ExportPdf, PrintNote, FindInNote, FindNext, FindPrev, NextTab, PrevTab, ReplaceInNote, MoveToFolder, NewFolder, NewNote, NewVault, ReopenTab, Tab1, Tab2, Tab3, Tab4, Tab5, Tab6, Tab7, Tab8, Tab9, OpenSettings, ChooseContainer, FromObsidian, Shell, ToggleSearch, ToggleSidebar, ToggleSource, ToggleEmaki, KEY_CONTEXT, MIN_W};
 
 actions!(onyx_app, [Quit, CloseWindow, Hide, HideOthers, ShowAll, Minimize, Zoom, ToggleFullScreen, About, CheckUpdates, ReleaseNotes, ReportProblem]);
 
@@ -73,10 +73,10 @@ fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         crate::sys::key("secondary-0", ZoomReset, None, cx),
         crate::sys::key("secondary-k", ToggleSearch, None, cx),
         crate::sys::key("secondary-f", FindInNote, None, cx),
+        crate::sys::key("secondary-alt-f", ReplaceInNote, None, cx),
         crate::sys::key("secondary-g", FindNext, None, cx),
         crate::sys::key("secondary-shift-g", FindPrev, None, cx),
         crate::sys::key("escape", Escape, Some(shell::SEARCH_CONTEXT), cx),
-        crate::sys::key("escape", Escape, Some(shell::FIND_CONTEXT), cx),
         crate::sys::key("escape", Escape, Some(shell::TITLE_CONTEXT), cx),
         crate::sys::key("escape", Escape, Some(KEY_CONTEXT), cx),
         crate::sys::key("escape", Escape, Some(settings::SETTINGS_CONTEXT), cx),
@@ -95,6 +95,11 @@ fn key_bindings(cx: &App) -> Vec<KeyBinding> {
         crate::sys::key("secondary-7", Tab7, None, cx),
         crate::sys::key("secondary-8", Tab8, None, cx),
         crate::sys::key("secondary-9", Tab9, None, cx),
+        // The last named is the one the menu shows.
+        crate::sys::key("secondary-shift-]", NextTab, None, cx),
+        crate::sys::key("secondary-shift-[", PrevTab, None, cx),
+        crate::sys::key("ctrl-tab", NextTab, None, cx),
+        crate::sys::key("ctrl-shift-tab", PrevTab, None, cx),
         crate::sys::key("secondary-shift-m", ToggleSource, None, cx),
         crate::sys::key("secondary-shift-a", ToggleEmaki, None, cx),
         crate::sys::key("secondary-q", Quit, None, cx),
@@ -133,6 +138,8 @@ pub(crate) fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t("Choose Container…"), ChooseContainer),
                 MenuItem::action(t("From Obsidian…"), FromObsidian),
                 MenuItem::separator(),
+                MenuItem::action(t("Move to Folder…"), MoveToFolder),
+                MenuItem::separator(),
                 MenuItem::action(t("Export…"), ExportPdf),
                 MenuItem::action(t("Print…"), PrintNote),
                 MenuItem::separator(),
@@ -153,6 +160,7 @@ pub(crate) fn app_menus() -> Vec<Menu> {
                 MenuItem::os_action(t("Cut"), gpui_component::input::Cut, OsAction::Cut),
                 MenuItem::os_action(t("Copy"), gpui_component::input::Copy, OsAction::Copy),
                 MenuItem::os_action(t("Paste"), gpui_component::input::Paste, OsAction::Paste),
+                MenuItem::action(t("Paste as Plain Text"), file_view::PastePlain),
                 MenuItem::os_action(t("Select All"), gpui_component::input::SelectAll, OsAction::SelectAll),
                 MenuItem::separator(),
                 MenuItem::action(t("Bold"), note::act::Bold),
@@ -163,6 +171,7 @@ pub(crate) fn app_menus() -> Vec<Menu> {
                 MenuItem::action(t("Toggle Task"), note::act::ToggleTask),
                 MenuItem::separator(),
                 MenuItem::action(t("Find…"), FindInNote),
+                MenuItem::action(t("Replace…"), ReplaceInNote),
                 MenuItem::action(t("Find Next"), FindNext),
                 MenuItem::action(t("Find Previous"), FindPrev),
             ],
@@ -173,7 +182,7 @@ pub(crate) fn app_menus() -> Vec<Menu> {
         disabled: false,
         items: vec![MenuItem::action(t("Home"), GoHome), MenuItem::separator(), MenuItem::action(t("Markdown Source"), ToggleSource), MenuItem::action("Emaki", ToggleEmaki), MenuItem::separator(), MenuItem::action(t("Zoom In"), ZoomIn), MenuItem::action(t("Zoom Out"), ZoomOut), MenuItem::action(t("Reset Zoom"), ZoomReset), MenuItem::separator(), MenuItem::action(t("Search…"), ToggleSearch), MenuItem::separator(), MenuItem::action(t("Toggle Sidebar"), ToggleSidebar)],
     });
-    menus.push(Menu { name: t("Window").into(), disabled: false, items: vec![MenuItem::action(t("Minimize"), Minimize), MenuItem::action(t("Zoom"), Zoom), MenuItem::action(t("Toggle Full Screen"), ToggleFullScreen)] });
+    menus.push(Menu { name: t("Window").into(), disabled: false, items: vec![MenuItem::action(t("Minimize"), Minimize), MenuItem::action(t("Zoom"), Zoom), MenuItem::action(t("Toggle Full Screen"), ToggleFullScreen), MenuItem::separator(), MenuItem::action(t("Next Tab"), NextTab), MenuItem::action(t("Previous Tab"), PrevTab)] });
     menus.push(Menu { name: t("Help").into(), disabled: false, items: vec![MenuItem::action(t("Release Notes"), ReleaseNotes), MenuItem::action(t("Report a Problem…"), ReportProblem)] });
     menus
 }
@@ -401,15 +410,11 @@ fn settings_from_menu(about: Option<bool>, cx: &mut App) {
     let Some((shell, _)) = main_window(cx) else { return };
     let weak = shell.downgrade();
     shell.update(cx, |s, cx| {
-        if let Some(check) = about {
-            s.settings_section = settings::section_named("about");
-            if check {
-                s.check_updates(true, cx);
-            }
-            cx.notify();
+        if about == Some(true) {
+            s.check_updates(true, cx);
         }
     });
-    cx.defer(move |cx| settings::open(weak, cx));
+    cx.defer(move |cx| settings::open(weak, about.map(|_| settings::section_named("about")), cx));
 }
 
 /// The menu bar item's menu, in the window's language: named again when

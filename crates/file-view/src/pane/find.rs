@@ -4,7 +4,7 @@
 //! reading view's or a web page's (`Side`), and a turn from one side to the
 //! other takes the find along.
 
-use gpui_component::input::{EditorState, IndentInline, Input, InputEvent, InputState, OutdentInline, SearchOptions};
+use gpui_component::input::{EditorState, IndentInline, InputEvent, InputState, OutdentInline, SearchOptions};
 
 use super::*;
 use crate::i18n::phrase;
@@ -138,7 +138,7 @@ impl Pane {
     }
 
     /// Whether the card is out: a find of the product's has none.
-    pub(super) fn find_card_out(&self) -> bool {
+    pub(super) fn text_card_out(&self) -> bool {
         self.finder.open && self.finder.asked.is_none()
     }
 
@@ -449,7 +449,7 @@ impl Pane {
 
     /// The card, over the page's top right corner; `w` is the page's width.
     pub(super) fn draw_find(&self, w: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let side = self.find_side().filter(|_| self.find_card_out())?;
+        let side = self.find_side().filter(|_| self.text_card_out())?;
         let theme = cx.theme().clone();
         let Found { count, at, bad } = self.found_now(cx);
         let empty = self.finder.words.read(cx).value().is_empty();
@@ -471,7 +471,7 @@ impl Pane {
         if more {
             options.extend([b("file-find-whole", "icons/whole-word.svg", phrase("Whole Word"), self.finder.whole, true).on_click(cx.listener(|this, _, _, cx| this.find_as(|f| f.whole = !f.whole, cx))).into_any_element(), b("file-find-regex", "icons/regex.svg", phrase("Regular Expression"), self.finder.regex, true).on_click(cx.listener(|this, _, _, cx| this.find_as(|f| f.regex = !f.regex, cx))).into_any_element()]);
         }
-        let indent = if replaces { 26. } else { 0. };
+        let indent = if replaces { crate::widgets::FIND_STEP } else { 0. };
         let top = h_flex()
             .gap(px(2.))
             .when(replaces, |d| {
@@ -480,7 +480,7 @@ impl Pane {
                     cx.notify();
                 })))
             })
-            .child(div().w(px(field)).child(Input::new(&self.finder.words).small().focus_bordered(false).when(bad, |d| d.text_color(theme.danger)).suffix(div().pl(px(6.)).text_size(px(11.)).text_color(theme.muted_foreground).child(figure))))
+            .child(div().w(px(field)).child(crate::widgets::find_input(&self.finder.words).when(bad, |d| d.text_color(theme.danger)).suffix(div().pl(px(6.)).text_size(px(crate::touch::by(11., 13.))).text_color(theme.muted_foreground).child(figure))))
             .children(if apart { Vec::new() } else { std::mem::take(&mut options) })
             .child(b("file-find-prev", "icons/chevron-up.svg", phrase("Previous (⇧⌘G)"), false, count > 0).on_click(cx.listener(|this, _, _, cx| this.find_step(false, cx))))
             .child(b("file-find-next", "icons/chevron-down.svg", phrase("Next (⌘G)"), false, count > 0).on_click(cx.listener(|this, _, _, cx| this.find_step(true, cx))))
@@ -490,7 +490,7 @@ impl Pane {
             h_flex()
                 .gap(px(2.))
                 .pl(px(indent))
-                .child(div().w(px(field)).child(Input::new(&self.finder.with).small().focus_bordered(false)))
+                .child(div().w(px(field)).child(crate::widgets::find_input(&self.finder.with)))
                 .child(b("file-replace", "icons/replace.svg", phrase("Replace"), false, count > 0).on_click(cx.listener(|this, _, window, cx| this.find_replace(false, window, cx))))
                 .child(b("file-replace-all", "icons/replace-all.svg", phrase("Replace All"), false, count > 0).on_click(cx.listener(|this, _, window, cx| this.find_replace(true, window, cx))))
         });

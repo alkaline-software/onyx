@@ -32,10 +32,11 @@ crates/onyx-app/           the window
   src/shell.rs               the frame, the sidebar (the vault's tree), the strip, the vault's page, a note's life, the tabs
   src/shell/tree.rs          the notes' tree as a list to work in: the rows chosen, the keys, moves, the file chosen, ⌘Z on the files
   src/shell/editing.rs       the buttons at the ends of the tabs' row, and the Editing Tools: under it, at an iPad's foot, over a phone's keyboard
+  src/shell/moving.rs        Move to Folder…: the vault's folders as a list, and a new one named in it
   src/shell/library.rs       the vault's assets: the sidebar's stack of cards, the Assets card, an asset's tab
   src/shell/links.rs         the links as files are renamed or moved in either window, and the notice for those renamed elsewhere
   src/shell/places.rs        the sidebar's card before there is a vault
-  src/shell/home.rs          the vault's page in the main window: what it is drawn from and what it asks for, Search and New Note over its foot or on a Mac's title line, what its sheets show read, the keys on it, the list of every container's vaults
+  src/shell/home.rs          the vault's page in the main window: what it is drawn from and what it asks for, Search, New Note and New Folder over its foot or on a Mac's title line, what its sheets show read, the keys on it, the list of every container's vaults
   src/shell/obsidian.rs      From Obsidian…: its window, the two folders and the arrow between them, what could not be copied
   src/shell/together.rs      a vault several devices write: versions put aside joined, files moved elsewhere followed, vaults other people shared
   src/shell/intake.rs        files and where they belong: Show in Note, files dropped on the sidebar, loose files put in the assets, the assets kept in their folders

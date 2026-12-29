@@ -112,7 +112,7 @@ pub(super) fn set_aids(aids: &Aids, cx: &mut App) {
 
 fn set_panes(cx: &mut App) {
     let (Some(look), Some(aids)) = (LOOK.with_borrow(Clone::clone), AIDS.with_borrow(Clone::clone)) else { return };
-    file_view::pane::set(file_view::Settings { preview: look.text_px, editor: look.mono_px, whole: (look.text_px, look.mono_px), raw: false, writing: aids.check.then_some(aids.language), formats: Vec::new() }, cx);
+    file_view::pane::set(file_view::Settings { preview: look.text_px, editor: look.mono_px, raw: false, writing: aids.check.then_some(aids.language), formats: Vec::new() }, cx);
 }
 
 // -- a vault's notes ------------------------------------------------------------
@@ -180,10 +180,12 @@ impl Notes for Vaults {
     fn offers(&self, from: &Path, typed: &str, frame: bool) -> Vec<Offer> {
         let Some(root) = root_of(from) else { return Vec::new() };
         let of = |file: &PathBuf| {
-            let called = if vault::is_note(file) { vault::title(file) } else { file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+            let write = if vault::is_note(file) { vault::stem(file) } else { file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default() };
+            // Looked for as it is typed, and written as the file is named.
+            let called = vault::as_typed(&write);
             notes::answers(&called, typed)?;
             let folder = file.parent().and_then(|p| p.strip_prefix(&root).ok()).filter(|p| !p.starts_with(vault::OWN)).map(|p| p.to_string_lossy().to_string()).unwrap_or_default();
-            Some(Offer { write: called.clone(), name: called, detail: folder, file: Some(file.clone()) })
+            Some(Offer { write, name: called, detail: folder, file: Some(file.clone()) })
         };
         let all = files(&root);
         notes::ranked(all.files.iter().filter(|f| *f != from && (frame || vault::is_note(f))).filter_map(of), typed)
@@ -220,10 +222,7 @@ fn kept_before() -> file_view::Kept {
     let folder = ui.export_folder.take();
     let was = Config::load().pdf;
     if ui.files.export.is_none() && (folder.is_some() || was != PdfConfig::default()) {
-        let face = if was.face.is_empty() { String::new() } else { crate::fonts::text_family(&was.face, "").to_string() };
-        let PdfConfig { paper, landscape, margins, size, name, numbers, contents, attached, .. } = was;
-        let text = file_core::export::Options { paper, landscape, margins, size, name, numbers, contents, attached, ..Default::default() };
-        ui.files.export = Some(file_view::export::Kept { text: Some(text), face, folder, ..Default::default() });
+        ui.files.export = Some(file_view::export::Kept { paper: Some(was.paper).filter(|p| !p.is_empty()), folder, ..Default::default() });
         ui.clone().save_later();
     }
     ui.files
@@ -268,6 +267,11 @@ impl Host for Onyx {
     /// The Editing Tools, the find and Export stand in the window's own places.
     fn acts(&self) -> file_view::Acts {
         file_view::Acts::Apart
+    }
+
+    /// ⌘K is the window's search.
+    fn link_key(&self) -> bool {
+        false
     }
 
     fn rows(&self) -> file_view::Rows {

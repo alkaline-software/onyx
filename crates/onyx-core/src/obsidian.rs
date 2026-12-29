@@ -1080,7 +1080,7 @@ fn stand_in(root: &Path, over: &Path, items: &[Item]) -> io::Result<()> {
 /// as paths, so they lead where they led.
 fn led_away(over: &Path, here: &Here, items: &[Item]) -> Vec<(PathBuf, String, Vec<(std::ops::Range<usize>, String)>)> {
     let was = Here::of(over);
-    let called = |rel: &Path| [same(&name_of(rel)), same(&vault::title(rel))];
+    let called = |rel: &Path| [same(&name_of(rel)), same(&vault::stem(rel))];
     let coming: HashSet<&Path> = items.iter().map(|i| i.rel.as_path()).collect();
     let mut twice: HashSet<String> = items.iter().filter(|i| written(&over.join(&i.rel)).is_none()).flat_map(|i| called(&i.rel)).collect();
     let there: HashSet<String> = was.files.values().flat_map(|v| v.iter()).flat_map(|p| called(p)).collect();
@@ -1271,7 +1271,7 @@ impl<'a> Here<'a> {
         let (mut files, mut notes) = (HashMap::<String, Vec<PathBuf>>::new(), HashMap::<String, Vec<PathBuf>>::new());
         for p in vault::all_files(root) {
             if is_note(&p) {
-                notes.entry(vault::title(&p).to_ascii_lowercase()).or_default().push(p.clone());
+                notes.entry(vault::stem(&p).to_ascii_lowercase()).or_default().push(p.clone());
             }
             files.entry(name_of(&p)).or_default().push(p);
         }
@@ -1310,7 +1310,7 @@ impl<'a> Here<'a> {
         }
         let kept = assets(self.root);
         let far = |p: &Path| (!p.starts_with(&kept), p.components().count());
-        let of_name = if is_note(to) { self.notes(&vault::title(to)) } else { self.files(&name_of(to)) };
+        let of_name = if is_note(to) { self.notes(&vault::stem(to)) } else { self.files(&name_of(to)) };
         to.parent() == note.parent() || to.parent() == Some(kept.as_path()) || !of_name.iter().any(|p| p != to && far(p) == far(to))
     }
 }

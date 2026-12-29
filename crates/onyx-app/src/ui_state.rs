@@ -43,8 +43,6 @@ pub struct UiState {
     pub sidebar_open: Option<bool>,
     /// How wide the sidebar was dragged.
     pub sidebar_w: Option<f32>,
-    /// The settings' section last shown, where they open again.
-    pub settings_section: Option<String>,
     /// The vault open, the notes open in it as tabs, and the one showing.
     pub vault: Option<PathBuf>,
     pub tabs: Vec<PathBuf>,
@@ -179,7 +177,7 @@ impl UiState {
     pub fn browser(&self) -> file_browser::Kept {
         self.browser.clone().unwrap_or_else(|| {
             let pinned = self.panel_pinned.iter().map(|p| (String::new(), p.iter().map(|p| p.to_string_lossy().to_string()).collect())).collect();
-            file_browser::Kept { view: None, columns: self.panel_cols, places: pinned }
+            file_browser::Kept { view: None, columns: self.panel_cols, places: pinned, ..Default::default() }
         })
     }
 

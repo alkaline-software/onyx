@@ -15,7 +15,7 @@ The person's Emaki beside the note, for asking an agent about the vault. About `
 
 ## What it does
 
-⌘⇧A, the View menu's Emaki and the strip's button (`icons/emaki.svg`, the app's scroll) open it at the page's right: a sheet as the source's is, with a grip as the source's has, at a width of its own (`emaki_w`, kept; `EMAKI_W` to begin with, never under `EMAKI_LEAST`). Whether it shows is not kept past a launch. The first opening starts Emaki, which takes a second or two with its icon pale in the place; after that its copy runs on behind a place put away, its sessions with it, until Onyx quits or its window closes, and the panel is there at once. Nothing is drawn for it while it is put away or the window is out of sight (`sync`).
+⌘⇧A, the View menu's Emaki and the strip's button (`icons/emaki.svg`, the app's scroll) open it at the page's right: a sheet as the source's is, with a grip as the source's has, at a width of its own (`emaki_w`, kept; `EMAKI_W` to begin with, never under `EMAKI_LEAST`). It stays until it is put away, through the last tab closed too. Whether it shows is not kept past a launch. The first opening starts Emaki, which takes a second or two with its icon pale in the place; after that its copy runs on behind a place put away, its sessions with it, until Onyx quits or its window closes, and the panel is there at once. Nothing is drawn for it while it is put away or the window is out of sight (`sync`).
 
 It has the vault's sessions and nothing else: Emaki keeps a panel to its folder, which is always the vault's own, however deep the note showing is. Another vault opened is told to it as its folder.
 

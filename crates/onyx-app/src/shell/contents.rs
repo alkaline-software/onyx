@@ -294,6 +294,11 @@ pub(crate) struct Read {
 }
 
 impl Read {
+    /// The notes and when they were written, those written last first.
+    pub fn latest(&self) -> impl Iterator<Item = (&PathBuf, SystemTime)> {
+        self.last.iter().map(|l| (&l.path, l.at))
+    }
+
     /// Read anew: all of `notes`, or those of `only` on what was read before.
     fn of(notes: &[PathBuf], was: Option<&Read>, only: Option<&[PathBuf]>) -> Self {
         let written = |p: &PathBuf| std::fs::metadata(p).and_then(|m| m.modified()).ok();
@@ -724,6 +729,9 @@ pub(crate) struct Front<'a> {
     /// any, and how wide what stands at the other end of the title's line is.
     pub faces: Option<&'a RefCell<Faces>>,
     pub tools: f32,
+    /// How much shows of the words on that line: the search's field comes out
+    /// over them on a narrow page.
+    pub gives: f32,
     /// What a row dragged carries, where rows are dragged.
     pub drags: Option<&'a dyn Fn(&Path) -> TreeDrag>,
     /// Where the title was last drawn, for the list that drops from it, and
@@ -1012,6 +1020,7 @@ impl Front<'_> {
             .left(px(col.left))
             .w(px(col.wide - self.tools))
             .h_full()
+            .opacity(self.gives)
             .gap(px((s.head_icon * 0.43).round()))
             .when(folder, |d| {
                 d.on_mouse_down(MouseButton::Right, move |ev: &MouseDownEvent, window, cx| {
@@ -1254,7 +1263,7 @@ pub(crate) fn step(stops: &[Stop], from: Option<usize>, way: Way) -> Option<usiz
 }
 
 /// The day something was written, and for today the time after it.
-fn day_and_time(at: SystemTime) -> String {
+pub(crate) fn day_and_time(at: SystemTime) -> String {
     let when: chrono::DateTime<chrono::Local> = at.into();
     let day = crate::i18n::day(at);
     if when.date_naive() == chrono::Local::now().date_naive() { format!("{day} {}", when.format("%-H:%M")) } else { day }

@@ -166,6 +166,8 @@ impl Render for Ghost {
 pub struct Item {
     pub path: PathBuf,
     pub title: String,
+    /// Another program took the file off the disk.
+    pub gone: bool,
 }
 
 #[derive(Default)]
@@ -667,6 +669,7 @@ impl Tabs {
             for ((key, width), shift) in keys.iter().zip(widths.iter().copied()).zip(shifts.iter().copied()) {
                 let item = items.iter().find(|i| i.path == *key);
                 let title: SharedString = item.map(|i| i.title.clone()).unwrap_or_default().into();
+                let gone = item.is_some_and(|i| i.gone);
                 let active = shown == Some(key.as_path());
                 let dragged = self.drag_tab.as_deref() == Some(key.as_path());
                 let (open_key, close_key) = (key.clone(), key.clone());
@@ -693,6 +696,7 @@ impl Tabs {
                     .bg(wash)
                     .child(hover_layer(light))
                     .when(dragged, |d| d.opacity(0.45))
+                    .when(gone, |d| d.managed_tooltip(|window, cx| tip(t("No longer on disk"), window, cx)))
                     .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, _| this.tab_press()))
                     .on_mouse_down(MouseButton::Right, cx.listener({
                         let key = key.clone();
@@ -716,7 +720,7 @@ impl Tabs {
                             let place = div().flex_1().min_w_0().text_size(px(sz(TAB_TEXT))).font_weight(if there < 0.5 { FontWeight::NORMAL } else { FontWeight::MEDIUM }).text_color(mix(theme.muted_foreground, theme.foreground, there));
                             crate::widgets::named(place, title, Some(field)).into_any_element()
                         }
-                        None => weighted(title, there, theme.foreground, theme.muted_foreground).flex_1().text_size(px(sz(TAB_TEXT))).into_any_element(),
+                        None => weighted(title, there, theme.foreground, theme.muted_foreground).flex_1().text_size(px(sz(TAB_TEXT))).when(gone, |d| d.line_through()).into_any_element(),
                     })
                     // The close button. A note is written on its own
                     // (`Shell::note_changed`), so no dot says it is not.

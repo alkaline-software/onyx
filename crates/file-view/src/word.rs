@@ -93,9 +93,8 @@ mod turned;
 mod views;
 mod watermark;
 
-pub use rich::copied_elsewhere;
 
-actions!(word, [Bold, AlignLeft, AlignCenter, AlignRight, Leave, NextField, LastField, FindNext, FindPrevious, PastePlain]);
+actions!(word, [Bold, AlignLeft, AlignCenter, AlignRight, Leave, NextField, LastField, FindNext, FindPrevious]);
 
 /// The key context of a document being written in. The keys bound in it
 /// are the ones the window binds to something else.
@@ -116,9 +115,8 @@ pub fn bind_keys(cx: &mut App) {
         // The pane round this one has these two for its own find.
         KeyBinding::new("secondary-g", FindNext, Some(WORD_CONTEXT)),
         KeyBinding::new("secondary-shift-g", FindPrevious, Some(WORD_CONTEXT)),
-        // The window has the first for a file's raw text, which a document has none of. The second is Word's own.
-        KeyBinding::new("secondary-shift-v", PastePlain, Some(WORD_CONTEXT)),
-        KeyBinding::new("secondary-alt-shift-v", PastePlain, Some(WORD_CONTEXT)),
+        // Word's own, beside the one every file has.
+        KeyBinding::new("secondary-alt-shift-v", crate::viewer::PastePlain, Some(WORD_CONTEXT)),
         // Read as they are pressed (`key`): a link and bullets.
         // A product's window that has one of them bound keeps it from a
         // listener, so nothing is bound to them here.
@@ -1106,7 +1104,7 @@ impl WordPane {
             cx.stop_propagation();
             return;
         }
-        let word = k.key == "right" && !m.shift && (if cfg!(target_os = "macos") { m.platform } else { m.control }) && !m.alt;
+        let word = k.key == "right" && !m.shift && (if cfg!(any(target_os = "macos", target_os = "ios")) { m.platform } else { m.control }) && !m.alt;
         if word && self.take_gray(false, cx) {
             cx.stop_propagation();
             return;
@@ -1130,12 +1128,12 @@ impl WordPane {
         let named = name.len() > 1 && name != "space";
         // A letter with nothing held, or with what makes another letter
         // of it, is the input method's to type.
-        if !named && !cmd && !(m.control && !cfg!(target_os = "macos")) {
+        if !named && !cmd && !(m.control && !cfg!(any(target_os = "macos", target_os = "ios"))) {
             return;
         }
         self.drop_gray(cx);
         // A word of a script with no spaces is not one the engine finds.
-        let by_word = if cfg!(target_os = "macos") { m.alt && !cmd } else { cmd && !m.alt };
+        let by_word = if cfg!(any(target_os = "macos", target_os = "ios")) { m.alt && !cmd } else { cmd && !m.alt };
         let word = match name {
             "Left" | "Backspace" => Some(true),
             "Right" | "Delete" => Some(false),
@@ -1154,7 +1152,7 @@ impl WordPane {
         let extend = json!({"extend": m.shift});
         // A Mac moves by ⌘ to a line's ends and the document's, and by
         // ⌥ over words; the engine's own keys are Windows'.
-        let mac: Option<(&str, Value)> = if !cfg!(target_os = "macos") {
+        let mac: Option<(&str, Value)> = if !cfg!(any(target_os = "macos", target_os = "ios")) {
             None
         } else {
             match (name, m.platform, m.alt) {
@@ -1192,7 +1190,7 @@ impl WordPane {
             (true, "s" | "f" | "w" | "t" | "n" | "o" | "p" | "q" | "k" | "," | "=" | "-" | "0") => return,
             _ => {
                 let mut key = String::new();
-                for (on, word) in [(cmd, "Mod+"), (m.control && cfg!(target_os = "macos"), "Ctrl+"), (m.alt, "Alt+")] {
+                for (on, word) in [(cmd, "Mod+"), (m.control && cfg!(any(target_os = "macos", target_os = "ios")), "Ctrl+"), (m.alt, "Alt+")] {
                     if on {
                         key.push_str(word);
                     }
@@ -1652,9 +1650,6 @@ impl Render for WordPane {
             .on_action(cx.listener(|this, _: &FindNext, window, cx| this.find_key(true, window, cx)))
             .on_action(cx.listener(|this, _: &FindPrevious, window, cx| this.find_key(false, window, cx)))
             .on_action(|_: &crate::reader::GoToPage, window, cx| crate::viewer::ask_page(window, cx))
-            .on_action(cx.listener(|this, _: &PastePlain, window, cx| {
-                if this.focus.is_focused(window) { this.paste_plain(cx) } else { cx.propagate() }
-            }))
             .on_action(cx.listener(|this, _: &Bold, window, cx| this.key_runs("format.bold", json!({}), window, cx)))
             .on_action(cx.listener(|this, _: &AlignLeft, window, cx| this.key_runs("para.align", json!({"value": "left"}), window, cx)))
             .on_action(cx.listener(|this, _: &AlignCenter, window, cx| this.key_runs("para.align", json!({"value": "center"}), window, cx)))

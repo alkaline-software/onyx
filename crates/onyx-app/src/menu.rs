@@ -293,8 +293,9 @@ pub struct Menus {
 /// answers them, in every menu: there is no file manager to show a file
 /// in, no other app to hand one to but by sharing, no container to
 /// choose, no printing panel but the share sheet's, and no Export, whose
-/// PDF Share makes. Share is theirs alone.
-const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "open-app", "export-pdf"] } else { &["share"] };
+/// PDF Share makes; and a file's path has nowhere there to be put. Share is
+/// theirs alone.
+const NOT_HERE: &[&str] = if cfg!(target_os = "ios") { &["reveal", "open-finder", "open-app", "export-pdf", "copy-path", "copy-rel", "copy-paths"] } else { &["share"] };
 
 /// A menu's lines as this system has them: the choices of `NOT_HERE`
 /// left out, and no line between groups left at an end or doubled.
@@ -315,7 +316,12 @@ fn here(entries: Vec<Entry>) -> Vec<Entry> {
 
 impl Menus {
     pub fn show(&mut self, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
-        self.open = Some(Menu { what, at, hung: Hung::default(), corner: Anchor::TopLeft, width: None, least: None, entries: here(entries), born: Default::default(), second: Default::default(), lit: Default::default(), deep: Default::default(), keys: Default::default(), rows: ScrollHandle::new() });
+        let entries = here(entries);
+        // Nothing to choose, no menu.
+        if entries.is_empty() {
+            return;
+        }
+        self.open = Some(Menu { what, at, hung: Hung::default(), corner: Anchor::TopLeft, width: None, least: None, entries, born: Default::default(), second: Default::default(), lit: Default::default(), deep: Default::default(), keys: Default::default(), rows: ScrollHandle::new() });
     }
 
     /// A line of the menu open said anew, when what it was to say is
