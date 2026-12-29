@@ -1274,17 +1274,16 @@ impl Front<'_> {
 
     /// Everywhere the keys can stand on a page of piles.
     pub(super) fn pile_stops(&self, at: &Option<PathBuf>, cx: &App) -> Vec<Stop> {
-        let (mut out, end) = self.stops_of(at, self.below_title(at, cx), 0);
+        let (mut out, end) = self.stops_of(at, self.below_title(at, cx));
         // The shelf is under all of the page, and always in sight.
         out.extend(self.shelf_h(at).zip(self.assets_dir()).map(|((tall, _), path)| Stop { path, card: false, at: [self.col.left, end, self.col.wide, tall] }));
         out
     }
 
-    /// The piles and the notes of a page from so far down, with `more` places
-    /// after the piles that hold none, and where they end.
-    pub(super) fn stops_of(&self, at: &Option<PathBuf>, from: f32, more: usize) -> (Vec<Stop>, f32) {
+    /// The piles and the notes of a page from so far down, and where they end.
+    pub(super) fn stops_of(&self, at: &Option<PathBuf>, from: f32) -> (Vec<Stop>, f32) {
         let (piles, notes) = self.things(at);
-        let (heaps, sheets, end) = self.parts(from, piles.len() + more, notes.len());
+        let (heaps, sheets, end) = self.parts(from, piles.len(), notes.len());
         let mut out: Vec<Stop> = Vec::new();
         for (grid, all) in [(heaps, piles), (sheets, notes)] {
             out.extend(all.iter().enumerate().map(|(ix, thing)| {

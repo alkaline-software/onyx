@@ -667,7 +667,6 @@ pub(crate) enum Ask {
     VaultMenu(Point<Pixels>),
     /// The menu of a note, a folder or a file.
     Menu(PathBuf, Point<Pixels>),
-    NewFolder,
     /// The page's things in rows, or side by side.
     View,
     /// Rows let go on a folder, and files from another app.
@@ -973,16 +972,6 @@ impl Front<'_> {
             .into_any_element()
     }
 
-    /// New Folder, in the folder showing.
-    fn new_folder(&self, theme: &Theme) -> AnyElement {
-        let on = self.on.clone();
-        // Its icon ends where the counts do.
-        self.tool("new-folder", "icons/folder-plus.svg", theme.muted_foreground, theme).mr(px(-(self.s.tool.0 - self.s.tool.1) / 2. + 1.)).managed_tooltip(|window, cx| tip(t("New Folder (⌘⇧N)"), window, cx)).on_click(move |_, window, cx| {
-            swallow_click(window, cx);
-            on(Ask::NewFolder, window, cx);
-        }).into_any_element()
-    }
-
     /// A button that is an icon alone.
     fn tool(&self, id: &str, icon: &'static str, ink: Hsla, theme: &Theme) -> Stateful<Div> {
         let (size, icon_px) = self.s.tool;
@@ -1004,7 +993,7 @@ impl Front<'_> {
     }
 
     /// The head of a folder's page: its icon, its name in the words' face,
-    /// and New Folder where one can be made in it. A page with no title row
+    /// and, on an iPhone, the turn between list and grid at its end, as on the vault's. A page with no title row
     /// of its own has the way back before it.
     fn head(&self, path: &Path, icon: AnyElement, name: String, folder: bool, shows: bool, theme: &Theme) -> AnyElement {
         let (s, col) = (&self.s, &self.col);
@@ -1033,7 +1022,7 @@ impl Front<'_> {
             .children(back)
             .child(icon)
             .child(div().flex_1().min_w_0().flex().child(self.words(self.look.styled_at(name, theme.foreground, FontWeight::BOLD), field, s.head)))
-            .when(folder && s.tabs, |d| d.child(h_flex().flex_shrink_0().child(self.view_button(theme)).child(self.new_folder(theme))))
+            .when(folder && s.tabs, |d| d.child(self.view_button(theme)))
             .into_any_element()
     }
 

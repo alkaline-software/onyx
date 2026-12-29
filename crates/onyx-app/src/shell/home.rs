@@ -31,6 +31,8 @@ use crate::widgets::{choice_pill, disc_pill, in_hand, kbd_hint, lit, mix, press_
 /// under it: the least on an iPhone, and on an iPad.
 const FOOT: f32 = 52.;
 const FOOT_IN: [f32; 2] = [12., 20.];
+/// How wide each half of the foot's plate is that makes a folder or a note.
+const MAKE: f32 = 54.;
 /// On a wide page Search, New Note and New Folder stand on the greeting's line, or a folder's name's.
 struct Tools {
     tall: f32,
@@ -396,7 +398,6 @@ impl Shell {
                 }
             }
             Ask::Menu(path, at) => self.home_menu(path, at, window, cx),
-            Ask::NewFolder => self.new_folder(&NewFolder, window, cx),
             Ask::View => {
                 self.finish_rename(false, window, cx);
                 self.unstand();
@@ -647,11 +648,11 @@ impl Shell {
 
     // -- the foot -----------------------------------------------------------
 
-    /// Search and New Note, over the page's foot, and nothing else: what
+    /// Search, New Folder and New Note, over the page's foot, and nothing else: what
     /// reads and changes a note is on a note's own bar. An iPhone's are as
     /// wide as the screen, under the thumb. A wide page has them on a line of
-    /// its own (`home_tools`), and once that has gone up an iPad's has New Note
-    /// here by itself, at the right end of its column, over the shelf, where the
+    /// its own (`home_tools`), and once that has gone up an iPad's has New Folder and
+    /// New Note here, at the right end of its column, over the shelf, where the
     /// hand that holds it has its thumb.
     pub(super) fn hand_foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !in_hand() {
@@ -702,27 +703,28 @@ impl Shell {
                     this.open_search(window, cx);
                 }))
         });
-        let new = div()
-            .id("hand-new-note")
-            .size(px(FOOT))
-            .rounded_full()
-            .bg(theme.primary)
-            .shadow(super::float_shadow(&theme))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .child(Icon::default().path("icons/file-plus.svg").with_size(px(23.)).text_color(theme.primary_foreground))
-            .children(press_light(999.))
+        // What makes a thing: one plate with a half for each, New Folder's and
+        // New Note's, the same on the vault's page and on a folder's.
+        let half = |id: &'static str, icon: &'static str| {
+            h_flex().id(id).relative().w(px(MAKE)).h_full().justify_center().rounded_full().cursor_pointer().child(Icon::default().path(icon).with_size(px(23.)).text_color(theme.primary_foreground)).children(press_light(999.)).on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        };
+        let new = h_flex()
             .relative()
             .occlude()
             .flex_shrink_0()
+            .h(px(FOOT))
+            .rounded_full()
+            .bg(theme.primary)
+            .shadow(super::float_shadow(&theme))
             .child(canvas(move |b, _, _| new_at.set(b), |_, _, _, _| ()).absolute().inset_0())
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(cx.listener(|this, _, window, cx| {
+            .child(half("hand-new-folder", "icons/folder-plus.svg").on_click(cx.listener(|this, _, window, cx| {
+                swallow_click(window, cx);
+                this.new_folder(&NewFolder, window, cx)
+            })))
+            .child(half("hand-new-note", "icons/file-plus.svg").on_click(cx.listener(|this, _, window, cx| {
                 swallow_click(window, cx);
                 this.new_note(&NewNote, window, cx)
-            }));
+            })));
         let pair = h_flex().gap(px(10.)).opacity(shown).children(search).when(!(self.safari() && self.search_open), |d| d.child(new)).when(moving.is_some(), |d| d.child(crate::widgets::next_frame()));
         let at = div().absolute().left_0().right_0().bottom(px(self.hand_foot_in() + self.tray_under()));
         Some(

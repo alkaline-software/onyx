@@ -371,66 +371,28 @@ impl Front<'_> {
         (out, end)
     }
 
-    /// The folders as piles or as rows, New Folder after the last, and the notes in none.
+    /// The folders as piles or as rows, and the notes in none.
     fn folders(&self, read: &Read, from: f32, sight: &Sight, shows: bool, theme: &Theme, cx: &mut App) -> (Vec<AnyElement>, f32) {
         let (piles, notes) = self.things(&None);
-        let (heaps, slips, end) = self.parts(from, piles.len() + 1, notes.len());
+        if piles.is_empty() && notes.is_empty() {
+            let (el, end) = self.nothing(from, t("Folders and notes go here…"), theme);
+            return (vec![el], end);
+        }
+        let (heaps, slips, end) = self.parts(from, piles.len(), notes.len());
         if shows {
             self.keep_pile_named(&piles, &notes, &heaps, &slips);
         }
         let mut out = Vec::new();
         for ix in heaps.seen(sight) {
-            out.push(match piles.get(ix) {
-                Some(Thing::Folder(e)) if self.rows() => self.folder_row(e, &heaps, ix, read, shows, theme, cx),
-                Some(thing) => self.pile(*thing, ix, &heaps, read, shows, theme, cx),
-                None if self.rows() => self.new_row(ix, &heaps, theme),
-                None => self.new_pile(ix, &heaps, theme),
+            out.push(match piles[ix] {
+                Thing::Folder(e) if self.rows() => self.folder_row(e, &heaps, ix, read, shows, theme, cx),
+                thing => self.pile(thing, ix, &heaps, read, shows, theme, cx),
             });
         }
         for ix in slips.seen(sight) {
             out.push(self.slip(notes[ix].path(), slips.place(ix), slips.each, read, None, shows, theme));
         }
         (out, end)
-    }
-
-    /// The place of a pile that is not there yet: New Folder.
-    fn new_pile(&self, ix: usize, g: &Grid, theme: &Theme) -> AnyElement {
-        let m = self.pile_of();
-        let (x, y) = g.place(ix);
-        let light = format!("{}-new-pile", self.key);
-        let by = lit(&light);
-        let on = self.on.clone();
-        let ink = mix(theme.muted_foreground, theme.foreground, by);
-        div()
-            .id(ElementId::Name(light.clone().into()))
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(g.each))
-            .h(px(g.sheet + m.down + m.name.1))
-            .cursor_pointer()
-            .child(hover_layer(light))
-            .on_click(move |_, window, cx| {
-                swallow_click(window, cx);
-                on(Ask::NewFolder, window, cx);
-            })
-            .child(
-                div()
-                    .relative()
-                    .w_full()
-                    .h(px(g.sheet))
-                    .rounded(px(m.round))
-                    .border_1()
-                    .border_dashed()
-                    .border_color(theme.foreground.opacity(0.2 + 0.2 * by))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .children(press_light(m.round))
-                    .child(Icon::default().path("icons/folder-plus.svg").with_size(px(26.)).text_color(ink)),
-            )
-            .child(div().absolute().left(px(3.)).right(px(3.)).bottom_0().h(px(m.name.1)).truncate().text_size(px(m.name.0)).line_height(px(m.name.1)).text_color(ink).child(t("New Folder")))
-            .into_any_element()
     }
 
     /// Where the assets stand on their page.
@@ -644,38 +606,6 @@ impl Front<'_> {
             .into_any_element()
     }
 
-    /// The place of a folder that is not there yet, after the others' rows.
-    fn new_row(&self, ix: usize, g: &Grid, theme: &Theme) -> AnyElement {
-        let ((x, y), m) = (g.place(ix), self.pile_of());
-        let light = format!("{}-new-row", self.key);
-        let by = lit(&light);
-        let on = self.on.clone();
-        let ink = mix(theme.muted_foreground, theme.foreground, by);
-        h_flex()
-            .id(ElementId::Name(light.clone().into()))
-            .absolute()
-            .left(px(x))
-            .top(px(y))
-            .w(px(g.each))
-            .h(px(g.sheet))
-            .px(px(m.slip_in.0 - 1.))
-            .gap(px(13.))
-            .rounded(px(12.))
-            .border_1()
-            .border_dashed()
-            .border_color(theme.foreground.opacity(0.2 + 0.2 * by))
-            .cursor_pointer()
-            .child(hover_layer(light))
-            .children(press_light(12.))
-            .on_click(move |_, window, cx| {
-                swallow_click(window, cx);
-                on(Ask::NewFolder, window, cx);
-            })
-            .child(Icon::default().path("icons/folder-plus.svg").with_size(px(24.)).flex_shrink_0().text_color(ink))
-            .child(div().min_w_0().truncate().text_size(px(m.name.0)).line_height(px(m.name.1)).text_color(ink).child(t("New Folder")))
-            .into_any_element()
-    }
-
     /// A file in a list: small as it looks, and its name.
     fn file_row(&self, path: &Path, of: FileType, [x, y, w, h]: [f32; 4], shows: bool, theme: &Theme) -> AnyElement {
         let light = format!("{}-file-{}", self.key, path.display());
@@ -699,7 +629,7 @@ impl Front<'_> {
         let note = |path: &Path, grid: &Grid, ix: usize| { let (x, y) = grid.place(ix); Stop { path: path.to_path_buf(), card: true, at: [x, y, grid.each, grid.tall] } };
         match (self.page.tab(), &self.read) {
             (Tab::Recent, Some(read)) => days(&read.last, self.pile_of(), &self.col, from, self.page.view()).0.into_iter().flat_map(|(_, first, grid)| (0..grid.count).map(move |ix| note(&read.last[first + ix].path, &grid, ix))).collect(),
-            (Tab::Folders, _) => self.stops_of(&None, from, 1).0,
+            (Tab::Folders, _) => self.stops_of(&None, from).0,
             (Tab::Assets, _) => {
                 let shelves = self.assets.map_or(&[][..], |a| a.0);
                 let mut out = Vec::new();

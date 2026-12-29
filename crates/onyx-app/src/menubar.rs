@@ -1846,14 +1846,6 @@ impl MenuNote {
                         }
                         // As in the tree, only a folder has a menu here.
                         Ask::Menu(path, at) if path.is_dir() => s.show_folder_menu(path, at, cx),
-                        Ask::NewFolder => {
-                            if let Some(dir) = s.new_dir() {
-                                if !s.tree_open {
-                                    s.toggle_tree(cx);
-                                }
-                                s.start_folder(dir, cx);
-                            }
-                        }
                         Ask::Menu(..) | Ask::Fold(_) | Ask::View | Ask::Moved(..) | Ask::Brought(..) => {}
                     }
                     cx.notify();
