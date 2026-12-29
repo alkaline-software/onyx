@@ -2,7 +2,7 @@
 
 Everything about Onyx on an iPhone and an iPad in one place: what to set up once, how to build it and put it in a simulator or on a device, how it works there and what is gated, how a change is checked there, and how a version goes to the App Store and through its review. The Mac's release is `docs/release.md`; the iPhone's and the iPad's starts from the same commit.
 
-Where it stands: the same app as the Mac's, drawn by gpui's own backend for them (`gpui_platform_ios`: UIKit, Metal, CoreText, carried in `vendor/gpui` with seven changes, `UPSTREAM.md` there), built for `aarch64-apple-ios` and, for a simulator, `aarch64-apple-ios-sim`. It is checked in simulators (an iPhone 17 Pro and Pro Max, an iPad Pro 11-inch and 13-inch on iOS 26 and 27.2, an iPhone SE on iOS 18) and on an iPhone 17 Pro and an iPad Pro 11-inch (M5) (What a device showed, below). The store's record is Onyx by Alkaline; its first version, 1.0.0, build 133, was sent for review on December 7, 2026.
+Where it stands: the same app as the Mac's, drawn by gpui's own backend for them (`gpui_platform_ios`: UIKit, Metal, CoreText, carried in `vendor/gpui` with seven changes, `UPSTREAM.md` there), built for `aarch64-apple-ios` and, for a simulator, `aarch64-apple-ios-sim`. It is checked in simulators (an iPhone 17 Pro and Pro Max, an iPad Pro 11-inch and 13-inch on iOS 26 and 27.2, an iPhone SE on iOS 18) and on an iPhone 17 Pro and an iPad Pro 11-inch (M5) (What a device showed, below). The store's record is Onyx by Alkaline; its first version, 1.0.0, came out in December 2026, 1.1.0 is out, and 1.2.0, build 202, was sent to review on December 30, 2026.
 
 ## Rules
 
