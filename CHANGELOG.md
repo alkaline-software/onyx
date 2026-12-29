@@ -18,6 +18,7 @@
 - Onyx opens sooner, on its front page, with your tabs in the row, and keeps up in a vault of thousands of notes.
 - The sidebar shows where a note is, however you opened it, and ⌃Tab goes from tab to tab.
 - Words are no longer lost when two devices write a note before either has the other's, or while offline.
+- A line such as 你好> no longer closes Onyx.
 - A press anywhere under a note's words puts the caret at its end.
 - ⌘+ and ⌘- size a note's words for as long as it is open, and spelling follows the language you write in.
 - A note can be called 9/12, and a name that cannot be used stays in its field to be mended.
