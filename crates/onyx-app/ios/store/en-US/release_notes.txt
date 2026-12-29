@@ -5,5 +5,4 @@
 • Swipe left on a row to delete, and undo it with one press
 • Paste pictures, and words with their looks
 • Word documents, decks and workbooks stand in a note
-• Export and print, with a preview
 • A new look in champagne gold
