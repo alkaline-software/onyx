@@ -47,14 +47,14 @@ jobs:
           shared-key: rust-${{ matrix.os }}
 
       - name: Tests
-        run: cargo test -p onyx-core --locked
+        run: cargo test -p onyx-core --locked --no-fail-fast
         env:
           # Never let a CI run touch a real ~/.alkaline/onyx.
           ONYX_HOME: ${{ runner.temp }}/onyx-home
 
       # Every phrase in every language, every icon named is carried.
       - name: The app's tests
-        run: cargo test -p onyx-app --locked
+        run: cargo test -p onyx-app --locked --no-fail-fast
 
       - name: Build the app
         run: cargo build -p onyx-app -p onyx-core --locked

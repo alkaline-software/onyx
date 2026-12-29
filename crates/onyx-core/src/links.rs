@@ -47,6 +47,8 @@ fn fold(name: &str) -> String {
 /// `Plan.md` by `plan.md`.
 fn key(path: &Path) -> String {
     let path = path.to_string_lossy();
+    // Windows takes either slash, and a path put together has both.
+    let path = if cfg!(windows) { path.replace('/', "\\").into() } else { path };
     if cfg!(any(target_os = "macos", target_os = "ios", windows)) { fold(&path) } else { path.to_string() }
 }
 

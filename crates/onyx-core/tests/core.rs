@@ -219,6 +219,8 @@ fn a_name_with_a_slash_keeps_it() {
     assert!(vault::tree(r).children.iter().any(|e| e.path == dotted));
     assert_eq!(vault::title(&dotted), ".zshrc");
     assert!(vault::create(r, " \n ", false).is_err());
+    // Windows calls such a name a wrong one, as it does many others.
+    #[cfg(not(windows))]
     assert!(vault::too_long(&vault::create(r, &"long ".repeat(80), true).unwrap_err()));
 
     let inside = vault::create(&r.join("Projects"), "1/5 plan", false).unwrap();
