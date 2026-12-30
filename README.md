@@ -1,15 +1,20 @@
-<p align="center"><img src=".github/readme.gif" alt="Onyx's window: a note picked in the sidebar opens in a tab, a heading and a bold word typed in it are drawn as they read once the caret leaves their marks, a task's box is ticked, and the source opens beside the note; then the note in the menu bar drops from Onyx's item with the same tree, another note is picked and written in, and it is put away. Each move is named at the right." width="100%"></p>
+<p align="center"><img src=".github/readme.gif" alt="Onyx's window on its front page, a pile of paper for each folder under a stone garden: a note picked there opens in a tab, a heading and a bold word typed in it are drawn as they read once the caret leaves their marks, a task's box is ticked, and the source opens beside the note; then the note in the menu bar drops from Onyx's item with the same tree, another note is picked and written in, and it is put away. Each move is named at the right." width="100%"></p>
 
 # Onyx
 
-A note-taking app that keeps your notes as plain markdown files in a folder of your own and draws them as they read while you write. Rust and GPUI, for macOS, by Alkaline Software.
+A note-taking app that keeps your notes as plain markdown files in a folder of your own and draws them as they read while you write. For Mac, iPhone and iPad, by Alkaline Software.
+
+[Download for Mac](https://github.com/alkaline-software/onyx/releases/latest) · [App Store for iPhone and iPad](https://apps.apple.com/app/onyx-by-alkaline/id6839191915) · [Changelog](CHANGELOG.md)
 
 ## Highlights
 
-- **Your files, as they are.** A vault is a folder of markdown files. Onyx keeps no database and no copy of its own, so a vault made elsewhere opens as it is, and Onyx follows when another app or a sync service changes it.
+- **Your files, as they are.** A vault is a folder of markdown files. Onyx keeps no database and no copy of its own, so a vault made elsewhere, in Obsidian too, opens as it is, and Onyx follows when another app or a sync service changes it.
+- **A front page.** Each folder is a pile of paper with the note you wrote last on top. On iPhone it is three pages, Recent, Folders and Assets, that turn under your finger.
+- **On every device at once.** Through iCloud Drive, a note can be written in on your Mac, iPhone and iPad together, or with someone you share the vault with, and both texts are kept, word by word.
 - **Live preview.** Headings, bold, links, tasks, tables, code and pictures are drawn as they read; the marks show only on the line you are writing. The source can open beside the note, and the two follow each other.
 - **Tabs by folder.** Notes open in tabs grouped on their folder's pill, and a note's name is edited right above its words.
-- **More than text.** A note can hold pictures, a PDF's pages, another note or a document in a frame, and a web link can stand as a card. Wikilinks find their note anywhere in the vault.
+- **More than text.** A note can hold pictures, a PDF's pages, another note, or a Word document, a deck or a workbook in a frame, and a web link can stand as a card.
+- **Links that hold.** Wikilinks find their note anywhere in the vault, and follow it when a note, a folder or a file is renamed or moved.
 - **The menu bar note.** Any note, one click away from Onyx's item in the menu bar or ⌃⌥⌘O from any app, with the same tree, tabs and editor as the main window.
 - **Emaki beside the page**, an agent that works in the vault, when [Emaki](https://emaki.lol) is installed.
 - **Export** a note as a PDF, an image, a Word document or a web page, or print it.
@@ -19,7 +24,7 @@ A note-taking app that keeps your notes as plain markdown files in a folder of y
 
 ## Get it
 
-Download a release from the [releases page](https://github.com/alkaline-software/onyx/releases/latest). To build it yourself:
+The Mac's version is on the [releases page](https://github.com/alkaline-software/onyx/releases/latest), and the iPhone's and iPad's in the [App Store](https://apps.apple.com/app/onyx-by-alkaline/id6839191915). To build it yourself, with Rust:
 
 ```
 cargo build -p onyx-app && scripts/dev-app.sh
