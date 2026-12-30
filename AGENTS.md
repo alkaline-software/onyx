@@ -111,4 +111,4 @@ cargo test -p onyx-core
 cargo test -p onyx-app
 ```
 
-The core's tests point `ONYX_HOME` at a temp folder and make a vault of their own in another (`tests/core.rs`); inherit that for anything touching disk. The app's tests hold the words to the table, the icons to the assets, and the editor's text model and markdown reading to what they promise, with no window. `rust.yml` runs both on every push, on macOS, Windows and Linux.
+The core's tests point `ONYX_HOME` at a temp folder and make a vault of their own in another (`tests/core.rs`); inherit that for anything touching disk. The app's tests hold the words to the table, the icons to the assets, and the editor's text model and markdown reading to what they promise, with no window. `scripts/release-check.sh` runs both before a tag.

@@ -4,11 +4,11 @@ What to run, in order, to cut a release, and what to do when a step fails.
 
 ## What a release is
 
-A `v*` tag pushed to the repository runs `release.yml`. Two package jobs build the app for macOS (both architectures, from the Apple Silicon runner), then one `release` job creates the GitHub Release as a draft, with the tag's section of `CHANGELOG.md` as its notes, and attaches the installers under stable names:
+A `v*` tag names the commit, and everything on the release is built, tested and published from the signer's Mac. Nothing waits for GitHub's runners, which are many times slower (a Mac runner has 3 cores and 7 GB). Onyx is published for the Mac alone: `scripts/release-publish.sh` makes the GitHub Release as a draft, with the tag's section of `CHANGELOG.md` as its notes, attaches the two disk images under stable names and publishes it:
 
 | asset | built by | signed |
 |---|---|---|
-| `Onyx-mac-arm64.dmg`, `Onyx-mac-x64.dmg` | CI, then replaced from the signer's Mac | Developer ID, notarized, stapled |
+| `Onyx-mac-arm64.dmg`, `Onyx-mac-x64.dmg` | the signer's Mac | Developer ID, notarized, stapled |
 
 The names never change, so `releases/latest/download/<name>` links stay valid.
 
@@ -58,26 +58,23 @@ scripts/release-check.sh X.Y.Z
 
 The notary credential is out of reach while the screen is locked (When something fails). An agent starts `caffeinate` as a background command of its own. Do not tag until the check says "ready to tag".
 
-### 4. Push, wait for the tests, then tag
+### 4. Push and tag
 
 ```
-git push origin HEAD:main            # starts rust.yml on every runner
-gh run list --workflow rust --limit 1
-gh run watch <run-id> --interval 60 --exit-status
+git push origin HEAD:main
 git tag -a vX.Y.Z -m "Onyx vX.Y.Z"
 git push origin refs/tags/vX.Y.Z
 ```
 
-The tag starts `release.yml`, about twenty minutes, ending in a draft. Watch it with `gh run list --workflow release --limit 3` and `gh run watch <run-id> --interval 60`.
+The tests that count are the ones step 3 ran on this commit: `release-publish.sh` refuses a tag on any other.
 
-### 5. Build, sign and notarize the Mac images here
+### 5. Build, sign and notarize the Mac images
 
-From the tagged commit, while CI runs:
+From the tagged commit, both chips in one build: the last step of each runs on one core, so the two take the time of one. `release-publish.sh` refuses an image older than the tag's commit.
 
 ```
-cargo build --release --locked -p onyx-app
-cargo build --release --locked -p onyx-app --target x86_64-apple-darwin
-scripts/release-mac.sh --no-build --notarize
+cargo build --release --locked -p onyx-app --target aarch64-apple-darwin --target x86_64-apple-darwin
+scripts/release-mac.sh --no-build --notarize --target aarch64-apple-darwin
 scripts/release-mac.sh --no-build --notarize --target x86_64-apple-darwin
 ```
 
@@ -85,11 +82,7 @@ Each run ends with `built dist/Onyx-mac-<arch>.dmg (X.Y.Z, <arch>, signed, notar
 
 ### 6. Install and run it on Windows and Linux
 
-Skipped while only the Mac is published. Once they are, in VMs, from the draft itself:
-
-```
-gh release download vX.Y.Z --dir dist/try --pattern 'Onyx-windows-*-setup.exe' --pattern 'Onyx-linux-arm64.*'
-```
+Skipped while only the Mac is published. Once they are, in VMs, from the installers in `dist/`:
 
 - **Windows**: mark each copied installer as downloaded (``Set-Content <file> -Stream Zone.Identifier -Value "[ZoneTransfer]`r`nZoneId=3"``), run it, and see what SmartScreen shows, then the splash and the window. Both architectures (ARM Windows runs x64 emulated).
 - **Linux**: `sudo apt install ./Onyx-linux-arm64.deb`, open it from the app grid; make the AppImage executable and run it. A terminal beside each shows no error.
@@ -103,7 +96,7 @@ A package that does not install or open is a reason to stop and redo from step 3
 scripts/release-publish.sh X.Y.Z
 ```
 
-It refuses until the release workflow for the tag has succeeded and both images are notarized, stapled and newer than the tag's commit; then uploads them over CI's, downloads them back and compares checksums, checks them as Gatekeeper will, and publishes the draft as the latest release. The release is not done until it prints "published with notarized Mac images".
+It refuses unless `release-check.sh` passed on the tag's commit and both images are notarized, stapled and newer than that commit; then it uploads them to a draft, holds each to the checksum GitHub has for it, and publishes the draft as the latest release. A draft is not out: `releases/latest`, which the app's update check follows, names only published releases. The release is not done until it prints "published with notarized Mac images".
 
 ### 8. Install the release build here
 
@@ -147,7 +140,7 @@ An agent's auto mode refuses these as destructive unless the person allowed them
 
 ## Signing in CI
 
-With five repository secrets, `release.yml` signs and notarizes the Mac images itself; step 5 goes, and step 7 is `gh release edit vX.Y.Z --draft=false --latest`:
+For a release with no signer's Mac at hand. With five repository secrets, `release.yml`, run by hand on the tag, signs and notarizes the Mac images itself, and the last step is `gh release edit vX.Y.Z --draft=false --latest`:
 
 ```
 security export -k login.keychain-db -t identities -f pkcs12 -P "<passphrase>" -o /tmp/cert.p12
@@ -187,7 +180,7 @@ Every failure met while cutting a release gets a line here once it is solved, wi
 - **"No Keychain password item found for profile"** while the profile is in place: the screen is locked, and the profile's keychain opens only while it is unlocked. Keep the display on (step 3) and notarize while the person is at the Mac.
 - **gpui_macros fails to build, or the lock names another wgpu commit, after a version bump**: Cargo re-resolved the members' dependencies and fetched gpui's newest commit, since the gpui in the manifests names no revision. Put back the lock as the last commit has it and write the new version in its two entries by hand (step 1); `git diff --stat Cargo.lock` after a bump shows only those lines and the dependencies added.
 - **`generate_icon_enum: failed to read` a path that is gone**: the repository's folder was moved or renamed with `target/` in it, and build scripts' saved output still names the old path, which `release-check.sh` finds. `cargo clean`, and let a release build start clean rather than from objects that hold the old path.
-- **A test passes here and fails on Windows or Linux**: wait for `rust.yml` before tagging (step 4). v1.1.0's first run failed on Linux alone, where a copied file gets today's date; `gh workflow run rust --ref <branch>` runs the tests on every system before the branch is on `main`, and takes forty minutes.
+- **A test passes here and fails on Windows or Linux**: only step 3's Windows type check looks at them here. `gh workflow run rust --ref <branch>` runs the tests on every system, by hand, before either is published again. v1.1.0's first run failed on Linux alone, where a copied file gets today's date; `gh workflow run rust --ref <branch>` runs the tests on every system before the branch is on `main`, and takes forty minutes.
 - **"API rate limit exceeded" from `gh`** (Emaki v0.7.0 and Kotoba v0.2.0, released together): GitHub allows an account 5,000 requests an hour, shared by every tool signed in to it (`gh`, each agent's session, GitHub Desktop), and `gh run watch` asks every 3 seconds unless told otherwise, several requests each time, so two releases watched at once spent the hour and publishing was refused until it reset. Step 4 watches once a minute (`--interval 60`); keep to one watcher a run, and a loop of your own that asks GitHub waits a minute between asks too. `gh api rate_limit` says what is left and does not count against it.
 - **`git push origin HEAD:main` is refused as non-fast-forward**: `main` has a commit the release branch does not, such as a fix made on GitHub. Merge `origin/main` into the branch, keeping the branch's side where both changed the same line, and run step 3 again on the merge. `git merge-base --is-ancestor origin/main HEAD` after a `git fetch` finds it before the check.
 - **The Windows job cannot find a type**: a line used on every platform leans on something gated for Unix; `release-check.sh` runs the type check that finds it.
