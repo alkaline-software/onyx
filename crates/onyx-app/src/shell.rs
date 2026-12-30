@@ -66,6 +66,8 @@ pub(crate) enum NameAt {
     Vault,
     /// In the list of the vaults its title opens (`home`).
     Sheet,
+    /// In the list that rises from the vaults' switch, on the vault's line.
+    List,
 }
 
 pub(crate) mod library;
@@ -636,10 +638,14 @@ pub struct Shell {
     name_at: Rc<Cell<Bounds<Pixels>>>,
     made_pressed: bool,
     rename_input: Entity<InputState>,
+    /// The name written in the vaults' list could not be used.
+    rename_refused: bool,
     /// Where the rename under way is written, and where the last menu
     /// that can ask one was opened.
     rename_at: NameAt,
     pub(crate) menu_at: NameAt,
+    /// Where the list of the vaults was last opened from (`show_vaults_at`).
+    vaults_from: Option<(Point<Pixels>, Option<Pixels>, bool)>,
     /// What the vault's page keeps between frames (`home.rs`).
     hand: home::Home,
     /// A vault's Delete asked, while its sheet waits for the answer, and
@@ -1204,8 +1210,10 @@ impl Shell {
             name_at: Default::default(),
             made_pressed: false,
             rename_input,
+            rename_refused: false,
             rename_at: NameAt::Row,
             menu_at: NameAt::Row,
+            vaults_from: None,
             hand: Default::default(),
             delete_ask: None,
             unwritten: None,
@@ -1395,6 +1403,7 @@ impl Shell {
     /// it was, the one that showed showing, and its folders open as they
     /// were.
     pub(crate) fn switch_vault(&mut self, root: PathBuf, window: &mut Window, cx: &mut Context<Self>) {
+        crate::trace::stamp("vault asked");
         self.show_vault(root.clone(), window, cx);
         let mut ui = UiState::load();
         let Some(kept) = ui.vaults.remove(&root).filter(|_| !crate::sys::one_file()) else { return };
@@ -1459,8 +1468,10 @@ impl Shell {
         }
         self.forget_search();
         self.forget_files(cx);
+        crate::trace::stamp("vault left");
         let (watcher, changes) = self.watch_vault(&root, cx);
         let tree = vault::tree(&root);
+        crate::trace::stamp("vault read");
         library::forget_vaults();
         // What iCloud keeps of it elsewhere is asked for, to be here
         // before it is pressed.
@@ -1490,6 +1501,7 @@ impl Shell {
         self.read_notes(None, cx);
         self.save_ui(window);
         window.focus(&self.focus, cx);
+        crate::trace::stamp("vault shown");
         cx.notify();
     }
 
@@ -2915,6 +2927,7 @@ impl Shell {
         let name = if folder { library::vault_name(&path) } else { Self::tab_title(&path) };
         let chosen = if folder { name.len() } else { stem.len() };
         self.rename = Some(path);
+        self.rename_refused = false;
         self.rename_at = if at == NameAt::Title { NameAt::Row } else { at };
         // A page's title is in the words' faces.
         let faced = match self.rename_at {
@@ -2932,6 +2945,9 @@ impl Shell {
                 i.select_all(window, cx);
             }
         });
+        if at == NameAt::List {
+            self.list_vaults_again(cx);
+        }
         window.focus(&self.rename_input.read(cx).focus_handle(cx), cx);
         cx.notify();
     }
@@ -2959,8 +2975,17 @@ impl Shell {
         };
         if !done {
             self.rename = Some(path);
-        } else if refocus {
-            self.focus_editor_or_shell(window, cx);
+            if self.rename_at == NameAt::List {
+                self.rename_refused = true;
+                self.list_vaults_again(cx);
+            }
+        } else {
+            if self.rename_at == NameAt::List && self.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
+                self.menus.close(cx);
+            }
+            if refocus {
+                self.focus_editor_or_shell(window, cx);
+            }
         }
         cx.notify();
         done
@@ -3366,6 +3391,9 @@ impl Shell {
                     crate::sys::reveal(&p);
                 }
             }
+            // A right press on a vault in the list, or Esc in its name there.
+            (crate::menu::ROW, "") => self.cancel_rename(window, cx),
+            (crate::menu::ROW, path) => self.show_vault_menu(PathBuf::from(path), NameAt::List, window.mouse_position(), cx),
             ("vaults", path) => {
                 if self.vault_root() != Some(Path::new(path)) {
                     self.switch_vault(PathBuf::from(path), window, cx);

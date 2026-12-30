@@ -503,6 +503,7 @@ impl Shell {
                 }
                 crate::trace::stamp("assets looked over");
                 let Some(soon) = Self::put_on_shelves(&this, &root, linked.clone(), cx).await else { return };
+                crate::trace::stamp("assets in their places");
                 let Ok(now) = asked(cx) else { return };
                 if now == seen {
                     tries += 1;

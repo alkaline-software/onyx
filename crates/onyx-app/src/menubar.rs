@@ -192,6 +192,8 @@ struct Notice {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 enum NamedAt {
     Row,
+    /// On the vault's line of the list of them.
+    List,
     Band,
     #[default]
     Foot,
@@ -283,6 +285,8 @@ pub(crate) struct MenuNote {
     tree_for: bool,
     /// Where the vault's menu was opened, for its Rename.
     vault_named_at: NamedAt,
+    /// Where the list of the vaults was last opened from, and its width where it rises.
+    vaults_from: Option<(Point<Pixels>, Option<Pixels>)>,
     motion: Motion,
     pinned: bool,
     window: Option<WindowHandle<Root>>,
@@ -342,6 +346,7 @@ impl MenuNote {
             making: None,
             tree_for: false,
             vault_named_at: NamedAt::Foot,
+            vaults_from: None,
             motion: Motion::default(),
             pinned: false,
             window: None,
@@ -1507,7 +1512,7 @@ impl MenuNote {
     /// opened, in the tree's band or in the switch at its foot, the tree
     /// opened for it.
     fn rename_vault(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        if !self.tree_open {
+        if !self.tree_open && self.vault_named_at != NamedAt::List {
             self.toggle_tree(cx);
         }
         self.name(root, self.vault_named_at, cx);
@@ -1559,6 +1564,9 @@ impl MenuNote {
                 _ => {}
             });
             this.browse.naming = Some(Naming { of, at, input, why: None, _sub: sub });
+            if at == NamedAt::List {
+                this.list_vaults_again(cx);
+            }
             this.focus_in(window, cx);
             cx.notify();
         }, cx);
@@ -1573,15 +1581,23 @@ impl MenuNote {
         if let Some(m) = self.making.take() {
             return self.finish_making(m, n, name, refocus, cx);
         }
+        let at = n.at;
         let done = if n.at == NamedAt::Row { self.rename_entry(&n.of, &name, cx) } else { self.name_vault(&n.of, &name, cx) };
         if let Err(e) = done {
             let why = crate::shell::name_refused(&n.of, &name, &e);
             if refocus {
+                let listed = n.at == NamedAt::List;
                 n.why = Some(why.into());
                 self.browse.naming = Some(n);
+                if listed {
+                    self.list_vaults_again(cx);
+                }
             } else {
                 self.say(why, cx);
             }
+        }
+        if self.browse.naming.is_none() && at == NamedAt::List {
+            self.menus.close(cx);
         }
         if refocus {
             self.leave_name(cx);
@@ -1786,9 +1802,27 @@ impl MenuNote {
     fn vault_menu(&mut self, cx: &mut Context<Self>) {
         let b = self.vault_at.get();
         let at = point(b.origin.x, b.origin.y - px(6.));
+        self.list_vaults(at, Some(b.size.width), cx);
+    }
+
+    /// The list of the vaults, rising from `at` as wide as the switch, or
+    /// dropping from it under the page's title.
+    fn list_vaults(&mut self, at: Point<Pixels>, above: Option<Pixels>, cx: &mut Context<Self>) {
+        self.vaults_from = Some((at, above));
         let entries = self.vault_entries(cx);
-        self.menus.show_above("vaults", at, Some(b.size.width), entries);
+        match above {
+            Some(wide) => self.menus.show_above("vaults", at, Some(wide), entries),
+            None => self.menus.show("vaults", at, entries),
+        }
         cx.notify();
+    }
+
+    /// The list where it was last, a vault's line now the field its name is
+    /// written in.
+    fn list_vaults_again(&mut self, cx: &mut Context<Self>) {
+        if let Some((at, above)) = self.vaults_from {
+            self.list_vaults(at, above, cx);
+        }
     }
 
     fn vault_entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
@@ -1796,7 +1830,9 @@ impl MenuNote {
         let theme = cx.theme().clone();
         let mut entries: Vec<Entry> = known_vaults()
             .into_iter()
-            .map(|v| Entry::Mark { id: v.to_string_lossy().to_string().into(), mark: crate::shell::library::Badge::of(&v, &vault_name(&v), &theme, cx), label: vault_name(&v).into(), place: "".into(), chosen: shown.as_ref() == Some(&v) })
+            .map(|v| if let Some(n) = self.browse.naming.as_ref().filter(|n| n.at == NamedAt::List && n.of == v) {
+                Entry::Naming { id: v.to_string_lossy().to_string().into(), mark: crate::shell::library::Badge::of(&v, &vault_name(&v), &theme, cx), input: n.input.clone(), refused: n.why.is_some() }
+            } else { Entry::Mark { id: v.to_string_lossy().to_string().into(), mark: crate::shell::library::Badge::of(&v, &vault_name(&v), &theme, cx), label: vault_name(&v).into(), place: "".into(), chosen: shown.as_ref() == Some(&v) } })
             .collect();
         if !entries.is_empty() {
             entries.push(Entry::Rule);
@@ -1917,6 +1953,14 @@ impl MenuNote {
                     }
                     _ => {}
                 }
+            }
+            return;
+        }
+        // A right press on a vault in the list, or Esc in its name there.
+        if what == crate::menu::ROW {
+            match id.as_ref() {
+                "" => self.cancel_naming(cx),
+                path => self.show_vault_menu(PathBuf::from(path), NamedAt::List, window.mouse_position(), cx),
             }
             return;
         }
@@ -2133,9 +2177,7 @@ impl MenuNote {
             return cx.notify();
         }
         let b = self.title_at.get();
-        let entries = self.vault_entries(cx);
-        self.menus.show("vaults", point(b.left(), b.bottom() + px(4.)), entries);
-        cx.notify();
+        self.list_vaults(point(b.left(), b.bottom() + px(4.)), None, cx);
     }
 
     /// The vault's switch (`library::vault_switch`) at the tree's foot, as

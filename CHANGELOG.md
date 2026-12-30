@@ -8,7 +8,7 @@
 4. **Vaults shared with you.** A vault's menu shares it through iCloud Drive, one shared with you opens from its folder, and one you may only read is locked.
 5. **Search and find.** Type in Search your notes where it stands, starting from your latest notes, and find and replace in a note from one card.
 6. **Links follow a rename** of a note, a folder or a file, in every note, and Move to Folder puts a note elsewhere, on every device.
-7. **Undo at hand.** Something put in the Trash comes back with one press, a swipe to the left on a list's row deletes it on iPhone and iPad, and a note or folder you leave while naming it is not made.
+7. **Undo at hand.** What you delete is in the Trash at once and comes back with one press, a swipe to the left on a list's row deletes it on iPhone and iPad, and a note or folder you leave while naming it is not made.
 8. **Words keep their looks** when you copy them into a note from a web page or a document, and out of one. Pictures can be pasted on iPhone and iPad too, and the keyboard there corrects your words.
 9. **Export and print** as in Sekai: PDF, Word, web page, picture and more, with a preview.
 10. **A new look.** Champagne gold, icons and cursors of the studio's own, a file browser of the family, and settings in four sections. A folder, note or file can keep its contents off the front page.
@@ -31,6 +31,7 @@
 - Quitting from the Dock, logging out and shutting down ask about a note that could not be written, and say why.
 - A note with Windows line ends keeps them, and a callout with a title of its own reads as one.
 - The window no longer stops redrawing after the system's appearance changes or a panel closes.
+- Changing vaults no longer waits, or sounds, for what was deleted before, and a right click on any vault in the list has its menu.
 
 ## v1.1.0
 

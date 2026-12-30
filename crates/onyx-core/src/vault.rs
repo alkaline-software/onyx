@@ -536,10 +536,45 @@ fn same_file_other_case(a: &Path, b: &Path) -> bool {
     a.parent() == b.parent() && a.file_name().map(|n| n.to_string_lossy().to_lowercase()) == b.file_name().map(|n| n.to_string_lossy().to_lowercase())
 }
 
-/// Put a note or a folder in the system's trash.
-#[cfg(not(target_os = "ios"))]
+/// Put a note or a folder in the system's trash, at once and without a
+/// sound.
 pub fn trash(path: &Path) -> Result<(), String> {
-    trash::delete(path).map_err(|e| e.to_string())
+    trashed(path).map(|_| ())
+}
+
+/// Put a whole vault in the system's trash. On a Mac the Finder does it, so
+/// its Put Back takes the vault to its container again: nothing else can,
+/// where a note has ⌘Z. The Finder sounds as it does, and is waited for.
+pub fn trash_whole(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    return trash::delete(path).map_err(|e| e.to_string());
+    #[cfg(not(target_os = "macos"))]
+    trash(path)
+}
+
+/// `trash`, and where in the system's trash the thing is, where the system
+/// says. On a Mac the file manager's own call and not the Finder's, which
+/// was asked through a script for each file, sounded for each, and held the
+/// window until it had answered.
+#[cfg(target_os = "macos")]
+pub(crate) fn trashed(path: &Path) -> Result<Option<PathBuf>, String> {
+    system_trash(path)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub(crate) fn trashed(path: &Path) -> Result<Option<PathBuf>, String> {
+    trash::delete(path).map(|()| None).map_err(|e| e.to_string())
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+fn system_trash(path: &Path) -> Result<Option<PathBuf>, String> {
+    use objc2_foundation::{NSFileManager, NSString, NSURL};
+    objc2::rc::autoreleasepool(|_| {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
+        let mut at = None;
+        NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, Some(&mut at)).map_err(|e| e.localizedDescription().to_string())?;
+        Ok(at.and_then(|u| u.path()).map(|p| PathBuf::from(p.to_string())))
+    })
 }
 
 /// Put a note or a folder in the system's trash: on an iPhone and an iPad,
@@ -550,13 +585,12 @@ pub fn trash(path: &Path) -> Result<(), String> {
 /// Documents first, into a dotted folder of its own, and trashed from
 /// there, so it too is in Recently Deleted and never simply gone.
 #[cfg(target_os = "ios")]
-pub fn trash(path: &Path) -> Result<(), String> {
-    use objc2_foundation::{NSFileManager, NSString, NSURL};
-    let to_trash = |path: &Path| {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-        NSFileManager::defaultManager().trashItemAtURL_resultingItemURL_error(&url, None).map_err(|e| e.localizedDescription().to_string())
+pub(crate) fn trashed(path: &Path) -> Result<Option<PathBuf>, String> {
+    let to_trash = system_trash;
+    let refused = match to_trash(path) {
+        Ok(at) => return Ok(at),
+        Err(why) => why,
     };
-    let Err(refused) = to_trash(path) else { return Ok(()) };
     let Some(name) = path.file_name() else { return Err(refused) };
     let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let stage = crate::paths::documents().join(".onyx-leaving").join(format!("{}-{stamp}", std::process::id()));

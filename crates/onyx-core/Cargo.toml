@@ -31,14 +31,15 @@ libc = "0.2"
 
 # What an iPhone and an iPad have another way, or not at all.
 [target.'cfg(not(target_os = "ios"))'.dependencies]
-# A note deleted goes to the system's trash, never straight off the disk.
+# A vault deleted goes to the system's trash by the Finder, and off Apple's
+# systems everything does; never straight off the disk.
 trash = "5"
 # The vault's folder watched, so the tree and an open note follow the disk.
 notify = "7"
 
-# The system's trash on an iPhone and an iPad (`vault::trash`), at the
-# versions the window already builds.
-[target.'cfg(target_os = "ios")'.dependencies]
+# The system's trash on Apple's systems (`vault::trash`), at the versions the
+# window already builds.
+[target.'cfg(any(target_os = "macos", target_os = "ios"))'.dependencies]
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", features = ["NSFileManager", "NSURL", "NSString", "NSError", "NSValue"] }
 

@@ -3,12 +3,14 @@
 //! rename. One journal for the app, so either window's key takes back
 //! the last thing done, whichever window did it.
 //!
-//! A file removed is held in `~/.alkaline/onyx/state/held`, out of the vault, and
-//! reaches the system's trash once neither key can bring it back: when
-//! something new is done after a ⌘Z, when it is the hundred-and-first
-//! thing done, when the vault changes, at quit, and at the next launch
-//! for what a crash left. The Trash is not read back from: an app is not
-//! let into it.
+//! A file removed is held in `~/.alkaline/onyx/state/held`, out of the vault, for
+//! ⌘Z, and a copy of it that takes no room is in the system's trash from
+//! that moment (`fsops::to_trash`). The held one goes once neither key can
+//! bring it back: when something new is done after a ⌘Z, when it is the
+//! hundred-and-first thing done, when the vault changes, at quit, and at the
+//! next launch for what a crash left. All of it is done on a thread of its
+//! own (`later`), one thing after another: a vault changed once waited for
+//! the Finder to take what was held, a file at a time and a sound for each.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -38,9 +40,10 @@ fn hold() -> PathBuf {
 }
 
 /// A probe's copy says what would go to the trash and leaves it held:
-/// the Trash is the person's.
+/// the Trash is the person's. With `ONYX_TRASH` it does put it there, for a
+/// look at that alone, and whoever looks takes it out again.
 fn probing() -> bool {
-    std::env::var_os("ONYX_GO").is_some()
+    std::env::var_os("ONYX_GO").is_some() && std::env::var_os("ONYX_TRASH").is_none()
 }
 
 /// What is held and can no longer be reached goes to the system's trash,
@@ -52,14 +55,46 @@ fn flush(held: Vec<PathBuf>, cx: &mut App) {
     if let Some(files) = files(cx) {
         files.looks.retain(|at, _| !held.contains(at));
     }
-    for path in &held {
-        if probing() {
-            eprintln!("trash {}", path.display());
-        } else if let Err(e) = vault::trash(path) {
-            eprintln!("onyx: {} stays held: {e}", path.display());
+    later(held, Then::LetGo);
+}
+
+/// What is to be done with things held, in the order it is asked.
+#[derive(Clone, Copy, PartialEq)]
+enum Then {
+    ToTrash,
+    FromTrash,
+    LetGo,
+}
+
+fn later(slots: Vec<PathBuf>, then: Then) {
+    if probing() {
+        // Said once, as it leaves the vault.
+        for slot in slots.iter().filter(|_| then == Then::ToTrash) {
+            eprintln!("trash {}", slot.display());
         }
+        return;
     }
-    Journal::tidy(&hold());
+    static WORK: std::sync::OnceLock<std::sync::mpsc::Sender<(Vec<PathBuf>, Then)>> = std::sync::OnceLock::new();
+    let work = WORK.get_or_init(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<(Vec<PathBuf>, Then)>();
+        let _ = std::thread::Builder::new().name("onyx-trash".into()).spawn(move || {
+            for (slots, then) in rx {
+                for slot in &slots {
+                    match then {
+                        Then::ToTrash => fsops::to_trash(slot),
+                        Then::FromTrash => fsops::from_trash(slot),
+                        Then::LetGo => {
+                            if let Err(e) = fsops::let_go(slot) {
+                                eprintln!("onyx: {} stays held: {e}", slot.display());
+                            }
+                        }
+                    }
+                }
+            }
+        });
+        tx
+    });
+    let _ = work.send((slots, then));
 }
 
 /// The journal the app starts with. What the launch before left held, a
@@ -68,8 +103,8 @@ fn flush(held: Vec<PathBuf>, cx: &mut App) {
 pub(crate) fn start(cx: &mut App) {
     let hold = hold();
     cx.set_global(Files { journal: Journal::new(hold.clone()), looks: HashMap::new() });
-    flush(Journal::leftovers(&hold), cx);
     Journal::tidy(&hold);
+    flush(Journal::leftovers(&hold), cx);
     cx.on_app_quit(|cx| {
         forget(cx);
         async {}
@@ -77,8 +112,9 @@ pub(crate) fn start(cx: &mut App) {
     .detach();
 }
 
-/// Everything done is forgotten, and what is held goes to the trash: at
-/// quit, and when the main window's vault changes.
+/// Everything done is forgotten, and what is held is let go: at quit, where
+/// what there is no time for is left to the next launch, and when the main
+/// window's vault changes.
 pub(crate) fn forget(cx: &mut App) {
     let Some(files) = files(cx) else { return };
     let held = files.journal.close();
@@ -122,7 +158,9 @@ pub(crate) fn remove(paths: &[PathBuf], cx: &mut App) -> (usize, Option<String>)
             },
         }
     }
+    let slots = moves.iter().map(|(_, slot)| slot.clone()).collect();
     record(Kind::Removed, moves, cx);
+    later(slots, Then::ToTrash);
     (straight, failed)
 }
 
@@ -206,6 +244,10 @@ pub(crate) fn run_removal(moves: &[(PathBuf, PathBuf)], cx: &mut App) -> Result<
         }
         return Err(why);
     }
+    // Into the holding folder is into the Trash, and out of it out.
+    let (gone, came): (Vec<_>, Vec<_>) = moves.iter().partition(|(_, to)| held(to, cx));
+    later(gone.into_iter().map(|(_, slot)| slot.clone()).collect(), Then::ToTrash);
+    later(came.into_iter().map(|(slot, _)| slot.clone()).collect(), Then::FromTrash);
     let back: Vec<folder_look::Taken> = match files(cx) {
         Some(files) => {
             files.looks.extend(leaving);

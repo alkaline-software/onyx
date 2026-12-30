@@ -32,11 +32,15 @@ use std::time::{Duration, Instant};
 
 use gpui::prelude::FluentBuilder as _;
 use gpui::*;
+use gpui_component::input::InputState;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{h_flex, v_flex, ActiveTheme as _, Icon, Sizable as _};
 
 use crate::i18n::t;
 use crate::widgets::{float_shadow_at, ground, hover_layer, lift, swallow_click, Flyout, Lights as _, MENU_IN, MENU_OUT};
+
+/// What a vault's line in a list answers a right press with, for its menu.
+pub const ROW: &str = "vault-row";
 
 /// One line of a menu.
 #[derive(Clone)]
@@ -49,7 +53,11 @@ pub enum Entry {
     Danger { id: SharedString, icon: &'static str, label: SharedString },
     /// A vault, with its mark in the icon's place (`library::Badge`).
     /// `place` is where it is kept, pale at the line's end.
+    /// A right press on it is answered as `ROW` of its id.
     Mark { id: SharedString, mark: crate::shell::library::Badge, label: SharedString, place: SharedString, chosen: bool },
+    /// A vault whose name is being written, on its own line. While there is
+    /// one the keys are the field's, and Esc is answered as `ROW` of nothing.
+    Naming { id: SharedString, mark: crate::shell::library::Badge, input: Entity<InputState>, refused: bool },
     /// Where what the menu is of stands, on its first line: an icon, the
     /// folders, and the name. Nothing to press.
     Place { icon: &'static str, parents: SharedString, name: SharedString },
@@ -66,7 +74,7 @@ pub enum Entry {
 impl Entry {
     fn id(&self) -> Option<&SharedString> {
         match self {
-            Entry::Choice { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
+            Entry::Choice { id, .. } | Entry::Danger { id, .. } | Entry::Mark { id, .. } | Entry::Naming { id, .. } | Entry::Quiet { id, .. } | Entry::More { id, .. } | Entry::At { id, .. } => Some(id),
             Entry::Place { .. } | Entry::Rule => None,
         }
     }
@@ -74,14 +82,14 @@ impl Entry {
     fn label(&self) -> Option<&SharedString> {
         match self {
             Entry::Choice { label, .. } | Entry::Danger { label, .. } | Entry::Mark { label, .. } | Entry::More { label, .. } | Entry::At { label, .. } => Some(label),
-            Entry::Quiet { .. } | Entry::Place { .. } | Entry::Rule => None,
+            Entry::Naming { .. } | Entry::Quiet { .. } | Entry::Place { .. } | Entry::Rule => None,
         }
     }
 
     /// What it is answered by, where a press on it is an answer.
     fn answer(&self) -> Option<SharedString> {
         match self {
-            Entry::Quiet { .. } | Entry::More { .. } => None,
+            Entry::Naming { .. } | Entry::Quiet { .. } | Entry::More { .. } => None,
             _ => self.id().cloned(),
         }
     }
@@ -204,7 +212,7 @@ enum Struck {
 
 /// Whether the keys stop at a line.
 fn stops(e: &Entry) -> bool {
-    !matches!(e, Entry::Rule | Entry::Place { .. } | Entry::Quiet { .. })
+    !matches!(e, Entry::Rule | Entry::Place { .. } | Entry::Quiet { .. } | Entry::Naming { .. })
 }
 
 /// What a key does among a menu's lines, `lit` being the one it is on.
@@ -379,7 +387,7 @@ impl Menus {
     #[allow(clippy::type_complexity)]
     pub fn render<V: 'static>(&self, pick: std::rc::Rc<dyn Fn(&mut V, &'static str, SharedString, &mut Window, &mut Context<V>)>, close: std::rc::Rc<dyn Fn(&mut V, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> Option<AnyElement> {
         if let Some(m) = &self.open {
-            if m.keys.borrow().is_none() {
+            if m.keys.borrow().is_none() && !m.entries.iter().any(|e| matches!(e, Entry::Naming { .. })) {
                 *m.keys.borrow_mut() = Some(take_keys(m, pick.clone(), close.clone(), window, cx));
             }
             return Some(card(m, None, pick, close, window, cx));
@@ -581,6 +589,32 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, se
                 })
                 .into_any_element()
         }
+        Entry::Naming { id, mark, input, refused } => {
+            let pick = pick.clone();
+            let rim = if refused { theme.danger } else { theme.primary };
+            h_flex()
+                .id(ElementId::Name(format!("menu-{what}-{id}").into()))
+                .h(px(if in_hand { 44. } else { 30. }))
+                .pl(px(hand(8.)))
+                .pr(px(hand(10.)))
+                .gap(px(hand(9.)))
+                .items_center()
+                .text_size(px(hand(13.)))
+                .text_color(theme.popover_foreground)
+                .cursor_text()
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                .on_click(|_, window, cx| swallow_click(window, cx))
+                // Before the field, which has Esc for itself.
+                .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
+                    if ev.keystroke.key == "escape" {
+                        cx.stop_propagation();
+                        pick(this, ROW, "".into(), window, cx);
+                    }
+                }))
+                .child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.))))
+                .child(crate::widgets::name_field(gpui_component::input::Input::new(&input), hand(13.), rim, &theme))
+                .into_any_element()
+        }
         // The dark palette's border is a shade off the card and cannot be
         // seen on it: a line of the ink, as a hover is.
         Entry::Rule => div().h(px(hand(9.))).flex().items_center().child(div().h(px(1.)).w_full().mx(px(6.)).bg(if theme.mode.is_dark() { theme.foreground.opacity(0.14) } else { theme.border })).into_any_element(),
@@ -610,10 +644,11 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, se
                 Entry::Choice { id, icon, label, picture, chosen } => (id, icon, label, picture, chosen, None, None),
                 Entry::Danger { id, icon, label } => (id, icon, label, false, false, Some(theme.danger), None),
                 Entry::Mark { id, mark, label, chosen, .. } => (id, "", label, false, chosen, None, Some(mark)),
-                Entry::Rule | Entry::Place { .. } | Entry::Quiet { .. } | Entry::More { .. } | Entry::At { .. } => unreachable!(),
+                Entry::Rule | Entry::Place { .. } | Entry::Naming { .. } | Entry::Quiet { .. } | Entry::More { .. } | Entry::At { .. } => unreachable!(),
             };
-            let pick = pick.clone();
-            let id2 = id.clone();
+            let vault = mark.is_some();
+            let (pick, asked) = (pick.clone(), pick.clone());
+            let (id2, id3) = (id.clone(), id.clone());
             let row = h_flex()
                 .id(ElementId::Name(format!("menu-{what}-{id}").into()));
             leaving(row, cx)
@@ -643,6 +678,12 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, se
                     d.on_click(cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         pick(this, what, id2.clone(), window, cx)
+                    }))
+                })
+                .when(vault && !going, |d| {
+                    d.on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| {
+                        swallow_click(window, cx);
+                        asked(this, ROW, id3.clone(), window, cx)
                     }))
                 })
                 .into_any_element()

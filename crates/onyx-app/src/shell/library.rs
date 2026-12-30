@@ -838,16 +838,29 @@ impl Shell {
         Some(v_flex().flex_shrink_0().child(band).child(line).into_any_element())
     }
 
+    /// The list where it was last, a vault's line now the field its name is
+    /// written in, or that field with its name refused.
+    pub(super) fn list_vaults_again(&mut self, cx: &mut Context<Self>) {
+        if let Some((at, width, above)) = self.vaults_from {
+            self.show_vaults_at(at, width, above, cx);
+        }
+    }
+
     /// The vaults' list (`vault_list`), each with its mark, the open one
     /// ticked; then New
     /// Vault…, made in the container, and Choose Container….
     pub(crate) fn show_vaults_at(&mut self, at: Point<Pixels>, width: Option<Pixels>, above: bool, cx: &mut Context<Self>) {
+        self.vaults_from = Some((at, width, above));
+        let naming = self.rename.clone().filter(|_| self.rename_at == super::NameAt::List);
         let open = self.vault_root().map(Path::to_path_buf);
         let theme = cx.theme().clone();
         let mut entries: Vec<Entry> = vaults_here(self.container().as_deref())
             .into_iter()
             .map(|p| {
                 let chosen = open.as_ref() == Some(&p);
+                if naming.as_ref() == Some(&p) {
+                    return Entry::Naming { id: p.to_string_lossy().to_string().into(), mark: Badge::of(&p, &vault_name(&p), &theme, cx), input: self.rename_input.clone(), refused: self.rename_refused };
+                }
                 Entry::Mark { id: p.to_string_lossy().to_string().into(), mark: Badge::of(&p, &vault_name(&p), &theme, cx), label: vault_name(&p).into(), place: "".into(), chosen }
             })
             .collect();
@@ -1299,7 +1312,7 @@ pub(crate) fn trash_vault(root: &Path) -> Result<(), String> {
     if std::env::var_os("ONYX_GO").is_some() {
         eprintln!("trash {}", root.display());
     } else {
-        vault::trash(root)?;
+        vault::trash_whole(root)?;
     }
     forget_vault(root);
     Ok(())
