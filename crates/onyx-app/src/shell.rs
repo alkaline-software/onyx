@@ -72,6 +72,7 @@ pub(crate) enum NameAt {
 
 pub(crate) mod library;
 pub(crate) mod making;
+mod back;
 mod moving;
 pub(crate) mod places;
 pub(crate) mod contents;
@@ -403,8 +404,7 @@ pub struct Shell {
     compact: bool,
     /// Whether the keyboard is out, which takes the window's foot.
     keys_out: bool,
-    /// The swipe from the screen's edge that brings the sidebar back in a
-    /// compact window: how far it has come, while a finger holds it.
+    /// How far out a compact window's drawer is while a finger draws it shut.
     side_pull: Option<f32>,
     /// A finger drawing the drawer shut (`drawer_swipe`): when it last
     /// moved, and how fast, in points a second.
@@ -436,8 +436,9 @@ pub struct Shell {
     /// Whether the note's words had the keyboard when the page last stood
     /// with nothing over it (`focus_editor_or_shell`).
     note_keys: bool,
-    /// Where the edge swipe under way began, and the furthest it has got.
-    side_pull_from: (Point<Pixels>, f32),
+    /// Where the swipe back from the screen's edge began, and the furthest it
+    /// has got (`back.rs`).
+    back_from: (Point<Pixels>, f32),
     /// Where a compact window's sidebar button was last drawn.
     strip_at: Rc<std::cell::Cell<Bounds<Pixels>>>,
     /// Where a compact window's close button was drawn, at the title
@@ -468,6 +469,14 @@ pub struct Shell {
     /// took its place, for ⌘W on the page.
     shown: Option<PathBuf>,
     last_shown: Option<PathBuf>,
+    /// The files shown before this one, the last before it last, with no page
+    /// of the vault's between; the file on its way off; whether what shows now
+    /// is gone back to; and whether it stood there before it showed, so that it
+    /// does not fade in (`back.rs`).
+    came: Vec<PathBuf>,
+    leaving: Option<back::Leaving>,
+    going_back: bool,
+    still: bool,
     /// The tabs closed, the last closed last, for ⌘⇧T, in any vault.
     closed_tabs: Vec<PathBuf>,
     /// The note each asset showing in a tab was opened from, which shows
@@ -1148,7 +1157,7 @@ impl Shell {
             fling_ending: false,
             pan: None,
             note_keys: false,
-            side_pull_from: (Point::default(), 0.),
+            back_from: (Point::default(), 0.),
             strip_at: Rc::default(),
             close_at: Rc::default(),
             finger_rests: false,
@@ -1162,6 +1171,10 @@ impl Shell {
             tabs: Vec::new(),
             shown: None,
             last_shown: None,
+            came: Vec::new(),
+            leaving: None,
+            going_back: false,
+            still: false,
             parked: Vec::new(),
             restoring: false,
             closed_tabs: Vec::new(),
@@ -1463,6 +1476,8 @@ impl Shell {
         self.park_tabs(window, cx);
         // Nothing of the vault left is asked, found or being named here.
         (self.rename, self.last_shown) = (None, None);
+        (self.leaving, self.still) = (None, false);
+        self.came.clear();
         if self.search_open {
             self.close_search(window, cx);
         }
@@ -2337,6 +2352,11 @@ impl Shell {
         }
         self.find_open = false;
         let again = self.shown.as_deref() != Some(path);
+        if again {
+            let left = self.shown.take();
+            self.came_from(left.as_deref());
+            self.still = false;
+        }
         self.shown = Some(path.to_path_buf());
         if crate::sys::one_file() {
             self.keep_one(path, window, cx);
@@ -3523,79 +3543,6 @@ impl Shell {
         if self.compact && self.sidebar_open && !self.restoring {
             self.toggle_sidebar(window, cx);
         }
-    }
-
-    /// The swipe from the screen's edge over the note's page of a compact
-    /// window begins, and the sidebar is the finger's from here: the page
-    /// under the finger claims it (`on_back_gesture`), which is how gpui's
-    /// backend knows to let the system's swipe begin.
-    fn side_pull_begins(&mut self, e: &BackGestureEvent, _: &mut Window, cx: &mut Context<Self>) {
-        if e.phase == BackGesturePhase::Started && self.compact && self.hand_back().is_some() {
-            self.home.pull(0.);
-            self.side_pull_from = (e.start_position, 0.);
-            cx.notify();
-        } else if e.phase == BackGesturePhase::Started && self.compact && !self.sidebar_open {
-            self.side_pull = Some(0.);
-            self.side_pull_from = (e.start_position, 0.);
-            cx.notify();
-        }
-    }
-
-    /// The swipe's later steps, which bring the sidebar back as the finger
-    /// pulls it: the pages follow the finger, and let go they go on to
-    /// where the system says the swipe ended, from where they had got.
-    /// gpui sends every step to where the swipe began, and the page that
-    /// claimed it has moved from under there by then, so these are heard
-    /// by the window (`Shell::render`'s listener), not by the page: heard
-    /// by the page alone, the first step moved it and the rest were lost,
-    /// the end among them, and the drawer stood a finger's width out over
-    /// a page that took no press. True when the swipe was the sidebar's.
-    fn side_pull_goes(&mut self, e: &BackGestureEvent, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        // On a folder's page of the vault's it is the way back to the one over it.
-        if self.home.pulled() {
-            match e.phase {
-                BackGesturePhase::Started => return false,
-                BackGesturePhase::Progressed => {
-                    self.home.pull(e.progress.clamp(0., 1.));
-                    self.side_pull_from.1 = self.side_pull_from.1.max(e.progress);
-                }
-                BackGesturePhase::Committed | BackGesturePhase::Cancelled => {
-                    // A press on the back button that rolled is a press.
-                    let (from, most) = self.side_pull_from;
-                    let pressed = most * f32::from(self.room.width) < ROLL && self.strip_at.get().contains(&from);
-                    self.home.let_go(e.phase == BackGesturePhase::Committed || pressed);
-                    self.finger_done(window, cx);
-                }
-            }
-            cx.notify();
-            return true;
-        }
-        let Some(at) = self.side_pull else { return false };
-        match e.phase {
-            BackGesturePhase::Started => return false,
-            BackGesturePhase::Progressed => {
-                self.side_pull = Some(e.progress.clamp(0., 1.));
-                self.side_pull_from.1 = self.side_pull_from.1.max(e.progress);
-            }
-            BackGesturePhase::Committed | BackGesturePhase::Cancelled => {
-                self.side_pull = None;
-                // A press on the sidebar's button that rolled a little is
-                // the system's swipe by then, the button standing at the
-                // screen's edge, and it ends as one let go: it was a press.
-                let (from, most) = self.side_pull_from;
-                let pressed = most * f32::from(self.room.width) < ROLL && self.strip_at.get().contains(&from);
-                let coming = e.phase == BackGesturePhase::Committed || pressed;
-                // On from where the finger left the page.
-                self.side_anim = Some(Glide::going(at, if coming { 1. } else { 0. }, SLIDE));
-                if coming {
-                    self.sidebar_open = true;
-                    self.save_ui(window);
-                }
-                self.finger_done(window, cx);
-            }
-        }
-        cx.notify();
-        true
     }
 
     /// Notes read, or written again: every note open and every one opened
@@ -5425,7 +5372,8 @@ impl Shell {
         let beside = k < 0.5 && !compact;
         // The vault's page has the person's picture where a note's page has
         // the close button.
-        let person = (compact && self.hand_home() && !self.naming() && k < 1.).then(|| self.hand_person(cx).absolute().left(self.card_x + px(self.card_w) - strip_end() - size).top((HAND_TITLE_H - size) / 2.).opacity(1. - k));
+        let (stays, comes) = if self.hand_home() { (1., 1.) } else { self.home_comes() };
+        let person = (compact && comes > 0. && !self.naming() && k < 1.).then(|| self.hand_person(cx).absolute().left(self.card_x + px(self.card_w) - strip_end() - size).top((HAND_TITLE_H - size) / 2.).opacity((1. - k) * comes));
         let button = |id: &'static str, icon: &'static str, label: SharedString| {
             let hover = theme.foreground.opacity(0.07);
             div()
@@ -5485,13 +5433,14 @@ impl Shell {
         let close = (compact && (self.shown.is_some() || naming)).then(|| {
             let close_at = self.close_at.clone();
             self.scrollers.fixed(close_at.clone());
-            crate::glass::show("close", 1. - k);
+            let shows = (1. - k) * stays;
+            crate::glass::show("close", shows);
             let x = self.card_x + px(self.card_w) - strip_end() - size;
             button("strip-close", "icons/close.svg", if naming { t("Cancel") } else { t("Close Tab") }.into())
                 .absolute()
                 .left(x)
                 .top(hand_y)
-                .when(!glass, |d| d.opacity(1. - k))
+                .when(!glass, |d| d.opacity(shows))
                 .child(canvas(move |b, _, _| close_at.set(b), |_, _, _, _| ()).absolute().top_0().left_0().size_full())
                 .on_click(cx.listener(move |this, e: &ClickEvent, window, cx| {
                     swallow_click(window, cx);
@@ -5720,6 +5669,7 @@ impl Shell {
             self.tabs[ix].waits = false;
         }
         self.last_shown = self.shown.take();
+        self.still = false;
         window.focus(&self.focus, cx);
         self.save_ui(window);
         cx.notify();
@@ -5735,11 +5685,14 @@ impl Shell {
     /// make a note in.
     fn render_foot_bar(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
         if self.hand_home() {
-            return self.hand_foot(cx);
+            return self.hand_foot(1., cx);
         }
         if !self.compact {
             return None;
         }
+        // Left for the vault's page, a file's bar gives way to that page's.
+        let (stays, comes) = self.home_comes();
+        let under = if comes > 0. { self.hand_foot(comes, cx) } else { None };
         let on = self.foot_bar_on();
         let theme = cx.theme().clone();
         let wash = theme.foreground.opacity(0.08);
@@ -5835,17 +5788,26 @@ impl Shell {
             .into_any_element();
         let bar = match self.motion.amount("foot-bar", on, cx) {
             Some(shown) => {
+                let shown = shown * stays;
                 crate::glass::show("foot", shown);
                 div().opacity(shown).child(bar).child(crate::widgets::next_frame()).into_any_element()
             }
+            None if on && stays < 1. => {
+                crate::glass::show("foot", stays);
+                div().opacity(stays).child(bar).into_any_element()
+            }
             None if on => bar,
-            None => return None,
+            None => return under,
         };
         // A swipe begun on it is no scroller's, only while it is drawn: gone
         // with the keyboard out, its last place was the bar over the keys,
         // and a swipe along that moved nothing.
         self.scrollers.fixed(self.foot_at.clone());
-        Some(div().absolute().left_0().right_0().bottom(self.foot() + px(FOOT_BAR_GAP)).flex().justify_center().child(bar).into_any_element())
+        let bar = div().absolute().left_0().right_0().bottom(self.foot() + px(FOOT_BAR_GAP)).flex().justify_center().child(bar);
+        Some(match under {
+            Some(under) => div().absolute().inset_0().child(under).child(bar).into_any_element(),
+            None => bar.into_any_element(),
+        })
     }
 
     /// The room a button at an end of the tabs' row has: `toggle_w()`, and
@@ -6646,7 +6608,8 @@ impl Shell {
     fn render_page(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let Some((note, field, path)) = self.shown_tab().map(|t| (t.note.clone(), t.title.clone(), t.path.clone())) else {
             // Another vault's page fades in where it stands.
-            return page_in(format!("home-{}", self.hand_page_id()), div().size_full().child(self.render_home(window, cx)));
+            let home = div().size_full().child(self.render_home(window, cx));
+            return if self.still { home.into_any_element() } else { page_in(format!("home-{}", self.hand_page_id()), home) };
         };
         // A file that is not words has a page of its own.
         if !note.reads_as_words() {
@@ -6672,11 +6635,13 @@ impl Shell {
                 let sheet = if compact { sheet } else { sheet.rounded(px(SHEET_R)).border_1().border_color(theme.border).child(crate::widgets::round_corners(page_ground(&theme), SHEET_R - 1.)) };
                 div().size_full().relative().child(canvas(move |b, _, _| room.set(b), |_, _, _, _| ()).absolute().inset_0()).child(div().size_full().pl(px(self.page_pad.0)).pr(px(self.page_pad.1)).pt(px(self.sheet_top)).pb(px(margin)).child(sheet))
             };
-            return page_in(key, div().size_full().child(page));
+            let page = div().size_full().child(page);
+            return if self.still { page.into_any_element() } else { page_in(key, page) };
         }
         // By the note and not its path: a rename is not a new page.
         let key = format!("note-{}", note.id());
-        page_in(key, div().size_full().child(self.render_note(note, field, &path, window, cx)))
+        let page = div().size_full().child(self.render_note(note, field, &path, window, cx));
+        if self.still { page.into_any_element() } else { page_in(key, page) }
     }
 
     /// A sheet: a card over a scrim, with a title, what the sheet asks,
@@ -7296,8 +7261,9 @@ impl Render for Shell {
         let root = self.vault_root().map(Path::to_path_buf);
         // A compact window has no tabs' row: one file shows at a time, and
         // where it is, the path, is the title row's middle.
+        let (stays, comes) = self.home_comes();
         let center = if compact {
-            div().flex_1().min_w_0().map(|d| if self.hand_home() { d.child(self.hand_title(window, cx)) } else { d.children(self.render_path(cx)) }).into_any_element()
+            div().flex_1().min_w_0().map(|d| if self.hand_home() { d.child(self.hand_title(window, cx)) } else { d.relative().child(div().opacity(stays).children(self.render_path(cx))).when(comes > 0., |d| d.child(div().absolute().inset_0().flex().flex_col().justify_center().opacity(comes).child(self.hand_title(window, cx)))) }).into_any_element()
         } else if items.is_empty() {
             div().flex_1().min_w_0().when(self.hand_home() && self.vault.is_some(), |d| d.child(self.hand_title(window, cx))).into_any_element()
         } else {
@@ -7318,7 +7284,7 @@ impl Render for Shell {
         // The sheets' top: under the Editing Tools as much room as over
         // them, and the page's margin where there are none.
         self.sheet_top = self.sheet_margin() + (editing::BAR_TOP - self.sheet_margin()) * self.tools_t(cx);
-        let page = self.render_page(window, cx);
+        let page = self.render_pages(window, cx);
         let source = self.render_source(source_w, source_full, window, cx);
         let source_grip = (source.is_some() && self.source_shown()).then(|| self.render_source_grip(source_w, cx));
         let emaki = self.render_emaki(emaki_w, emaki_full, cx);
@@ -7442,7 +7408,7 @@ impl Render for Shell {
             }))
         });
         let page = if compact {
-            div().relative().w(self.room.width).flex_shrink_0().h_full().on_back_gesture(cx.listener(Self::side_pull_begins)).child(card).children(foot_bar).children(keys_bar).children(find_off).children(safari_find).children(dim)
+            div().relative().w(self.room.width).flex_shrink_0().h_full().when(self.goes_back(), |d| d.on_back_gesture(cx.listener(Self::back_begins))).child(card).children(foot_bar).children(keys_bar).children(find_off).children(safari_find).children(dim)
         } else {
             div().flex_1().min_w_0().h_full().pt(FRAME).pb(FRAME).pr(FRAME).pl((rail_w() - side_w).max(px(0.))).child(div().relative().size_full().child(card).children(foot_bar))
         };
@@ -7655,7 +7621,7 @@ impl Render for Shell {
                         // the page that claimed it has got to.
                         let puller = this.clone();
                         window.on_mouse_event(move |e: &BackGestureEvent, phase, window, cx| {
-                            if phase == DispatchPhase::Capture && puller.update(cx, |s, cx| s.side_pull_goes(e, window, cx)).unwrap_or(false) {
+                            if phase == DispatchPhase::Capture && puller.update(cx, |s, cx| s.back_goes(e, window, cx)).unwrap_or(false) {
                                 cx.stop_propagation();
                             }
                         });

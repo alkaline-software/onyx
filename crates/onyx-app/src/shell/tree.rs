@@ -735,7 +735,7 @@ impl Shell {
         if let Some(to) = self.last_shown.as_deref().and_then(moved) {
             self.last_shown = Some(to);
         }
-        for p in &mut self.closed_tabs {
+        for p in self.closed_tabs.iter_mut().chain(&mut self.came) {
             if let Some(to) = moved(p) {
                 *p = to;
             }

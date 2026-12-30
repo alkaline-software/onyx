@@ -163,9 +163,6 @@ fn passed_head(y: f32) -> f32 {
     ((y - 26.) / 30.).clamp(0., 1.)
 }
 
-/// How near the screen's left edge a finger is the system's own swipe from there.
-const EDGE: Pixels = px(16.);
-
 impl Shell {
     /// Whether what shows is this page.
     pub(super) fn hand_home(&self) -> bool {
@@ -388,9 +385,7 @@ impl Shell {
                 return false;
             }
             let covered = self.sidebar_open || self.hand.sheet_open || self.menus.open.is_some() || self.search_open || self.settings_in || self.naming() || self.scrollers.covers();
-            // From the screen's left edge a finger brings the drawer (`side_pull_begins`).
-            let edge = dx > 0. && e.position.x < EDGE;
-            let own = !covered && !edge && self.hand_home() && self.vault.is_some() && self.home.folder().is_none() && self.home.turn().is_none() && dx.abs() > 1.2 * dy.abs();
+            let own = !covered && self.hand_home() && self.vault.is_some() && self.home.folder().is_none() && self.home.turn().is_none() && dx.abs() > 1.2 * dy.abs();
             self.hand.tab_swipe = own.then(|| (Instant::now() - Duration::from_millis(16), 0.));
             if own {
                 self.unstand();
@@ -727,15 +722,15 @@ impl Shell {
     /// wide as the screen, under the thumb. A wide page has them on a line of
     /// its own (`home_tools`), and once that has gone up an iPad's has New Folder and
     /// New Note here, at the right end of its column, over the shelf, where the
-    /// hand that holds it has its thumb.
-    pub(super) fn hand_foot(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// hand that holds it has its thumb. `by` is how much of them shows.
+    pub(super) fn hand_foot(&self, by: f32, cx: &mut Context<Self>) -> Option<AnyElement> {
         if !in_hand() {
             return None;
         }
         // The search's own bar has the glass this one stood on, in the same place.
         let on = self.vault.is_some() && !self.keys_out && !(self.compact && self.hand.sheet_open) && !(self.safari() && self.search_open) && (self.compact || self.tools_top() + tools().tall <= 0.);
         let moving = self.motion.amount("hand-foot", on, cx);
-        let shown = moving.unwrap_or(if on { 1. } else { 0. });
+        let shown = moving.unwrap_or(if on { 1. } else { 0. }) * by;
         if shown <= 0. || self.vault.is_none() {
             return None;
         }
