@@ -346,7 +346,7 @@ impl Shell {
         // At Fonts', every face not here yet fetched at once.
         let fetch_all = if section == "fonts" { self.fetch_all_pill(cx) } else { None };
         let pick = Rc::new(|this: &mut Self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>| this.settings_pick(what, id, window, cx));
-        let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
+        let close = Rc::new(|this: &mut Self, _: &mut Window, cx: &mut Context<Self>| {
             this.menus.close(cx);
             cx.notify();
         });

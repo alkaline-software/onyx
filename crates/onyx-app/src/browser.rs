@@ -64,6 +64,10 @@ impl Host for Onyx {
         vault::trash(path)
     }
 
+    fn trashes(&self) -> bool {
+        std::env::var_os("ONYX_GO").is_none()
+    }
+
     fn reveal(&self, path: &Path) {
         sys::reveal(path);
     }

@@ -2,9 +2,13 @@
 
 ## v1.2.1
 
-1. **In the Trash at once.** What you delete is in the Trash the moment you delete it, without a sound, and undo takes it out again.
+1. **In the Trash at once.** What you delete is in the Trash the moment you delete it, in the file browser too, without a sound, and undo takes it out again.
 2. **Changing vaults is immediate.** It no longer waits for what was deleted in the vault before.
-3. **A menu for every vault in the list.** A right click on any of them, open or not, renames it on its own line, gives it an icon and a color, or deletes it, in the menu bar note too.
+3. **A menu for every vault in the list.** A right click on any of them, open or not, renames it on its own line, gives it an icon and a color, or deletes it, in the menu bar note too, and the list stays while you do.
+
+**Fixes**
+
+- The field a note's name is written in on the front page shows its whole outline.
 
 ## v1.2.0
 

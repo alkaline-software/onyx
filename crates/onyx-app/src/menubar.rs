@@ -1596,8 +1596,8 @@ impl MenuNote {
                 self.say(why, cx);
             }
         }
-        if self.browse.naming.is_none() && at == NamedAt::List {
-            self.menus.close(cx);
+        if self.browse.naming.is_none() && at == NamedAt::List && self.menus.lists("vaults") {
+            self.list_vaults_again(cx);
         }
         if refocus {
             self.leave_name(cx);
@@ -1711,7 +1711,11 @@ impl MenuNote {
     fn show_vault_menu(&mut self, root: PathBuf, named: NamedAt, at: Point<Pixels>, cx: &mut Context<Self>) {
         self.vault_named_at = named;
         self.pressed = Some(root);
-        self.menus.show("vault", at, crate::shell::library::vault_menu(self.pressed.as_deref()));
+        let entries = crate::shell::library::vault_menu(self.pressed.as_deref());
+        match self.pressed.as_deref().filter(|_| named == NamedAt::List) {
+            Some(root) => self.menus.show_over(&root.to_string_lossy(), "vault", at, entries),
+            None => self.menus.show("vault", at, entries),
+        }
         cx.notify();
     }
 
@@ -1786,7 +1790,10 @@ impl MenuNote {
     }
 
     fn cancel_naming(&mut self, cx: &mut Context<Self>) {
-        if self.browse.naming.take().is_some() {
+        if let Some(n) = self.browse.naming.take() {
+            if n.at == NamedAt::List && self.menus.lists("vaults") {
+                self.list_vaults_again(cx);
+            }
             if let Some(m) = self.making.take() {
                 self.drop_making(m, cx);
             }
@@ -1820,6 +1827,10 @@ impl MenuNote {
     /// The list where it was last, a vault's line now the field its name is
     /// written in.
     fn list_vaults_again(&mut self, cx: &mut Context<Self>) {
+        let entries = self.vault_entries(cx);
+        if self.menus.say_again("vaults", entries) {
+            return cx.notify();
+        }
         if let Some((at, above)) = self.vaults_from {
             self.list_vaults(at, above, cx);
         }
@@ -1910,7 +1921,15 @@ impl MenuNote {
     // -- its menus ----------------------------------------------------------------
 
     fn menu_pick(&mut self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // As in the main window (`Shell::menu_pick`): the list stays for what
+        // is done on its own lines.
+        if what == crate::menu::ROW {
+            return if id.is_empty() { self.cancel_naming(cx) } else { self.show_vault_menu(PathBuf::from(id.as_ref()), NamedAt::List, window.mouse_position(), cx) };
+        }
         self.menus.close(cx);
+        if what == "vault" && !matches!(id.as_ref(), "rename" | "copy-path") && self.menus.lists("vaults") {
+            self.menus.close(cx);
+        }
         if what == "folder" {
             if let Some(folder) = self.pressed.take() {
                 match id.as_ref() {
@@ -1953,14 +1972,6 @@ impl MenuNote {
                     }
                     _ => {}
                 }
-            }
-            return;
-        }
-        // A right press on a vault in the list, or Esc in its name there.
-        if what == crate::menu::ROW {
-            match id.as_ref() {
-                "" => self.cancel_naming(cx),
-                path => self.show_vault_menu(PathBuf::from(path), NamedAt::List, window.mouse_position(), cx),
             }
             return;
         }
@@ -2172,7 +2183,7 @@ impl MenuNote {
     /// The vaults' list, from the page's title: under it, and put away by a
     /// second press.
     fn title_menu(&mut self, cx: &mut Context<Self>) {
-        if self.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
+        if self.menus.lists("vaults") {
             self.menus.close(cx);
             return cx.notify();
         }
@@ -2190,7 +2201,7 @@ impl MenuNote {
         let root = self.browse.vault.clone()?;
         let name = vault_name(&root);
         let field = self.naming_field(&root, NamedAt::Foot, hand(12.5), &theme);
-        let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
+        let listed = self.menus.lists("vaults");
         let place = self.vault_at.clone();
         Some(
             vault_switch("menu-note-vault", &root, &name, field, block_grounds(ground, &theme).0, listed, &theme, cx)
@@ -2206,7 +2217,7 @@ impl MenuNote {
                 }))
                 .on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
-                    if this.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
+                    if this.menus.lists("vaults") {
                         this.menus.close(cx);
                         cx.notify();
                     } else {
@@ -2774,8 +2785,12 @@ impl Render for MenuNote {
         };
         let body = h_flex().flex_1().min_h_0().children(tree).child(page);
         let pick: Rc<dyn Fn(&mut Self, &'static str, SharedString, &mut Window, &mut Context<Self>)> = Rc::new(|this, what, id, window, cx| this.menu_pick(what, id, window, cx));
-        let close: Rc<dyn Fn(&mut Self, &mut Context<Self>)> = Rc::new(|this, cx| {
+        let close: Rc<dyn Fn(&mut Self, &mut Window, &mut Context<Self>)> = Rc::new(|this, _, cx| {
             this.menus.close(cx);
+            // A name being written in the list is kept, as in the main window.
+            if this.browse.naming.as_ref().is_some_and(|n| n.at == NamedAt::List) && !this.menus.lists("vaults") {
+                this.finish_naming(false, cx);
+            }
             cx.notify();
         });
         let menu = self.menus.render(pick, close, window, cx);

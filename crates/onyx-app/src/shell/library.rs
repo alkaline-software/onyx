@@ -737,7 +737,7 @@ impl Shell {
     pub(crate) fn render_vault_block(&self, ground: Hsla, theme: &gpui_component::Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
         let root = self.vault_root()?.to_path_buf();
         let name = self.vault.as_ref().map(|v| v.tree.name.clone()).unwrap_or_default();
-        let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
+        let listed = self.menus.lists("vaults");
         let place = self.vaults_at.clone();
         let wash = theme.primary.opacity(0.22);
         let field = self.naming_at(&root, super::NameAt::Switch, hand(12.5), cx);
@@ -751,7 +751,7 @@ impl Shell {
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(cx.listener(|this, _, window, cx| {
                     swallow_click(window, cx);
-                    if this.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
+                    if this.menus.lists("vaults") {
                         this.menus.close(cx);
                         cx.notify();
                         return;
@@ -841,6 +841,10 @@ impl Shell {
     /// The list where it was last, a vault's line now the field its name is
     /// written in, or that field with its name refused.
     pub(super) fn list_vaults_again(&mut self, cx: &mut Context<Self>) {
+        let entries = self.vault_entries(cx);
+        if self.menus.say_again("vaults", entries) {
+            return cx.notify();
+        }
         if let Some((at, width, above)) = self.vaults_from {
             self.show_vaults_at(at, width, above, cx);
         }
@@ -851,6 +855,19 @@ impl Shell {
     /// Vault…, made in the container, and Choose Container….
     pub(crate) fn show_vaults_at(&mut self, at: Point<Pixels>, width: Option<Pixels>, above: bool, cx: &mut Context<Self>) {
         self.vaults_from = Some((at, width, above));
+        let entries = self.vault_entries(cx);
+        if above {
+            self.menus.show_above("vaults", at, width, entries);
+        } else {
+            self.menus.show("vaults", at, entries);
+            if let Some(m) = self.menus.open.as_mut() {
+                m.width = width;
+            }
+        }
+        cx.notify();
+    }
+
+    fn vault_entries(&self, cx: &mut Context<Self>) -> Vec<Entry> {
         let naming = self.rename.clone().filter(|_| self.rename_at == super::NameAt::List);
         let open = self.vault_root().map(Path::to_path_buf);
         let theme = cx.theme().clone();
@@ -872,15 +889,7 @@ impl Shell {
             entries.push(Entry::choice("new", "icons/plus.svg", t("New Vault…")));
         }
         entries.push(Entry::choice("container", "icons/folder-open.svg", t("Choose Container…")));
-        if above {
-            self.menus.show_above("vaults", at, width, entries);
-        } else {
-            self.menus.show("vaults", at, entries);
-            if let Some(m) = self.menus.open.as_mut() {
-                m.width = width;
-            }
-        }
-        cx.notify();
+        entries
     }
 
     /// The container chosen (`AppConfig::container`), while it is there.

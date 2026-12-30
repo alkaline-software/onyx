@@ -2980,8 +2980,10 @@ impl Shell {
                 self.list_vaults_again(cx);
             }
         } else {
-            if self.rename_at == NameAt::List && self.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
-                self.menus.close(cx);
+            // The list stays, with the name it has now; a press beside it has
+            // put it away already.
+            if self.rename_at == NameAt::List && self.menus.lists("vaults") {
+                self.list_vaults_again(cx);
             }
             if refocus {
                 self.focus_editor_or_shell(window, cx);
@@ -3041,6 +3043,9 @@ impl Shell {
             return self.drop_made(true, window, cx);
         }
         self.rename = None;
+        if self.rename_at == NameAt::List && self.menus.lists("vaults") {
+            self.list_vaults_again(cx);
+        }
         self.focus_editor_or_shell(window, cx);
         cx.notify();
     }
@@ -3126,7 +3131,10 @@ impl Shell {
         if self.intake.loose > 0 && self.vault_root() == self.pressed.as_deref() {
             entries.splice(2..2, [Entry::Rule, Entry::choice("tidy", "icons/image.svg", t("Move Files to Assets"))]);
         }
-        self.menus.show("vault", at, entries);
+        match self.pressed.as_deref().filter(|_| from == NameAt::List) {
+            Some(root) => self.menus.show_over(&root.to_string_lossy(), "vault", at, entries),
+            None => self.menus.show("vault", at, entries),
+        }
         cx.notify();
     }
 
@@ -3284,8 +3292,17 @@ impl Shell {
     }
 
     fn menu_pick(&mut self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>) {
+        // A right press on a vault in the list, or Esc in its name there: the
+        // list stays.
+        if what == crate::menu::ROW {
+            return if id.is_empty() { self.cancel_rename(window, cx) } else { self.show_vault_menu(PathBuf::from(id.as_ref()), NameAt::List, window.mouse_position(), cx) };
+        }
         let pressed = self.pressed.take();
         self.menus.close(cx);
+        // What opens something of its own takes the list with it.
+        if what == "vault" && !matches!(id.as_ref(), "rename" | "copy-path") && self.menus.lists("vaults") {
+            self.menus.close(cx);
+        }
         // More is the file's menu with its place over it.
         let what = if what == "more" { "entry" } else { what };
         match (what, id.as_ref()) {
@@ -3391,9 +3408,6 @@ impl Shell {
                     crate::sys::reveal(&p);
                 }
             }
-            // A right press on a vault in the list, or Esc in its name there.
-            (crate::menu::ROW, "") => self.cancel_rename(window, cx),
-            (crate::menu::ROW, path) => self.show_vault_menu(PathBuf::from(path), NameAt::List, window.mouse_position(), cx),
             ("vaults", path) => {
                 if self.vault_root() != Some(Path::new(path)) {
                     self.switch_vault(PathBuf::from(path), window, cx);
@@ -4612,7 +4626,7 @@ impl Shell {
             // it, as Emaki's Open a Project: filled, a disc of an icon's own
             // size reads as larger than one.
             let plus = div().size(px(hand(20.))).rounded_full().bg(theme.primary).flex().items_center().justify_center().child(Icon::default().path("icons/plus.svg").with_size(px(hand(12.))).text_color(theme.primary_foreground)).into_any_element();
-            let listed = self.menus.open.as_ref().is_some_and(|m| m.what == "vaults");
+            let listed = self.menus.lists("vaults");
             let name = self.vault.as_ref().map(|v| v.tree.name.clone()).unwrap_or_default();
             let mark = library::vault_badge(&root, &name, 26., &theme, cx).into_any_element();
             // Notes and Assets as the sidebar's pair of tabs has them, one
@@ -4688,7 +4702,7 @@ impl Shell {
                     }
                 })).on_click(cx.listener(move |this, _, window, cx| {
                     swallow_click(window, cx);
-                    if this.menus.open.as_ref().is_some_and(|m| m.what == "vaults") {
+                    if this.menus.lists("vaults") {
                         this.menus.close(cx);
                         cx.notify();
                         return;
@@ -7351,9 +7365,14 @@ impl Render for Shell {
                     ),
             );
         let pick = Rc::new(|this: &mut Self, what: &'static str, id: SharedString, window: &mut Window, cx: &mut Context<Self>| this.menu_pick(what, id, window, cx));
-        let close = Rc::new(|this: &mut Self, cx: &mut Context<Self>| {
+        let close = Rc::new(|this: &mut Self, window: &mut Window, cx: &mut Context<Self>| {
             this.pressed = None;
             this.menus.close(cx);
+            // A name being written in the list is kept, as one left for
+            // somewhere else is, and one that cannot be brings the list back.
+            if this.rename.is_some() && this.rename_at == NameAt::List && !this.menus.lists("vaults") {
+                this.finish_rename(false, window, cx);
+            }
             cx.notify();
         });
         // The settings window's are drawn there.

@@ -295,6 +295,11 @@ const SECOND_MOST: f32 = 340.;
 pub struct Menus {
     pub open: Option<Menu>,
     pub gone: Option<(Menu, Instant)>,
+    /// The list the open menu is of a line of, which stays behind it with
+    /// that line lit (`show_over`), and is the open one again after it.
+    under: Option<Menu>,
+    /// The menu going out was over the one open, and goes over it.
+    gone_over: bool,
 }
 
 /// The choices an iPhone and an iPad have no way to answer, by what
@@ -329,7 +334,35 @@ impl Menus {
         if entries.is_empty() {
             return;
         }
+        (self.under, self.gone_over) = (None, false);
         self.open = Some(Menu { what, at, hung: Hung::default(), corner: Anchor::TopLeft, width: None, least: None, entries, born: Default::default(), second: Default::default(), lit: Default::default(), deep: Default::default(), keys: Default::default(), rows: ScrollHandle::new() });
+    }
+
+    /// A line's own menu, over the list that is open: the list stays where it
+    /// is, the line lit. Another line's menu takes this one's place.
+    pub fn show_over(&mut self, line: &str, what: &'static str, at: Point<Pixels>, entries: Vec<Entry>) {
+        let list = self.under.take().or_else(|| self.open.take());
+        self.show(what, at, entries);
+        if let Some(m) = &list {
+            m.keys.take();
+            m.lit.set(m.entries.iter().position(|e| e.id().is_some_and(|id| id.as_ref() == line)));
+        }
+        self.under = list;
+    }
+
+    /// Whether a list is there, a line's menu over it or not.
+    pub fn lists(&self, what: &str) -> bool {
+        self.open.iter().chain(self.under.iter()).any(|m| m.what == what)
+    }
+
+    /// The lines of the menu open changed, the menu staying as it is.
+    pub fn say_again(&mut self, what: &str, entries: Vec<Entry>) -> bool {
+        let Some(m) = self.open.as_mut().filter(|m| m.what == what) else { return false };
+        m.entries = here(entries);
+        m.lit.set(None);
+        // Taken anew at the next draw, for these lines.
+        m.keys.take();
+        true
     }
 
     /// A line of the menu open said anew, when what it was to say is
@@ -361,11 +394,17 @@ impl Menus {
         }
     }
 
-    /// Put the open menu away, keeping it for its going.
+    /// Put the open menu away, keeping it for its going. A list it was over is
+    /// the open one again.
     pub fn close<V: 'static>(&mut self, cx: &mut Context<V>) {
         if let Some(m) = self.open.take() {
             m.keys.take();
             self.gone = Some((m, Instant::now()));
+            self.open = self.under.take();
+            self.gone_over = self.open.is_some();
+            if let Some(list) = &self.open {
+                list.lit.set(None);
+            }
             cx.spawn(async move |this, cx| {
                 cx.background_executor().timer(MENU_OUT + Duration::from_millis(20)).await;
                 let _ = this.update(cx, |_, cx| cx.notify());
@@ -385,16 +424,46 @@ impl Menus {
     /// What to draw over the view: the open menu, or the one going out.
     /// `pick` answers a choice with the menu's `what` and the choice's id.
     #[allow(clippy::type_complexity)]
-    pub fn render<V: 'static>(&self, pick: std::rc::Rc<dyn Fn(&mut V, &'static str, SharedString, &mut Window, &mut Context<V>)>, close: std::rc::Rc<dyn Fn(&mut V, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> Option<AnyElement> {
+    pub fn render<V: 'static>(&self, pick: std::rc::Rc<dyn Fn(&mut V, &'static str, SharedString, &mut Window, &mut Context<V>)>, close: std::rc::Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> Option<AnyElement> {
         if let Some(m) = &self.open {
             if m.keys.borrow().is_none() && !m.entries.iter().any(|e| matches!(e, Entry::Naming { .. })) {
                 *m.keys.borrow_mut() = Some(take_keys(m, pick.clone(), close.clone(), window, cx));
             }
-            return Some(card(m, None, pick, close, window, cx));
+            let one = |m: &Menu, how, window: &mut Window, cx: &mut Context<V>| card(m, how, pick.clone(), close.clone(), window, cx);
+            if let Some(list) = &self.under {
+                // The press that puts the menu away is caught under both, so
+                // the list's lines still answer a right one.
+                let sheet = off(close.clone(), cx);
+                let list = one(list, How::Behind, window, cx);
+                return Some(div().absolute().inset_0().child(sheet).child(list).child(one(m, How::Over, window, cx)).into_any_element());
+            }
+            let list = one(m, How::Here, window, cx);
+            let going = self.gone.as_ref().filter(|(_, at)| self.gone_over && at.elapsed() < MENU_OUT);
+            return Some(match going {
+                Some((over, at)) => div().absolute().inset_0().child(list).child(one(over, How::Going(at.elapsed()), window, cx)).into_any_element(),
+                None => list,
+            });
         }
         let (m, at) = self.gone.as_ref()?;
-        (at.elapsed() < MENU_OUT).then(|| card(m, Some(at.elapsed()), pick, close, window, cx))
+        (at.elapsed() < MENU_OUT).then(|| card(m, How::Going(at.elapsed()), pick, close, window, cx))
     }
+}
+
+/// How a menu is drawn: the one open; the one open over a list; that list,
+/// whose lines answer a right press alone; or one on its way out.
+#[derive(Clone, Copy, PartialEq)]
+enum How {
+    Here,
+    Over,
+    Behind,
+    Going(Duration),
+}
+
+/// What is under a menu, all over the window: a press anywhere off the card
+/// puts it away; the pointer's hover beside the card is not taken
+/// (`widgets::press_off`).
+fn off<V: 'static>(close: Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>, cx: &mut Context<V>) -> AnyElement {
+    crate::widgets::press_off(div().absolute().inset_0().id("menu-sheet"), cx.listener(move |this, _, window, cx| close(this, window, cx))).into_any_element()
 }
 
 /// What a choice is answered by.
@@ -415,7 +484,7 @@ fn show_line(rows: &ScrollHandle, entries: &[Entry], ix: usize) {
 }
 
 /// The keys, while the menu is open: before anything under it has them.
-fn take_keys<V: 'static>(m: &Menu, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut Context<V>)>, window: &Window, cx: &mut Context<V>) -> Subscription {
+fn take_keys<V: 'static>(m: &Menu, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>, window: &Window, cx: &mut Context<V>) -> Subscription {
     let (what, entries, second, first, deep, rows, this) = (m.what, m.entries.clone(), m.second.clone(), m.lit.clone(), m.deep.clone(), m.rows.clone(), cx.weak_entity());
     let home = window.window_handle();
     cx.intercept_keystrokes(move |e, window, cx| {
@@ -459,7 +528,7 @@ fn take_keys<V: 'static>(m: &Menu, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut 
                         pick(this, what, id, window, cx);
                     }
                 }
-                Struck::Away | Struck::Past => close(this, cx),
+                Struck::Away | Struck::Past => close(this, window, cx),
                 Struck::Back | Struck::None => {}
             }
             cx.notify();
@@ -469,8 +538,9 @@ fn take_keys<V: 'static>(m: &Menu, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut 
 
 /// One line of a menu as drawn. `second` is the menu's own, for a line of
 /// its first level; none for one of the second. `on` is
-/// whether the keys are on it.
-fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, second: Option<&Rc<RefCell<Second>>>, pick: &Pick<V>, cx: &mut Context<V>) -> AnyElement {
+/// whether the keys are on it. `behind`: another menu is over this one, and
+/// only a right press on it is answered.
+fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, behind: bool, second: Option<&Rc<RefCell<Second>>>, pick: &Pick<V>, cx: &mut Context<V>) -> AnyElement {
     let theme = cx.theme().clone();
     let wash = if theme.mode.is_dark() { theme.foreground.opacity(0.11) } else { theme.sidebar_accent };
     let key = |id: &SharedString| format!("menu-{what}-{id}");
@@ -604,13 +674,12 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, se
                 .cursor_text()
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_click(|_, window, cx| swallow_click(window, cx))
-                // Before the field, which has Esc for itself.
-                .capture_key_down(cx.listener(move |this, ev: &KeyDownEvent, window, cx| {
-                    if ev.keystroke.key == "escape" {
-                        cx.stop_propagation();
-                        pick(this, ROW, "".into(), window, cx);
-                    }
-                }))
+                // As any name written in place (`Shell::field_in_place`): Esc
+                // gives the name back and goes no further, where the window
+                // would put the list away and keep what was typed.
+                .key_context(crate::shell::SHEET_CONTEXT)
+                .on_action(cx.listener(move |this, _: &crate::shell::Escape, window, cx| pick(this, ROW, "".into(), window, cx)))
+                .on_action(|_: &gpui_component::input::Enter, _, _| {})
                 .child(div().w(px(hand(15.))).flex().justify_center().child(mark.draw(hand(16.))))
                 .child(crate::widgets::name_field(gpui_component::input::Input::new(&input), hand(13.), rim, &theme))
                 .into_any_element()
@@ -680,7 +749,7 @@ fn line<V: 'static>(entry: &Entry, what: &'static str, on: bool, going: bool, se
                         pick(this, what, id2.clone(), window, cx)
                     }))
                 })
-                .when(vault && !going, |d| {
+                .when(vault && (!going || behind), |d| {
                     d.on_mouse_down(MouseButton::Right, cx.listener(move |this, _, window, cx| {
                         swallow_click(window, cx);
                         asked(this, ROW, id3.clone(), window, cx)
@@ -721,7 +790,7 @@ fn second<V: 'static>(m: &Menu, of: Option<(usize, SharedString, SharedString, V
     for (ix, by) in inside {
         let Some(Entry::More { items, .. }) = m.entries.get(ix) else { continue };
         let on = Some(ix) == showing;
-        let lines: Vec<AnyElement> = items.iter().enumerate().map(|(i, e)| line(e, m.what, on && m.deep.get() == Some(i), !on || of.is_none(), None, pick, cx)).collect();
+        let lines: Vec<AnyElement> = items.iter().enumerate().map(|(i, e)| line(e, m.what, on && m.deep.get() == Some(i), !on || of.is_none(), false, None, pick, cx)).collect();
         let list = v_flex().id(("menu-second-lines", ix)).p(px(5.)).h(px(tall(items) - 2.)).when(on, |d| d.overflow_y_scroll().track_scroll(&scroll)).child(v_flex().flex_shrink_0().children(lines));
         lists = lists.child(if on { div().opacity(by).child(list) } else { div().absolute().top_0().left_0().right_0().opacity(by).child(list).child(div().absolute().inset_0().occlude()) });
     }
@@ -752,9 +821,13 @@ fn second<V: 'static>(m: &Menu, of: Option<(usize, SharedString, SharedString, V
     Some(anchored().position(point(x, px(top))).anchor(corner).hangs_on(&m.hung, m.at).snap_to_window_with_margin(crate::widgets::float_margin(8.)).child(more).into_any_element())
 }
 
-fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
+fn card<V: 'static>(m: &Menu, how: How, pick: Pick<V>, close: Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>, window: &mut Window, cx: &mut Context<V>) -> AnyElement {
     let theme = cx.theme().clone();
     let what = m.what;
+    let going = if let How::Going(since) = how { Some(since) } else { None };
+    // Behind another its lines are as on a menu going: a press on them is the
+    // press that puts the other away.
+    let idle = matches!(how, How::Going(_) | How::Behind);
     let in_hand = crate::widgets::in_hand();
     let hand = crate::widgets::hand;
     let compact = crate::widgets::compact();
@@ -771,7 +844,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
         None => {
             let (mut out, mut seen) = (Vec::new(), crate::scroll::Seen::of(&m.rows, 0., 60.));
             for (ix, e) in m.entries.iter().enumerate() {
-                seen.row(line_tall(e), &mut out, || line(e, what, stop(&m.lit, ix), going.is_some(), Some(&m.second), &pick, cx));
+                seen.row(line_tall(e), &mut out, || line(e, what, stop(&m.lit, ix), idle, how == How::Behind, Some(&m.second), &pick, cx));
             }
             seen.end(&mut out);
             out
@@ -800,8 +873,8 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
                     back.borrow_mut().open = None;
                     cx.notify();
                 }));
-            let mut rows = vec![head.into_any_element(), line(&Entry::Rule, what, false, going.is_some(), None, &pick, cx)];
-            rows.extend(items.iter().enumerate().map(|(ix, e)| line(e, what, stop(&m.deep, ix), going.is_some(), None, &pick, cx)));
+            let mut rows = vec![head.into_any_element(), line(&Entry::Rule, what, false, idle, false, None, &pick, cx)];
+            rows.extend(items.iter().enumerate().map(|(ix, e)| line(e, what, stop(&m.deep, ix), idle, false, None, &pick, cx)));
             rows
         }
     };
@@ -828,7 +901,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
             router.name_over(&m.rows);
             // As wide as its longest line wherever it is scrolled to.
             let longest = m.entries.iter().max_by_key(|e| e.label().map_or(0, |l| l.chars().map(|c| if crate::fonts::is_cjk(c) { 2 } else { 1 }).sum::<usize>()));
-            let wide = longest.map(|e| div().h(px(0.)).overflow_hidden().opacity(0.).child(line(e, "menu-width", false, true, None, &pick, cx)));
+            let wide = longest.map(|e| div().h(px(0.)).overflow_hidden().opacity(0.).child(line(e, "menu-width", false, true, false, None, &pick, cx)));
             v_flex()
                 .relative()
                 .children(wide)
@@ -870,6 +943,13 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
         .bg(theme.popover)
         .shadow(float_shadow_at(&theme, shadow))
         .occlude()
+        .when(how == How::Behind, |d| {
+            let close = close.clone();
+            d.on_mouse_down(MouseButton::Left, cx.listener(move |this, _, window, cx| {
+                swallow_click(window, cx);
+                close(this, window, cx)
+            }))
+        })
         .children(crate::glass::cover("menu"))
         .child(inside)
         .opacity(solid)
@@ -879,17 +959,7 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
     // slides to the next line's place as what is in it changes.
     let beside = (!compact).then(|| second(m, opened.filter(|_| going.is_none() || t > 0.), solid, shadow, &pick, window, cx)).flatten();
     let loose = close.clone();
-    let sheet = div().absolute().inset_0();
-    let sheet = match going {
-        // A press anywhere off the card puts it away; the pointer's hover
-        // beside the card is not taken (`widgets::press_off`).
-        None => crate::widgets::press_off(sheet.id("menu-sheet"), cx.listener({
-            let close = close.clone();
-            move |this, _, _, cx| close(this, cx)
-        }))
-        .into_any_element(),
-        Some(_) => sheet.into_any_element(),
-    };
+    let sheet = (how == How::Here).then(|| off(close.clone(), cx));
     let at = m.hung.moved(m.at);
     let at = match m.corner {
         Anchor::TopLeft | Anchor::TopRight => file_view::touch::over_the_keys(at, whole_lines(&m.entries, most) + 12.),
@@ -898,9 +968,9 @@ fn card<V: 'static>(m: &Menu, going: Option<Duration>, pick: Pick<V>, close: Rc<
     div()
         .absolute()
         .inset_0()
-        .child(sheet)
+        .children(sheet)
         // Kept inside the window, so the room at its right is the room at its left.
-        .child(anchored().position(at).anchor(m.corner).hangs(&m.hung, m.at, file_view::widgets::told(cx, move |this, _, cx| loose(this, cx))).snap_to_window_with_margin(margin).child(body))
+        .child(anchored().position(at).anchor(m.corner).hangs(&m.hung, m.at, file_view::widgets::told(cx, move |this, window, cx| loose(this, window, cx))).snap_to_window_with_margin(margin).child(body))
         .children(beside)
         .into_any_element()
 }

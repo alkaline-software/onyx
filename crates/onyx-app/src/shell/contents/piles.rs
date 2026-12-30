@@ -1013,8 +1013,11 @@ impl Front<'_> {
                 v_flex()
                     .absolute()
                     .top_0()
-                    .left(px(m.pad))
-                    .w(px(wide))
+                    // A little wider than its words at each side, where the
+                    // outline of a name being written stands (`name_field`).
+                    .left(px(m.pad - 4.))
+                    .w(px(wide + 8.))
+                    .px(px(4.))
                     .h(px(room))
                     .pt(px(m.over))
                     .overflow_hidden()
