@@ -43,6 +43,8 @@ Left to Cargo, a member's new version unlocks the members' own dependencies, and
 
 ### 2. Write the changelog section
 
+What is made and waits for this release is in the studio's list: `Rscript scripts/records.R todo onyx`, run in `standards`, its rows marked `release`.
+
 `## vX.Y.Z` at the top of `CHANGELOG.md`, for the person installing the app: a numbered list, a topic in bold and one sentence, small fixes under **Fixes**, ten items at most. `scripts/release-notes.sh X.Y.Z` prints what the release page will show.
 
 When a dependency, a face or a set of icons came or went since the last release, `Rscript scripts/licenses.R` writes the notices again (`crates/onyx-app/assets/licenses.txt`); step 3 stops where they are behind.
@@ -117,6 +119,8 @@ scripts/release-clean.sh
 ```
 
 Every time, without being asked, once step 7 printed its line and the installed copy opens. It deletes `target/` and `dist/`, fails if Spotlight finds a second `Onyx.app`, and, when the agent is the dev build's child, hands over to the installed copy once the turn is over: say so in the reply.
+
+Then what waited for the release is marked as out, in `standards`: `Rscript scripts/records.R todo --shipped onyx`.
 
 ## The fonts fetched when asked
 
