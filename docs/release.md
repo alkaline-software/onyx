@@ -101,14 +101,10 @@ It refuses unless `release-check.sh` passed on the tag's commit and both images 
 ### 8. Install the release build here
 
 ```
-hdiutil attach -nobrowse dist/Onyx-mac-arm64.dmg
-ditto "/Volumes/Onyx vX.Y.Z/Onyx.app" /Applications/Onyx.app.new
-mv /Applications/Onyx.app "$TMPDIR/Onyx.app.old" && mv /Applications/Onyx.app.new /Applications/Onyx.app
-rm -rf "$TMPDIR/Onyx.app.old"
-hdiutil detach "/Volumes/Onyx vX.Y.Z"
+scripts/release-install.sh X.Y.Z
 ```
 
-Beside the old bundle and renamed into place, never copied over it: the installed app may be running, and a copy over a running app's executable can end it.
+It puts the new bundle beside the old and in its place by a rename, never copied over it, since the installed app may be running and a copy over a running app's executable can end it. While the old one runs its files are kept, in `~/Library/Caches/Onyx-replaced.noindex`, until the next install: with them deleted the system refuses every question about its windows, and nothing can move or read them (Mado, December 30, 2026).
 
 ### 9. The App Store
 
