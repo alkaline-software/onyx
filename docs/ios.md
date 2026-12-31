@@ -176,7 +176,7 @@ What iCloud itself does cannot be played on one Mac: which of two texts it keeps
 6. A note open on the iPhone: rename it on the Mac, then its folder, then the vault. The page stays open under the new name. Delete it: the page closes.
 7. A picture put in the note on the iPhone shows on the Mac.
 8. Pinyin half typed on the iPhone while the Mac writes: the letters stay, and the Mac's words come in after the word is chosen.
-9. Share… in the vault's menu offers Collaborate for the folder; invite the second account with Can Make Changes. Say where the folder shows on its Mac and iPhone, with Onyx installed and without. Open it there (by itself in Onyx's folder, or by Choose Container…) and do 1 to 4 again between the two people.
+9. Share… in the vault's menu offers Collaborate for the folder; invite the second account with Can Make Changes. Between two Macs this was tried on December 31, 2026: the folder shows at the top of the second one's iCloud Drive, can be moved into Onyx's folder there with the sharing kept, and both write in it. Left to see: where it shows on an iPhone, and on either without Onyx. Open it there (by itself in Onyx's folder, or by Choose Container…) and do 1 to 4 again between the two people.
 10. Change the second account to View Only: its notes lock and the page says so; back, and they open again.
 11. A folder of vaults in iCloud Drive outside Onyx's own, shared whole and chosen as the container on both.
 
